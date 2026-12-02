@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" /><title>Goober Swarm</title>
+<style>
+  body { margin:0; font-family:monospace; background:#0d1117; color:#e6edf3; }
+  header { padding:10px 16px; background:#161b22; border-bottom:1px solid #30363d; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; }
+  .badge { font-size:11px; padding:3px 8px; border-radius:10px; background:#21262d; border:1px solid #30363d; }
+  .controls { display:grid; grid-template-columns:2fr 1.5fr; gap:10px; padding:10px 16px; }
+  .box { background:#161b22; border:1px solid #30363d; border-radius:8px; padding:10px; }
+  .row { display:flex; gap:6px; margin-bottom:6px; }
+  input, select, button { background:#0d1117; color:#e6edf3; border:1px solid #30363d; border-radius:5px; padding:6px 8px; font-family:inherit; font-size:12px; }
+  input { flex:1; } button { background:#238636; cursor:pointer; font-weight:bold; }
+  button.sec { background:#21262d; } button.warn { background:#9e6a03; }
+  .grid { display:grid; grid-template-columns:2fr 1fr; gap:10px; padding:0 16px 16px; }
+  .terms { display:grid; grid-template-columns:repeat(auto-fill, minmax(360px, 1fr)); gap:10px; }
+  .card { background:#161b22; border:1px solid #30363d; border-radius:8px; display:flex; flex-direction:column; height:280px; }
+  .head { padding:6px 10px; border-bottom:1px solid #30363d; display:flex; justify-content:space-between; font-size:12px; }
+  .sub { font-size:10px; color:#8b949e; padding:3px 10px; border-bottom:1px solid #21262d; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  pre { flex:1; margin:0; padding:8px; background:#090c10; color:#7ee787; font-size:11px; overflow-y:auto; white-space:pre-wrap; word-break:break-word; }
+  pre a { color:#58a6ff; text-decoration:underline; }
+  .abar { display:none; padding:5px; background:#1c2128; border-top:1px solid #30363d; gap:5px; }
+  .abar.on { display:flex; }
+  .feed { background:#161b22; border:1px solid #30363d; border-radius:8px; padding:10px; height:calc(100vh - 200px); overflow-y:auto; font-size:11px; }
+  .msg { background:#0d1117; border:1px solid #21262d; border-radius:5px; padding:6px; margin-bottom:6px; }
+</style>
+</head>
+<body>
+<header>
+  <strong style="color:#58a6ff">GOOBER SWARM // UCP-1</strong>
+  <div style="display:flex;gap:6px;align-items:center">
+    <span class="badge">UI :5700</span><span class="badge">MCP :5762/sse</span>
+    <button class="sec" onclick="copyCfg()">Copy MCP JSON</button>
+    <button class="sec" onclick="copyPrm()">Copy Universal AI Prompt</button>
+    <span class="badge" id="repo">Repo: /home/aiuser/workspace</span>
+  </div>
+</header>
+<div class="controls">
+  <div class="box">
+    <div class="row">
+      <input id="goal" placeholder="Swarm goal..." /><select id="lead"><option value="">Auto Lead</option></select>
+      <button onclick="post('/api/tasks',{goal:v('goal'),lead_agent:v('lead')||null},'goal')">Launch</button>
+    </div>
+    <div class="row">
+      <select id="dma"></select><input id="dmi" placeholder="Direct message..." />
+      <button class="sec" onclick="post('/api/message',{agent_name:v('dma'),message:v('dmi')},'dmi')">DM</button>
+      <button class="warn" onclick="post('/api/health-check',{})">Health Check</button>
+      <button class="sec" onclick="post('/api/probe',{})">Probe Talents</button>
+    </div>
+  </div>
+  <div class="box">
+    <div class="row">
+      <input id="gurl" placeholder="Repo URL..." /><button class="sec" onclick="git('/api/git/clone',{repo_url:v('gurl')})">Clone</button>
+      <button class="warn" onclick="post('/api/git/auth',{})">GitHub Login</button>
+    </div>
+    <div class="row">
+      <input id="gmsg" value="Update from Goober Swarm" /><button onclick="git('/api/git/push',{commit_message:v('gmsg')})">Commit & Push</button>
+    </div>
+    <div id="gout" style="font-size:11px;color:#8b949e">Ready.</div>
+  </div>
+</div>
+<div class="grid">
+  <div class="terms" id="terms"></div>
+  <div class="feed" id="feed"></div>
+</div>
+<script>
+const v = id => document.getElementById(id).value.trim();
+const streams = {};
+const urlRe = new RegExp('(https?' + '://[^\\s<>"\']+)', 'g');
+const linkify = s => s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(urlRe, '<a href="$1" target="_blank">$1</a>');
+
+async function post(u, body, clearId) {
+  if (clearId && !v(clearId)) return;
+  if (clearId) document.getElementById(clearId).value = '';
+  await fetch(u, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  tick();
+}
+async function git(u, body) {
+  document.getElementById('gout').textContent = 'Running git...';
+  const r = await (await fetch(u, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)})).json();
+  document.getElementById('gout').textContent = r.output; tick();
+}
+function copyCfg() {
+  const u = 'http' + '://127.0.0.1:5762/sse';
+  navigator.clipboard.writeText(JSON.stringify({mcpServers:{"goober-swarm":{url:u}}}, null, 2));
+  document.getElementById('gout').textContent = 'Copied MCP JSON!';
+}
+function copyPrm() {
+  const u = 'http' + '://127.0.0.1:5762/sse';
+  navigator.clipboard.writeText(`Connect to the MCP server at ${u} (SSE) and use submit_task & get_swarm_status to run the Goober AI swarm.`);
+  document.getElementById('gout').textContent = 'Copied Universal AI Prompt!';
+}
+function sub(n) {
+  if (streams[n]) return; streams[n] = true;
+  new EventSource(`/api/logs/${n}/stream`).onmessage = e => {
+    const p = document.getElementById(`b-${n}`);
+    if (p) { p.insertAdjacentHTML('beforeend', linkify(JSON.parse(e.data).chunk)); p.scrollTop = p.scrollHeight; }
+  };
+}
+async function tick() {
+  try {
+    const d = await (await fetch('/api/status')).json();
+    document.getElementById('repo').textContent = `Repo: ${d.active_repo}`;
+    d.agents.forEach(a => {
+      if (!document.getElementById(`c-${a.name}`)) {
+        const el = document.createElement('div'); el.className = 'card'; el.id = `c-${a.name}`;
+        el.innerHTML = `<div class="head"><b style="color:#bc8cff">${a.name} <span id="au-${a.name}"></span></b><span><span id="st-${a.name}"></span> <button class="warn" style="padding:1px 5px;font-size:10px" onclick="post('/api/agents/${a.name}/auth',{})">Auth</button> <button class="sec" style="padding:1px 5px;font-size:10px" onclick="post('/api/agents/${a.name}/reset',{})">Reset</button></span></div><div class="sub" id="tl-${a.name}"></div><pre id="b-${a.name}"></pre><div class="abar" id="ab-${a.name}"><input id="in-${a.name}" type="password" placeholder="Code/API Key..." onkeydown="if(event.key==='Enter')post('/api/agents/${a.name}/stdin',{text:v('in-${a.name}')},'in-${a.name}')" /><button style="padding:3px 7px" onclick="post('/api/agents/${a.name}/stdin',{text:v('in-${a.name}')},'in-${a.name}')">Send</button></div>`;
+        document.getElementById('terms').appendChild(el);
+        document.getElementById('lead').add(new Option(a.name, a.name));
+        document.getElementById('dma').add(new Option(a.name, a.name));
+        sub(a.name);
+      }
+      document.getElementById(`au-${a.name}`).textContent = `[${a.auth_status}]`;
+      document.getElementById(`st-${a.name}`).textContent = `${a.status} [${a.turns_used}/${a.max_turns}]`;
+      document.getElementById(`tl-${a.name}`).textContent = `${a.provider} | ${a.talents}`;
+      document.getElementById(`ab-${a.name}`).className = a.interactive_auth ? 'abar on' : 'abar';
+    });
+    document.getElementById('feed').innerHTML = d.feed.slice().reverse().map(m => `<div class="msg"><b style="color:#58a6ff">${m.sender} &rarr; ${m.target} [${m.kind}]</b><div>${m.body.replace(/</g,'&lt;')}</div></div>`).join('');
+  } catch (e) {}
+}
+tick(); setInterval(tick, 2000);
+</script>
+</body>
+</html>
