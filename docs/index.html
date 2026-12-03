@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Goober Swarm: a free-tier swarm of AI coding agents in a VM</title>
+<meta name="description" content="Self-hosted swarm of 20 AI coding CLIs (free tiers) that split real work and build in parallel, sandboxed in a KVM virtual machine, with a web UI and an MCP server." />
+<meta property="og:title" content="Goober Swarm" />
+<meta property="og:description" content="20 free-tier AI coding CLIs working in parallel inside an isolated VM. Web UI + MCP." />
+<meta property="og:image" content="img/aquarium.png" />
+<style>
+  :root { --bg:#0d1117; --panel:#161b22; --line:#30363d; --fg:#e6edf3; --dim:#8b949e; --blue:#58a6ff; --green:#3fb950; --purple:#bc8cff; --orange:#f78166; }
+  * { box-sizing:border-box; }
+  html { scroll-behavior:smooth; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  code, pre, .mono { font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  a { color:var(--blue); }
+  .wrap { max-width:1100px; margin:0 auto; padding:0 20px; }
+  nav { position:sticky; top:0; z-index:5; background:rgba(13,17,23,.85); backdrop-filter:blur(8px); border-bottom:1px solid var(--line); }
+  nav .wrap { display:flex; gap:18px; align-items:center; height:54px; overflow-x:auto; white-space:nowrap; }
+  nav b { color:var(--blue); font-family:ui-monospace, monospace; }
+  nav a { color:var(--dim); text-decoration:none; font-size:14px; } nav a:hover { color:var(--fg); }
+  nav .gh { margin-left:auto; color:var(--fg); border:1px solid var(--line); padding:5px 12px; border-radius:20px; }
+  header.hero { padding:70px 0 30px; text-align:center; background:radial-gradient(ellipse at top, #12305a 0%, var(--bg) 60%); }
+  .hero h1 { font-size:clamp(38px, 7vw, 72px); margin:0; letter-spacing:-.02em; line-height:1.05; }
+  .hero h1 span { background:linear-gradient(90deg, #58a6ff, #bc8cff, #f78166); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  .hero p.lead { font-size:clamp(17px, 2.4vw, 22px); color:#c9d1d9; max-width:760px; margin:18px auto 26px; }
+  .cta { display:flex; gap:12px; justify-content:center; flex-wrap:wrap; }
+  .btn { display:inline-block; padding:11px 22px; border-radius:24px; font-weight:600; text-decoration:none; }
+  .btn.p { background:#238636; color:#fff; } .btn.s { border:1px solid var(--line); color:var(--fg); }
+  .goobers { margin:34px auto 0; max-width:1000px; width:100%; }
+  .badge { display:inline-block; font-size:12px; padding:3px 10px; border-radius:12px; background:#21262d; border:1px solid var(--line); color:var(--dim); margin:0 3px; }
+  section { padding:60px 0; border-top:1px solid #21262d; }
+  h2 { font-size:clamp(26px, 4vw, 36px); margin:0 0 8px; }
+  .sub { color:var(--dim); margin:0 0 30px; max-width:760px; }
+  .shot { width:100%; border-radius:12px; border:1px solid var(--line); box-shadow:0 20px 60px rgba(0,0,0,.5); display:block; }
+  figure { margin:0; } figcaption { color:var(--dim); font-size:14px; margin-top:10px; text-align:center; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(250px, 1fr)); gap:16px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:18px 20px; }
+  .card h3 { margin:0 0 6px; font-size:18px; } .card p { margin:0; color:#c9d1d9; font-size:15px; }
+  .card .ic { font-size:26px; }
+  .two { display:grid; grid-template-columns:1fr 1fr; gap:24px; align-items:start; }
+  .steps { counter-reset:s; list-style:none; padding:0; margin:0; }
+  .steps li { counter-increment:s; position:relative; padding:0 0 18px 46px; }
+  .steps li::before { content:counter(s); position:absolute; left:0; top:0; width:32px; height:32px; border-radius:50%; background:#1f6feb; color:#fff; font-weight:700; display:grid; place-items:center; }
+  .steps b { display:block; }
+  pre { background:#010409; border:1px solid var(--line); border-radius:10px; padding:14px 16px; overflow-x:auto; font-size:14px; line-height:1.5; margin:0 0 14px; }
+  pre .c { color:#6e7681; } pre .t { color:#ff7b72; }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th, td { text-align:left; padding:9px 10px; border-bottom:1px solid #21262d; vertical-align:top; }
+  th { color:var(--dim); font-weight:600; font-size:12px; text-transform:uppercase; letter-spacing:.05em; }
+  td.n { font-family:ui-monospace, monospace; font-weight:700; white-space:nowrap; }
+  .tablewrap { overflow-x:auto; background:var(--panel); border:1px solid var(--line); border-radius:12px; }
+  .note { background:#1c2128; border-left:3px solid #d29922; padding:12px 16px; border-radius:6px; color:#c9d1d9; font-size:15px; }
+  footer { padding:40px 0 60px; color:var(--dim); text-align:center; border-top:1px solid #21262d; font-size:14px; }
+  @media (max-width: 760px) { .two { grid-template-columns:1fr; } section { padding:44px 0; } }
+</style>
+</head>
+<body>
+
+<nav><div class="wrap">
+  <b>GOOBER SWARM</b>
+  <a href="#demo">Demo</a><a href="#how">How it works</a><a href="#features">Features</a><a href="#goobers">The Goobers</a><a href="#start">Get started</a><a href="#mcp">MCP</a>
+  <a class="gh" href="https://github.com/sloev/goober-swarm-orchestrator">★ GitHub</a>
+</div></nav>
+
+<header class="hero"><div class="wrap">
+  <div><span class="badge">open source</span><span class="badge">free tiers only</span><span class="badge">runs in a VM</span></div>
+  <h1 style="margin-top:18px">Meet the <span>Goober Swarm</span></h1>
+  <p class="lead">Twenty AI coding CLIs (Codex, Antigravity, Copilot, Grok, OpenCode and friends), all on free tiers, working
+    <b>together and in parallel</b> on real code. They're sandboxed in a disposable KVM virtual machine, and you drive them
+    from one web app or from any MCP client.</p>
+  <div class="cta">
+    <a class="btn p" href="#start">Get started</a>
+    <a class="btn s" href="https://github.com/sloev/goober-swarm-orchestrator">View the source</a>
+  </div>
+  <img class="goobers" src="img/goobers.png" alt="The 20 Goobers, each with its own colour and creature avatar" />
+</div></header>
+
+<section id="demo"><div class="wrap">
+  <h2>Built by the swarm in under 10 minutes</h2>
+  <p class="sub">One click on <b>🎨 Demo task</b>. The lead Goober (DERP, on Antigravity) wrote the page shell, then handed
+    the background, the creatures and the interactions to three teammates <i>at the same time</i>. When one stalled, the
+    orchestrator moved its part to another Goober. The lead then read every file, fixed the seams and shipped it:
+    an animated aquarium at 56 FPS, plain HTML/JS, zero dependencies.</p>
+  <figure>
+    <img class="shot" src="img/aquarium.png" alt="Goober Aquarium: animated canvas page with googly-eyed blob creatures, built by the swarm" />
+    <figcaption>“Goober Aquarium”: 4 files, 3 parts built in parallel, 23 agent turns. Click to drop treats, and the Goobers chase them.</figcaption>
+  </figure>
+</div></section>
+
+<section id="how"><div class="wrap">
+  <h2>How it works</h2>
+  <p class="sub">A swarm is only useful if it does real work efficiently. The rules are built to keep it from busywork.</p>
+  <div class="two">
+    <ol class="steps">
+      <li><b>You describe the work.</b> Type it into the web app, or call <code>submit_task</code> over MCP.</li>
+      <li><b>A lead takes it.</b> The strongest ready Goober leads. It does the work itself unless the job has sizeable,
+        genuinely independent parts.</li>
+      <li><b>Independent parts run in parallel.</b> The lead hands each part to the teammate whose talents fit, with exact
+        files to own. Every Goober has its own queue, so delegated parts run at the same time.</li>
+      <li><b>Helpers report back; the lead integrates.</b> Helpers can't re-delegate, and reports that pile up for a busy
+        lead are merged into one turn. The lead reviews, fixes and finishes with <code>@DONE</code>.</li>
+      <li><b>The orchestrator does the I/O.</b> Agents speak a tiny tag protocol (UCP-1); the orchestrator reads and writes
+        files, runs git, and routes messages. A failed or rate-limited Goober gets its work rerouted.</li>
+    </ol>
+    <div>
+<pre><span class="c"># UCP-1: the whole protocol</span>
+<span class="t">@READ:</span>src/app.py
+<span class="t">@WRITE:</span>src/app.py   <span class="c">+ fenced full file</span>
+<span class="t">@TO:</span>GOOBER|Write tests/test_app.py ...
+<span class="t">@GIT:</span>COMMIT:Add greeting endpoint
+<span class="t">@DONE:</span>Endpoint + tests in place
+<span class="t">@BLOCKED:</span>reason</pre>
+      <figure><img class="shot" src="img/chat.png" alt="Task thread view showing Goobers reading and writing files and reporting done" />
+      <figcaption>Each task gets its own chat thread: who's working, what they read and wrote, and what they reported.</figcaption></figure>
+    </div>
+  </div>
+</div></section>
+
+<section id="features"><div class="wrap">
+  <h2>Features</h2>
+  <p class="sub">Everything runs inside the VM. Your machine only sees a web page on <code>127.0.0.1:5700</code>.</p>
+  <div class="grid">
+    <div class="card"><div class="ic">⚡</div><h3>Parallel by design</h3><p>One queue per Goober; independent parts run simultaneously, and progress, subtasks and who-is-working update live.</p></div>
+    <div class="card"><div class="ic">⏻</div><h3>Global & per-task on/off</h3><p>One big switch stops every running turn and holds queued work. Each task can be paused, resumed or cancelled, and a restart pauses tasks instead of losing them.</p></div>
+    <div class="card"><div class="ic">💬</div><h3>Tasks → chat threads</h3><p>Pick a task and you're in its conversation. Follow-ups go to the lead; <code>@NAME</code> talks to one Goober.</p></div>
+    <div class="card"><div class="ic">🖥</div><h3>Real terminals in the browser</h3><p>Every CLI's terminal runs in xterm.js. Sign in, open its interactive UI or a shell, with copy/paste and one-click device-code copy.</p></div>
+    <div class="card"><div class="ic">🔐</div><h3>Sign-in that works in a VM</h3><p>Device codes, pasted API keys and OAuth <code>localhost</code> callbacks are relayed into the VM. Logins survive restarts, and keys stay in the VM's own config.</p></div>
+    <div class="card"><div class="ic">🧠</div><h3>Persistent sessions</h3><p>Antigravity and OpenCode Goobers keep their own long-running conversations, so context carries across turns and restarts.</p></div>
+    <div class="card"><div class="ic">🗣</div><h3>Conversation mode</h3><p>Start an endless group chat between Goobers from different providers on any topic. Fun, and a good way to compare the models.</p></div>
+    <div class="card"><div class="ic">🔌</div><h3>MCP server</h3><p>Streamable HTTP and SSE. Drive the swarm from Claude, Cursor or any MCP client: submit tasks, read the log, message agents, clone and push repos.</p></div>
+    <div class="card"><div class="ic">🌐</div><h3>Shared headless Chrome</h3><p>A shared headless Chrome in the VM, registered as the Chrome DevTools MCP for the agents that support it.</p></div>
+  </div>
+  <figure style="margin-top:28px"><img class="shot" src="img/tasks.png" alt="Tasks tab with running, paused and finished tasks" />
+  <figcaption>The Tasks tab: start work, launch a demo or a conversation, and watch progress.</figcaption></figure>
+</div></section>
+
+<section id="goobers"><div class="wrap">
+  <h2>The Goobers</h2>
+  <p class="sub">Every CLI here has a usable free tier. Providers without one were dropped. The roster is a plain list in
+    <code>orchestrator/agents.py</code>, so adding or swapping a Goober takes a few lines.</p>
+  <div class="tablewrap"><table>
+    <tr><th>Goober</th><th>CLI</th><th>Model / tier</th><th>Sign-in</th></tr>
+    <tr><td class="n" style="color:#f0a070">DERP</td><td>Google Antigravity (agy)</td><td>Antigravity free quota · persistent session</td><td>Google account</td></tr>
+    <tr><td class="n" style="color:#5fe0b0">CHONK</td><td>OpenAI Codex CLI</td><td>ChatGPT account</td><td>device code</td></tr>
+    <tr><td class="n" style="color:#e070e0">SPLAT · GOOBER · SNORT · DOOFUS · WOBBLE</td><td>OpenCode</td><td>OpenCode free model pool (DeepSeek, Nemotron, MiMo, Hy …) · persistent sessions</td><td><code>/connect</code> in the TUI</td></tr>
+    <tr><td class="n" style="color:#a070f0">PICKLE · SQUONK · BLOOP · FIZZ</td><td>OpenCode</td><td>free stealth/alpha models (they log prompts; marked 🔍)</td><td>same as above</td></tr>
+    <tr><td class="n" style="color:#a0e060">GLORP · WIBBLE · PLONK</td><td>OpenCode via OpenRouter</td><td>OpenRouter <code>:free</code> models</td><td>OpenRouter API key</td></tr>
+    <tr><td class="n" style="color:#60e0a0">HONK</td><td>GitHub Copilot CLI</td><td>Copilot Free</td><td>device code</td></tr>
+    <tr><td class="n" style="color:#c070f0">ZONK</td><td>Kilo CLI</td><td><code>kilo-auto/free</code></td><td>Kilo login</td></tr>
+    <tr><td class="n" style="color:#f0e060">BLORP</td><td>Mistral Vibe</td><td>Mistral free API tier</td><td>Mistral API key</td></tr>
+    <tr><td class="n" style="color:#60b0f0">GRONK</td><td>xAI Grok Build</td><td>Grok free tier</td><td>device code</td></tr>
+    <tr><td class="n" style="color:#f06090">SNOOT</td><td>Atlassian Rovo Dev (acli)</td><td>Rovo Dev credits</td><td>scoped API token</td></tr>
+    <tr><td class="n" style="color:#70e060">KLONK</td><td>Kiro CLI (ex Amazon Q Developer)</td><td>Kiro free tier (not yet tested)</td><td>device flow</td></tr>
+  </table></div>
+  <p class="sub" style="margin-top:14px;font-size:14px">Free tiers and model line-ups change often. Each Goober has a <b>Ping</b> button that shows whether it works right now.</p>
+</div></section>
+
+<section id="start"><div class="wrap">
+  <h2>Get started</h2>
+  <p class="sub">You need a Linux host with KVM, <code>qemu</code> and <code>packer</code>. The base image installs every CLI for you.</p>
+  <div class="two">
+    <div>
+<pre><span class="c"># 1. clone</span>
+git clone https://github.com/sloev/goober-swarm-orchestrator
+cd goober-swarm-orchestrator
+
+<span class="c"># 2. build the base image (Ubuntu 24.04 + all CLIs)</span>
+./vm.sh build
+
+<span class="c"># 3. boot the VM</span>
+./vm.sh up
+
+<span class="c"># 4. open the app</span>
+xdg-open http://127.0.0.1:5700
+
+<span class="c"># shut down cleanly (ACPI, no password prompt)</span>
+./vm.sh down</pre>
+    </div>
+    <ol class="steps">
+      <li><b>Open the Terminals tab.</b> Every Goober has a card with its live terminal.</li>
+      <li><b>Sign in to the ones you want.</b> Click <b>Auth</b>, then follow the device code, paste a key, or paste the
+        <code>localhost</code> callback URL. Logins are kept across restarts.</li>
+      <li><b>Health Check.</b> Ready Goobers turn <span style="color:var(--green)">[READY]</span>.</li>
+      <li><b>Try 🎨 Demo task.</b> Then give the swarm real work: clone a repo from the Git panel and describe the change.</li>
+    </ol>
+  </div>
+  <p class="note">⚠ <b>Local only.</b> The web app and MCP server have no login of their own. QEMU forwards every port to
+    <code>127.0.0.1</code> only, so keep it that way. The VM's default user is <code>aiuser</code>/<code>aiuser</code>,
+    reachable only from your own machine on port 2222. Agents can only see the VM's <code>~/workspace</code>.</p>
+</div></section>
+
+<section id="mcp"><div class="wrap">
+  <h2>Use it from your own AI client</h2>
+  <p class="sub">The swarm doubles as an MCP server, so a client like Claude can hand work to the swarm.</p>
+  <div class="two">
+<pre>{
+  "mcpServers": {
+    "goober-swarm": {
+      "type": "http",
+      "url": "http://127.0.0.1:5762/mcp"
+    }
+  }
+}</pre>
+    <div class="card"><h3>Tools</h3><p class="mono" style="font-size:14px">submit_task · get_swarm_status · get_conversation_log · message_agent · git_clone_repo · git_push_changes</p>
+      <p style="margin-top:10px">Legacy SSE clients can use <code>http://127.0.0.1:5762/sse</code>.</p></div>
+  </div>
+</div></section>
+
+<footer><div class="wrap">
+  Goober Swarm is open source · <a href="https://github.com/sloev/goober-swarm-orchestrator">github.com/sloev/goober-swarm-orchestrator</a><br />
+  Not affiliated with any of the AI providers named on this page. Their names and CLIs belong to their owners.
+</div></footer>
+</body>
+</html>

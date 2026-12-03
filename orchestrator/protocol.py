@@ -345,7 +345,7 @@ class SwarmOrchestrator:
                 for s in t["subtasks"]:
                     if s["status"] in OPEN: s["status"], s["finished_at"] = "cancelled", time.time()
                 self._save(t)
-                self.log_msg("ORCHESTRATOR", "USER", status, result, tid)
+                if status != "DONE": self.log_msg("ORCHESTRATOR", "USER", status, result, tid)  # DONE: lead already said it
 
     # ---------- per-agent parallel workers ----------
     async def _post(self, m: Msg):
