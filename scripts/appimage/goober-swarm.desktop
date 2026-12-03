@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Goober Swarm
+GenericName=AI coding swarm
+Comment=Twenty free-tier AI coding CLIs working together in a local VM
+Exec=AppRun %U
+Icon=goober-swarm
+Terminal=false
+Categories=Development;
+StartupWMClass=GooberSwarm
+Keywords=AI;agents;coding;swarm;VM;

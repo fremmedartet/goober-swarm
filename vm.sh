@@ -75,11 +75,16 @@ cmd_up() {
 
   check_deps qemu-system-x86_64 qemu-img python3
   cmd_init_state
-  echo "[*] Starting AI Orchestrator VM (Non-Headless GTK)..."
-  qemu-system-x86_64     -name "ai-orchestrator"     -enable-kvm     -cpu host     -smp 4     -m 8192     -drive file="$STATE_IMG",format=qcow2,if=virtio     -vga virtio     -display gtk,gl=on     -netdev user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:5700-:5700,hostfwd=tcp:127.0.0.1:5762-:5762,hostfwd=tcp:127.0.0.1:9222-:9223     -device virtio-net-pci,netdev=net0     -virtfs local,path="$ORCH_DIR",mount_tag=orchestrator,security_model=mapped-xattr     -daemonize     -qmp unix:"$QMP_SOCK",server=on,wait=off     -pidfile "$PID_FILE"
+  # GOOBER_HEADLESS=1: no VM console window (the AppImage uses this; everything happens in the web app)
+  local display="gtk,gl=on"
+  [[ "${GOOBER_HEADLESS:-0}" == "1" ]] && display="none"
+  echo "[*] Starting AI Orchestrator VM (display: $display)..."
+  qemu-system-x86_64     -name "ai-orchestrator"     -enable-kvm     -cpu host     -smp 4     -m 8192     -drive file="$STATE_IMG",format=qcow2,if=virtio     -vga virtio     -display "$display"     -netdev user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:5700-:5700,hostfwd=tcp:127.0.0.1:5762-:5762,hostfwd=tcp:127.0.0.1:9222-:9223     -device virtio-net-pci,netdev=net0     -virtfs local,path="$ORCH_DIR",mount_tag=orchestrator,security_model=mapped-xattr     -daemonize     -qmp unix:"$QMP_SOCK",server=on,wait=off     -pidfile "$PID_FILE"
 
   # Move and maximize VM window on Host Virtual Desktop 2 (index 1)
-  if command -v wmctrl >/dev/null 2>&1; then
+  if [[ "$display" == "none" ]]; then
+    :
+  elif command -v wmctrl >/dev/null 2>&1; then
     for _ in {1..15}; do
       if wmctrl -l | grep -q "ai-orchestrator"; then
         wmctrl -r "ai-orchestrator" -t 1 || true
@@ -92,7 +97,7 @@ cmd_up() {
     echo "[!] Tip: './vm.sh deps' installs wmctrl, which auto-places the VM window on Desktop 2."
   fi
 
-  echo "[+] VM running on Workspace 2!"
+  echo "[+] VM running${GOOBER_HEADLESS:+ (headless)}!"
   echo "    Web UI / HTTP API : http://127.0.0.1:5700"
   echo "    MCP Server        : http://127.0.0.1:5762/mcp  (legacy SSE: /sse)"
   echo "    SSH into VM       : ssh -p 2222 aiuser@127.0.0.1"
@@ -169,6 +174,8 @@ cmd_vnc() {
 
 case "${1:-}" in
   deps)        cmd_deps ;;
+  check)       check_deps qemu-system-x86_64 qemu-img packer xorriso python3; echo "[+] Host dependencies OK" ;;
+  status)      if [[ -f "$PID_FILE" ]] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then echo "running"; else echo "stopped"; exit 1; fi ;;
   vnc)         cmd_vnc ;;
   build)       cmd_build ;;
   up)          cmd_up ;;
@@ -177,10 +184,12 @@ case "${1:-}" in
   reset-state) cmd_reset_state ;;
   clean)       cmd_clean ;;
   *)
-    echo "Usage: $0 {deps|build|up|down|rebuild|reset-state|clean|vnc}"
+    echo "Usage: $0 {deps|check|build|up|down|status|rebuild|reset-state|clean|vnc}"
     echo "  deps         install host tools (qemu, packer, xorriso, ...) and KVM access"
+    echo "  check        only check that the host tools and KVM access are there"
     echo "  build        build the base VM image (Ubuntu 24.04 + every agent CLI)"
-    echo "  up / down    start / gracefully stop the VM"
+    echo "  up / down    start / gracefully stop the VM (GOOBER_HEADLESS=1 up: no console window)"
+    echo "  status       is the VM running?"
     echo "  rebuild      rebuild the base image, keeping logins and workspace"
     echo "  reset-state  wipe logins and workspace (fresh overlay disk)"
     echo "  clean        remove caches and compact the overlay disk"

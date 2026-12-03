@@ -8,7 +8,7 @@ class WorkspaceManager:
         self.root.mkdir(parents=True, exist_ok=True)
         self.active_repo: Path = self.root
 
-    HIDDEN = (".goober_swarm.db", ".env")
+    HIDDEN = (".goober_swarm.db", ".env", ".goober")  # .goober: swarm scratch (screenshots, server logs)
 
     def _safe_path(self, rel_path: str) -> Path:
         target = (self.active_repo / rel_path.strip().strip("`'\"").lstrip("/")).resolve()

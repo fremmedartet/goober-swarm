@@ -1,12 +1,13 @@
 import asyncio, json, logging, socket
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 import uvicorn
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel
+import browser
 from agents import AgentManager
 from db import SwarmDB
 from git_fs import WorkspaceManager
@@ -30,7 +31,8 @@ mcp = MCPServer("GooberSwarm", instructions="Drive a swarm of CLI coding agents 
 
 @mcp.tool()
 async def submit_task(goal: str, lead_agent: str = "") -> str:
-    """Submit a coding or research goal to the Goober AI swarm. Returns a task id; poll get_swarm_status."""
+    """Submit a coding or research goal to the Goober AI swarm. The orchestrator picks the lead automatically unless
+    `lead_agent` names one. Returns a task id; poll get_swarm_status."""
     return f"Submitted task {await swarm.submit_task(goal, lead_agent or None)}"
 
 
@@ -108,6 +110,7 @@ async def serve_mcp():
 async def startup_event():
     asyncio.create_task(serve_mcp())
     asyncio.create_task(agent_mgr.refresh_models(force=True))
+    swarm.start_background()
 
 
 @app.on_event("shutdown")
@@ -151,9 +154,12 @@ async def llms_txt():
 @app.get("/api/status")
 async def api_status():
     """Everything the web app shows: agents, tasks, recent feed, saved keys (masked), swarm on/off, git status."""
-    return {"active_repo": str(ws_mgr.active_repo), "git_status": ws_mgr.git_status(), "agents": agent_mgr.all_states(),
+    agents = agent_mgr.all_states()
+    for a in agents: a["stats"] = swarm.stats_for(a["name"])
+    return {"active_repo": str(ws_mgr.active_repo), "git_status": ws_mgr.git_status(), "agents": agents,
             "tasks": list(swarm.tasks.values())[-30:], "feed": [m.to_dict() for m in list(swarm.feed)[-300:]],
-            "max_steps": MAX_STEPS, "enabled": swarm.enabled,
+            "max_steps": MAX_STEPS, "enabled": swarm.enabled, "settings": swarm.settings,
+            "pending_runs": list(swarm.pending_runs.values()),
             "env": agent_mgr.env_summary()}
 
 
@@ -164,6 +170,34 @@ async def api_submit_task(req: TaskReq):
     except ValueError as e: raise HTTPException(400, str(e))
 
 
+@app.get("/shots/{path:path}")
+async def view_shot(path: str):
+    """Screenshots from @SHOT and images users attached (kept in <workspace>/.goober/shots/)."""
+    root = (ws_mgr.root / ".goober" / "shots").resolve()
+    target = (root / path).resolve()
+    if not target.is_relative_to(root) or not target.is_file(): raise HTTPException(404)
+    return FileResponse(target, headers={"Cache-Control": "max-age=86400"})
+
+
+IMAGE_TYPES = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif"}
+
+
+@app.post("/api/tasks/{tid}/image")
+async def api_task_image(tid: str, request: Request, text: str = ""):
+    """Attach an image (raw body; png, jpeg, webp or gif, max 8 MB) to a task's thread, with optional text.
+    The lead (or the Goober that asked) gets it; Goobers that can see get the image itself."""
+    if tid not in swarm.tasks: raise HTTPException(404, f"Unknown task: {tid}")
+    ext = IMAGE_TYPES.get(request.headers.get("content-type", "").split(";")[0].strip())
+    if not ext: raise HTTPException(415, "Send a png, jpeg, webp or gif image")
+    data = await request.body()
+    if not data or len(data) > 8 * 1024 * 1024: raise HTTPException(413, "Images up to 8 MB")
+    path = browser.new_shot_prefix(ws_mgr.root, tid, "u").with_suffix("." + ext)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    try: return {"task_id": await swarm.continue_task(tid, text, images=[str(path)])}
+    except ValueError as e: raise HTTPException(404, str(e))
+
+
 @app.post("/api/tasks/{tid}/message")
 async def api_task_message(tid: str, req: TextReq):
     """Send a follow-up into a task's thread. Goes to the lead (or into a conversation); reopens a finished task."""
@@ -172,6 +206,14 @@ async def api_task_message(tid: str, req: TextReq):
 
 
 class TopicReq(BaseModel): topic: str = ""
+class SubtaskReq(BaseModel): text: str; agent: str = ""
+class TemplateReq(BaseModel): template: str; text: str = ""
+class SettingsReq(BaseModel):
+    bidding: Optional[str] = None
+    review: Optional[bool] = None
+    run_mode: Optional[str] = None
+    run_allow: Optional[List[str]] = None
+class RunDecisionReq(BaseModel): decision: str; pattern: str = ""
 class OnReq(BaseModel): on: bool
 
 
@@ -211,6 +253,69 @@ async def view_file(path: str):
     if target.is_dir(): target = target / "index.html"
     if not target.is_file(): raise HTTPException(404)
     return FileResponse(target, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/tasks/{tid}/messages")
+async def api_task_messages(tid: str, since: float = 0, limit: int = 2000):
+    """A task's full message history (oldest first). `since` (a timestamp) returns only newer messages."""
+    if tid not in swarm.tasks: raise HTTPException(404, f"Unknown task: {tid}")
+    return {"messages": db.load_task_messages(tid, since=since, limit=min(limit, 5000))}
+
+
+@app.delete("/api/tasks/{tid}")
+async def api_task_delete(tid: str):
+    """Delete a task with its subtasks and messages (a running task is cancelled first). Files stay in the workspace."""
+    if not swarm.delete_task(tid): raise HTTPException(404, f"Unknown task: {tid}")
+    return {"ok": True}
+
+
+@app.post("/api/tasks/clear-finished")
+async def api_tasks_clear():
+    """Delete every task that is not running or paused."""
+    return {"deleted": swarm.clear_finished()}
+
+
+@app.post("/api/tasks/{tid}/subtasks")
+async def api_add_subtask(tid: str, req: SubtaskReq):
+    """Add a subtask. It's assigned automatically (bidding), or to `agent` if given; the result goes to the lead."""
+    try: return {"subtask": await swarm.add_subtask(tid, req.text, req.agent)}
+    except ValueError as e: raise HTTPException(400, str(e))
+
+
+@app.post("/api/tasks/{tid}/subtasks/{sid}/retry")
+async def api_retry_subtask(tid: str, sid: str):
+    """Redo a finished, blocked or cancelled subtask, preferably with a different Goober."""
+    try: return {"subtask": await swarm.retry_subtask(tid, sid)}
+    except ValueError as e: raise HTTPException(400, str(e))
+
+
+@app.post("/api/tasks/{tid}/retry")
+async def api_retry_task(tid: str):
+    """Hand the task to a different lead (chosen automatically), continuing from the current state."""
+    try: return {"task_id": await swarm.retry_task(tid)}
+    except ValueError as e: raise HTTPException(400, str(e))
+
+
+@app.post("/api/tasks/template")
+async def api_task_template(req: TemplateReq):
+    """Start a task from a template (`fix-tests`, `docs`, `review`, `feature`); `text` is appended to it."""
+    try: return {"task_id": await swarm.submit_template(req.template, req.text)}
+    except ValueError as e: raise HTTPException(400, str(e))
+
+
+@app.post("/api/settings")
+async def api_settings(req: SettingsReq):
+    """Change orchestration settings: `bidding` (full|quick), `review` (bool), `run_mode` (off|ask|all), `run_allow`."""
+    try: return swarm.update_settings(req.bidding, req.review, req.run_mode, req.run_allow)
+    except ValueError as e: raise HTTPException(400, str(e))
+
+
+@app.post("/api/runs/{rid}")
+async def api_run_decision(rid: str, req: RunDecisionReq):
+    """Answer a pending @RUN: `allow` (once), `always` (add `pattern`, or the command, to the allowlist) or `deny`."""
+    if req.decision not in ("allow", "always", "deny"): raise HTTPException(400, "decision: allow | always | deny")
+    try: return {"decision": await swarm.decide_run(rid, req.decision, req.pattern)}
+    except ValueError as e: raise HTTPException(404, str(e))
 
 
 @app.post("/api/tasks/{tid}/cancel")

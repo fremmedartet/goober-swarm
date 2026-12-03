@@ -4,7 +4,7 @@
 Reference sections are extracted from the source, so they can't drift from it:
   {{roster}}        orchestrator/agents.py ROSTER        {{agent_fields}}  AgentConfig fields + comments
   {{http_api}}      @app routes in orchestrator/main.py  {{mcp_tools}}     @mcp.tool functions in main.py
-  {{tags}}          UCP-1 tags (protocol.TAGS_HELP)      {{limits}}        protocol/agents constants
+  {{tags}}          UCP-1 tags (protocol.TAG_LINES)      {{limits}}        protocol/agents constants
   {{vm_commands}}   ./vm.sh usage                         {{ports}}         QEMU port forwards in vm.sh
   {{build_steps}}   provision.sh steps                    {{lead_order}}    protocol.LEAD_ORDER
   {{env_keys}}      key prefixes + keys panel             {{chat_topics}}   protocol.CHAT_TOPICS
@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parent.parent
 ORCH, SRC, OUT = ROOT / "orchestrator", ROOT / "docs-src", ROOT / "docs" / "docs"
 REPO = "https://github.com/sloev/goober-swarm"
 sys.path.insert(0, str(ORCH))
-import agents, protocol  # noqa: E402  (stdlib-only modules)
+import agents, browser, protocol  # noqa: E402  (stdlib-only modules)
 
 # Page order = sidebar order. (file stem, title)
 PAGES = [("index", "Overview"), ("concepts", "How the swarm works"), ("webapp", "The web app"),
@@ -207,12 +207,15 @@ def gen_agent_fields() -> str:
 
 
 def gen_tags() -> str:
-    lead = protocol.TAGS_HELP.format(to_line="  @TO:NAME|brief        delegate one independent part (runs in parallel)\n")
     rows = []
-    for ln in lead.splitlines()[1:]:
-        m = re.match(r"\s+(@\S+(?:\s+or\s+@\S+)?)\s+(.*)", ln)
-        if m: rows.append(f"<tr><td><code>{esc(m.group(1))}</code></td><td>{esc(m.group(2).strip('()'))}</td></tr>")
-    return ("<div class='tw'><table><thead><tr><th>Tag</th><th>Meaning</th></tr></thead><tbody>" + "".join(rows)
+    for who, text in protocol.TAG_LINES:
+        lines = text.splitlines()
+        m = re.match(r"\s+(@\S+(?:\s+or\s+@\S+)?)\s+(.*)", lines[0])
+        if not m: continue
+        tag, meaning = m.group(1), " ".join([m.group(2).strip()] + [x.strip() for x in lines[1:]])
+        if tag.startswith("@SHOT"): tag, meaning = "@SHOT:target size | steps", meaning.split("target = ", 1)[-1]
+        rows.append(f"<tr><td><code>{esc(tag)}</code></td><td>{esc(meaning)}</td><td>{'lead' if who == 'lead' else 'everyone'}</td></tr>")
+    return ("<div class='tw'><table><thead><tr><th>Tag</th><th>Meaning</th><th>Who</th></tr></thead><tbody>" + "".join(rows)
             + "</tbody></table></div>")
 
 
@@ -221,6 +224,11 @@ def gen_limits() -> str:
              ("Nudges when a lead answers without tags", protocol.MAX_NUDGES, "protocol.MAX_NUDGES"),
              ("Feed messages kept in memory", protocol.FEED_SIZE, "protocol.FEED_SIZE"),
              ("Reroutes per message before giving up", 2, "SwarmOrchestrator._reroute"),
+             ("Seconds one @RUN command may take", protocol.RUN_TIMEOUT, "protocol.RUN_TIMEOUT"),
+             ("Seconds a Goober gets to answer a bid", protocol.BID_TIMEOUT, "protocol.BID_TIMEOUT"),
+             ("Bid round ends early after (seconds, once 3 bids are in)", protocol.BID_ENOUGH, "protocol.BID_ENOUGH"),
+             ("Background dev servers per task (@SERVE)", protocol.MAX_SERVERS, "protocol.MAX_SERVERS"),
+             ("Seconds a browser action (@SHOT / @FETCH) may take", browser.SHOT_TIMEOUT, "browser.SHOT_TIMEOUT"),
              ("Cooldown after a rate limit", "15 min", "AgentManager._settle")]
     return ("<div class='tw'><table><thead><tr><th>Limit</th><th>Value</th><th>Defined in</th></tr></thead><tbody>"
             + "".join(f"<tr><td>{a}</td><td><b>{b}</b></td><td><code>{c}</code></td></tr>" for a, b, c in items)
@@ -276,7 +284,8 @@ GEN = {"roster": gen_roster, "agent_fields": gen_agent_fields, "http_api": gen_h
        "chat_topics": gen_chat_topics, "n_goobers": lambda: str(len(agents.ROSTER)),
        "env_file": lambda: "~/" + str(agents.ENV_FILE.relative_to(Path.home())),
        "sessions_file": lambda: "~/" + str(agents.SESSIONS_FILE.relative_to(Path.home())),
-       "state_file": lambda: "~/" + str(protocol.STATE_FILE.relative_to(Path.home()))}
+       "state_file": lambda: "~/" + str(protocol.STATE_FILE.relative_to(Path.home())),
+       "bid_timeout": lambda: str(protocol.BID_TIMEOUT)}
 
 
 # ---------------------------------------------------------------- page shell

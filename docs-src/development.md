@@ -7,9 +7,12 @@
 | `orchestrator/protocol.py` | the swarm: queues, leads, subtasks, UCP-1, on/off, demos, conversations |
 | `orchestrator/db.py` | SQLite persistence |
 | `orchestrator/git_fs.py` | sandboxed workspace file access and git |
+| `orchestrator/browser.py`, `shot.js` | `@SHOT` / `@FETCH`: the VM's headless Chrome via puppeteer-core |
 | `orchestrator/static/index.html` | the web app (single file, no build step) |
 | `scripts/provision.sh` | everything installed into the base image |
 | `packer/` | Packer template and cloud-init |
+| `scripts/appimage/`, `scripts/build_appimage.sh` | the AppImage launcher and its build |
+| `.github/workflows/appimage.yml` | builds the AppImage and publishes it as the only release |
 | `docs/` | GitHub Pages: project page + these docs (generated into `docs/docs/`) |
 | `docs-src/` | the hand-written parts of these docs |
 
@@ -17,7 +20,8 @@
 
 The host's `orchestrator/` folder is mounted into the VM; the service runs uvicorn with `--reload` (polling, because
 9p mounts don't deliver file events). Save a file on the host and the orchestrator restarts within a few seconds.
-Running tasks are [paused, not lost](concepts.html#restarts).
+Running tasks [carry on by themselves](concepts.html#restarts), but the turn that was running is redone, so
+save in batches while the swarm is busy.
 
 Logs: `ssh -p 2222 aiuser@127.0.0.1 journalctl -u ai-orchestrator -f`
 
@@ -31,6 +35,19 @@ Logs: `ssh -p 2222 aiuser@127.0.0.1 journalctl -u ai-orchestrator -f`
 `AgentConfig` fields:
 
 {{agent_fields}}
+
+## The AppImage {#appimage}
+
+`scripts/build_appimage.sh` packs the git-tracked scripts (no VM images) with a launcher (`scripts/appimage/AppRun`)
+into `dist/GooberSwarm-x86_64.AppImage`. It downloads `appimagetool` into `.tools/` the first time. The launcher
+copies the scripts to `~/.local/share/goober-swarm`, runs `./vm.sh deps` and `./vm.sh build` in a terminal window
+when needed, starts the VM with `GOOBER_HEADLESS=1 ./vm.sh up`, opens the app in Chrome/Chromium `--app` mode with its
+own profile (falling back to the default browser), and stops the VM when that window closes. `--down` stops the VM,
+`--dir` prints the data folder.
+
+Releasing: push a tag (`git tag v2.1.0 && git push origin v2.1.0`) or run the *AppImage release* workflow by hand. It
+builds the AppImage, publishes it, and **deletes every older release**, so
+`releases/latest/download/GooberSwarm-x86_64.AppImage` always points at the newest one.
 
 ## Regenerating these docs {#docs}
 

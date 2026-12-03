@@ -15,7 +15,8 @@ Any `<NAME>_MODEL` key overrides that Goober's model ([details](goobers.html#mod
 | `~/workspace/.goober_swarm.db` | tasks, subtasks, messages, talents (hidden from agents) |
 | `{{env_file}}` | saved keys and model overrides |
 | `{{sessions_file}}` | persistent conversation ids per Goober |
-| `{{state_file}}` | swarm on/off |
+| `{{state_file}}` | swarm on/off and [orchestration settings](webapp.html#settings) (bidding, review, run mode, allowlist) |
+| `~/workspace/.goober/` | screenshots (`shots/`), dev-server logs (`serve/`); hidden from agents |
 | `/mnt/orchestrator/` | the orchestrator code, mounted from the host's `orchestrator/` folder |
 
 CLI logins live in each CLI's own folder in the VM (`~/.codex`, `~/.copilot`, `~/.gemini` for Antigravity, …).
@@ -34,3 +35,7 @@ CLI logins live in each CLI's own folder in the VM (`~/.codex`, `~/.copilot`, `~
 - The VM's user is `aiuser` / `aiuser`, reachable by SSH on `127.0.0.1:2222` only.
 - Goobers marked 🔍 use stealth/alpha models whose providers log prompts: don't send them secrets.
 - Keys never enter the git repository: they're stored only in the VM.
+- `@RUN` and `@SERVE` follow your [run permissions](concepts.html#running) (default: ask). Commands run in the repo
+  with every variable named like `*KEY*`, `*TOKEN*`, `*SECRET*` or `*PASSWORD*` removed from their environment.
+- `@SHOT` only opens repo files and `localhost` dev servers; `@FETCH` only public addresses. Neither can reach the
+  orchestrator's own ports (5700, 5762) or Chrome's debug port. Fetched pages are passed on marked as untrusted data.

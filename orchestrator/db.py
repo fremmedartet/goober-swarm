@@ -2,7 +2,7 @@ import json, sqlite3, time
 from pathlib import Path
 from typing import Dict, List
 
-META_KEYS = ("kind", "view", "participants")  # extra task fields kept in the JSON `meta` column
+META_KEYS = ("kind", "view", "participants", "files", "reviewed", "pending_done", "asking")  # extra task fields kept in the JSON `meta` column
 
 # Columns added after the first release: (table, column, DDL). Applied automatically to existing databases.
 MIGRATIONS = [
@@ -28,6 +28,7 @@ class SwarmDB:
                     id TEXT PRIMARY KEY, goal TEXT, lead TEXT, status TEXT,
                     steps INTEGER DEFAULT 0, result TEXT DEFAULT '', created_at REAL
                 );
+                CREATE TABLE IF NOT EXISTS stats (name TEXT PRIMARY KEY, data TEXT DEFAULT '{}');
                 CREATE TABLE IF NOT EXISTS messages (
                     id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, sender TEXT, target TEXT, kind TEXT, body TEXT
                 );
@@ -90,3 +91,26 @@ class SwarmDB:
             rows = c.execute("SELECT ts, sender, target, kind, body, task_id FROM messages ORDER BY id DESC LIMIT ?",
                              (limit,)).fetchall()
             return [dict(r) for r in reversed(rows)]
+
+    def load_task_messages(self, tid: str, since: float = 0, kinds: tuple = (), limit: int = 2000) -> List[dict]:
+        """A task's own history (newest `limit`, oldest first), optionally only messages after `since`."""
+        q, args = "SELECT ts, sender, target, kind, body, task_id FROM messages WHERE task_id=? AND ts>?", [tid, since]
+        if kinds:
+            q += f" AND kind IN ({','.join('?' * len(kinds))})"; args += list(kinds)
+        with self._conn() as c:
+            rows = c.execute(q + " ORDER BY id DESC LIMIT ?", args + [limit]).fetchall()
+            return [dict(r) for r in reversed(rows)]
+
+    def delete_task(self, tid: str):
+        with self._conn() as c:
+            c.execute("DELETE FROM tasks WHERE id=?", (tid,))
+            c.execute("DELETE FROM messages WHERE task_id=?", (tid,))
+
+    def load_stats(self) -> Dict[str, dict]:
+        with self._conn() as c:
+            return {r["name"]: json.loads(r["data"] or "{}") for r in c.execute("SELECT * FROM stats").fetchall()}
+
+    def save_stats(self, name: str, data: dict):
+        with self._conn() as c:
+            c.execute("INSERT INTO stats (name, data) VALUES (?,?) ON CONFLICT(name) DO UPDATE SET data=excluded.data",
+                      (name, json.dumps(data)))

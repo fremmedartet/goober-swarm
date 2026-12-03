@@ -115,18 +115,59 @@
         color:#8b949e; font:bold 10px system-ui, sans-serif; text-decoration:none; vertical-align:middle; flex-shrink:0; }
   a.q:hover { color:#e6edf3; border-color:#58a6ff; background:#1f6feb33; }
   a.docs { color:#58a6ff; text-decoration:none; font-size:12px; }
+  .chatwrap { position:relative; flex:1; min-height:0; display:flex; }
+  .chatwrap #chatlog { flex:1; }
+  #newpill { position:absolute; bottom:12px; left:50%; transform:translateX(-50%); display:none; background:#1f6feb;
+             border-radius:16px; padding:5px 14px; box-shadow:0 4px 14px #0008; }
+  #cmdhint { display:none; background:#161b22; border:1px solid #30363d; border-radius:8px; padding:6px 10px; font-size:12px; flex-shrink:0; }
+  #cmdhint div { padding:2px 0; color:#8b949e; } #cmdhint b { color:#e6edf3; font-weight:normal; }
+  .cm pre { background:#010409; border:1px solid #30363d; border-radius:6px; padding:7px 9px; margin:5px 0; overflow-x:auto; white-space:pre; }
+  .cm code { background:#1c2128; border-radius:4px; padding:0 4px; } .cm pre code { background:none; padding:0; }
+  .cm.bid { align-self:center; max-width:94%; background:#161b22; border:1px dashed #6e40c9; font-size:11.5px; }
+  .cm.run { align-self:center; max-width:94%; background:none; border:none; font-size:11px; color:#8b949e; }
+  .cm.approve { align-self:center; max-width:94%; border:1px solid #d29922; background:#2a2213; }
+  .cm.approve .btns { display:flex; gap:6px; margin-top:6px; flex-wrap:wrap; }
+  .files { margin-top:5px; display:flex; flex-wrap:wrap; gap:4px; font-size:11px; }
+  .files a { color:#58a6ff; text-decoration:none; background:#0d1117; border:1px solid #30363d; border-radius:10px; padding:1px 8px; }
+  .settings { background:#161b22; border:1px solid #30363d; border-radius:10px; padding:4px 12px; }
+  .settings summary { cursor:pointer; color:#8b949e; padding:5px 0; }
+  .settings .srow { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin:7px 0; font-size:12.5px; }
+  .settings label { color:#8b949e; min-width:120px; }
+  .chip { display:inline-flex; gap:4px; align-items:center; background:#0d1117; border:1px solid #30363d; border-radius:10px; padding:1px 4px 1px 8px; font-size:11.5px; }
+  .chip button { background:none; border:none; padding:0 3px; color:#f85149; }
+  .tpl { display:flex; gap:5px; flex-wrap:wrap; }
+  .tpl button { font-weight:normal; }
+  #approvec { cursor:pointer; background:#9e6a03; border-color:#d29922; color:#fff; display:none; }
+  .stats { color:#8b949e; } .stats .bench { color:#f85149; }
+  .cm.shot, .cm.ask, .cm.approve, .cm.run { white-space:normal; }
+  .cm.shot { max-width:94%; } .cm .txt { white-space:pre-wrap; }
+  .shots { display:flex; gap:6px; flex-wrap:wrap; margin-top:5px; }
+  .shots img { max-height:190px; max-width:100%; border-radius:6px; border:1px solid #30363d; cursor:zoom-in; background:#fff; }
+  .shots figure { margin:0; } .shots figcaption { font-size:10.5px; color:#8b949e; }
+  .issues { margin:5px 0 0; padding-left:18px; font-size:11.5px; color:#e3b341; }
+  .cm.ask { border:1px solid #58a6ff; background:#0c2d4a; align-self:center; max-width:94%; }
+  #lightbox { position:fixed; inset:0; background:#000d; display:none; z-index:50; align-items:center; justify-content:center;
+              flex-direction:column; gap:8px; cursor:zoom-out; }
+  #lightbox img { max-width:96vw; max-height:88vh; border-radius:6px; background:#fff; }
+  #lightbox .cap { color:#c9d1d9; font-size:12.5px; }
+  .chatbar.drop { outline:2px dashed #58a6ff; }
+  .eye { font-size:11px; }
+  .credit { font-size:11.5px; color:#8b949e; text-decoration:none; white-space:nowrap; }
+  .credit:hover { color:#e6edf3; }
   #toast { position:fixed; bottom:14px; left:50%; transform:translateX(-50%); background:#1f6feb; padding:6px 12px; border-radius:6px; display:none; z-index:9; }
 </style>
 </head>
 <body>
 <header>
-  <strong style="color:#58a6ff">GOOBER SWARM // UCP-1</strong>
+  <span style="display:flex;gap:10px;align-items:baseline;flex-wrap:wrap"><strong style="color:#58a6ff">GOOBER SWARM // UCP-1</strong>
+    <a class="credit" id="credit" href="https://supernihil.party" target="_blank">with 💜 from supernihil</a></span>
   <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
     <a class="docs" href="https://sloev.github.io/goober-swarm/docs/" target="_blank" title="Documentation">📖 Docs</a>
     <span class="badge hide-sm">MCP :5762/mcp + /sse <a class="q" data-doc="mcp.html"></a></span>
     <button class="sec hide-sm" onclick="copyCfg()">Copy MCP JSON</button>
     <button class="sec hide-sm" onclick="copyPrm()">Copy AI Prompt</button>
     <span class="badge hide-sm" id="repo">Repo: …</span>
+    <span class="badge" id="approvec" onclick="openFirstApproval()"></span>
     <span class="badge" id="readyc"></span>
     <a class="q" data-doc="concepts.html#swarm-switch"></a>
     <button id="power" class="on" onclick="togglePower()" title="Global on/off: OFF stops every running turn and holds all queued work">⏻ SWARM ON</button>
@@ -143,7 +184,7 @@
     <textarea id="taskin" placeholder="Describe real work for the swarm… (Ctrl+Enter = start)"
       onkeydown="if(event.key==='Enter'&&(event.ctrlKey||event.metaKey)){event.preventDefault();newTask();}"></textarea>
     <div class="r">
-      <select id="lead" title="Lead Goober (does the work, delegates independent parts)"><option value="">Auto lead</option></select>
+      <select id="lead" title="Who leads: Auto lets the orchestrator choose (bidding), or pick one"><option value="">🗳 Auto (orchestrator picks)</option></select>
       <button onclick="newTask()">🚀 Start task</button> <a class="q" data-doc="webapp.html#new-task"></a>
       <span class="grow"></span>
       <button class="sec" onclick="newDemo()" title="The swarm builds an animated web page in parallel (text in the box = theme)">🎨 Demo task</button>
@@ -151,15 +192,30 @@
       <a class="q" data-doc="webapp.html#demo-conversation"></a>
     </div>
   </div>
-  <div style="display:flex;gap:6px;align-items:center"><div class="filters" id="filters"></div><a class="q" data-doc="webapp.html#task-cards"></a></div>
+  <div class="tpl">
+    <button class="sec mini" onclick="newTemplate('fix-tests')" title="Run the tests, fix what fails">🧪 Fix failing tests</button>
+    <button class="sec mini" onclick="newTemplate('docs')" title="Text in the box says what to document">📚 Write docs for…</button>
+    <button class="sec mini" onclick="newTemplate('review')" title="Find and fix bugs across the repo">🔎 Review the repo</button>
+    <button class="sec mini" onclick="newTemplate('feature')" title="Text in the box describes the feature">✨ Add a feature…</button>
+    <button class="sec mini" onclick="newTemplate('design')" title="Text in the box describes the UI; the swarm screenshots and iterates on it">🎨 Design loop…</button>
+    <a class="q" data-doc="webapp.html#templates"></a>
+  </div>
+  <details class="settings" id="settings"><summary>⚙ Orchestration settings <a class="q" data-doc="webapp.html#settings"></a></summary><div id="setbody"></div></details>
+  <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><div class="filters" id="filters"></div>
+    <button class="mini sec" onclick="clearFinished()" title="Delete every finished task">🗑 Clear finished</button>
+    <a class="q" data-doc="webapp.html#task-cards"></a></div>
   <div id="taskbox"></div>
 </div></div>
 
 <div class="pane" id="pane-chat">
   <div id="taskhead"></div>
-  <div id="chatlog"></div>
-  <div class="chatbar">
-    <textarea id="chatin" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();chatSend();}"></textarea>
+  <div class="chatwrap"><div id="chatlog"></div>
+    <button id="newpill" onclick="stickBottom()">↓ new messages</button></div>
+  <div id="cmdhint"></div>
+  <div class="chatbar" id="chatbar">
+    <input type="file" id="imgin" accept="image/png,image/jpeg,image/webp,image/gif" hidden onchange="attachFiles(this.files); this.value=''">
+    <button class="sec" onclick="$('imgin').click()" title="Attach a screenshot or mockup (or paste / drop an image)">📎</button>
+    <textarea id="chatin" oninput="cmdHint()" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();chatSend();}"></textarea>
     <button onclick="chatSend()">Send</button>
     <a class="q" data-doc="webapp.html#messaging" style="align-self:center"></a>
   </div>
@@ -200,12 +256,14 @@
 
 <div class="grid"><div class="terms" id="terms"></div></div>
 </div>
+<div id="lightbox" onclick="this.style.display='none'"><img id="lbimg"><div class="cap" id="lbcap"></div></div>
 <div id="toast"></div>
 
 <script>
 const $ = id => document.getElementById(id);
 const v = id => $(id).value.trim();
 const esc = s => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+const escA = s => esc(s).replace(/"/g, '&quot;').replace(/'/g, '&#39;');  // for values inside attributes
 const terms = {};
 const DOCS = 'https://sloev.github.io/goober-swarm/docs/';
 const q = (doc, title) => `<a class="q" href="${DOCS}${doc}" target="_blank" rel="noopener" title="${title || 'Open the docs'}" onclick="event.stopPropagation()">?</a>`;
@@ -362,7 +420,7 @@ const who = (n, big) => `<img class="av${big ? ' big' : ''}" src="${avatar(n)}" 
 // ---------- tabs ----------
 function showTab(t) {
   ['tasks', 'chat', 'terms'].forEach(x => { $(`pane-${x}`).classList.toggle('on', x === t); $(`tab-${x}`).classList.toggle('on', x === t); });
-  history.replaceState(null, '', '#' + t);
+  history.replaceState(null, '', t === 'chat' && selTask ? '#task=' + selTask : '#' + t);
   if (t === 'terms') setTimeout(() => Object.keys(terms).forEach(sendSize), 50);  // xterm can't measure while hidden
   else if (t === 'chat') { feedKey = ''; if (last) render(last); $('chatin').focus(); }
 }
@@ -376,23 +434,141 @@ const SUB_COL = {queued:'#8b949e', running:'#d29922', done:'#3fb950', blocked:'#
 
 async function newTask() {
   const t = v('taskin'); if (!t) return;
+  askNotify();
   const d = await api('/api/tasks', {goal:t, lead_agent:v('lead') || null}, 'Task started');
   if (d) { $('taskin').value = ''; openTask(d.task_id); }
 }
 async function newDemo() { const d = await api('/api/tasks/demo', {topic:v('taskin')}, 'Demo task started'); if (d) { $('taskin').value = ''; openTask(d.task_id); } }
 async function newChat() { const d = await api('/api/tasks/chat', {topic:v('taskin')}, 'Conversation started'); if (d) { $('taskin').value = ''; openTask(d.task_id); } }
-function openTask(tid) { selTask = tid; history.replaceState(null, '', '#chat'); showTab('chat'); }
+function openTask(tid) { selTask = tid; showTab('chat'); }
 async function chatSend() {
   const el = $('chatin'), t = el.value.trim(); if (!t) return;
   const dmm = t.match(/^@([A-Za-z]+)[\s:,]+([\s\S]+)$/);
-  el.value = '';
+  el.value = ''; $('cmdhint').style.display = 'none'; stickBottom();
+  if (/^[\/+]/.test(t)) return runCommand(t);
   if (dmm && agentNames.includes(dmm[1].toUpperCase()))
     return api('/api/message', {agent_name:dmm[1].toUpperCase(), message:dmm[2]}, `Sent to ${dmm[1].toUpperCase()}`);
   if (selTask) return api(`/api/tasks/${selTask}/message`, {text:t}, 'Sent');
   const d = await api('/api/tasks', {goal:t, lead_agent:null}, 'Task started');
   if (d) openTask(d.task_id);
 }
-function togglePower() { if (last) api('/api/swarm', {on: !last.enabled}, last.enabled ? 'Swarm OFF: everything stopped' : 'Swarm ON'); }
+async function newTemplate(tpl) {
+  const d = await api('/api/tasks/template', {template:tpl, text:v('taskin')}, 'Task started');
+  if (d) { $('taskin').value = ''; openTask(d.task_id); }
+}
+async function deleteTask(tid, ev) {
+  if (ev) ev.stopPropagation();
+  const t = last && last.tasks.find(x => x.id === tid);
+  if (!confirm(`Delete this task${t && ['RUNNING', 'PAUSED'].includes(t.status) ? ' (it will be cancelled)' : ''} and its messages?\nFiles the swarm wrote stay in the workspace.`)) return;
+  const r = await fetch(`/api/tasks/${tid}`, {method:'DELETE'});
+  if (!r.ok) return toast('Delete failed', true);
+  if (selTask === tid) { selTask = null; showTab('tasks'); }
+  toast('Task deleted'); tick();
+}
+async function clearFinished() {
+  if (!confirm('Delete every finished task and its messages?')) return;
+  const d = await api('/api/tasks/clear-finished', {}); if (d) toast(`Deleted ${d.deleted} task(s)`);
+}
+function retryTask(tid, ev) { ev.stopPropagation(); api(`/api/tasks/${tid}/retry`, {}, 'Handing it to a different lead'); }
+function retrySub(tid, sid, ev) { ev.stopPropagation(); api(`/api/tasks/${tid}/subtasks/${sid}/retry`, {}, `Retrying ${sid}`); }
+async function decideRun(rid, decision, cmd) {
+  let pattern = '';
+  if (decision === 'always') {
+    const meta = /[;&|`$<>(){}\n]/.test(cmd), first = cmd.trim().split(/\s+/)[0];
+    pattern = prompt('Always allow commands matching (the exact command, or a pattern with *).\nPatterns never match commands that chain with ; && | etc.',
+                     meta ? cmd : (cmd.trim() === first ? cmd.trim() : first + ' *'));
+    if (pattern === null) return;
+  }
+  api(`/api/runs/${rid}`, {decision, pattern}, decision === 'deny' ? 'Denied' : 'Allowed');
+}
+function openFirstApproval() { const r = last && last.pending_runs[0]; if (r) openTask(r.tid); }
+async function setSetting(k, val) { await api('/api/settings', {[k]: val}, 'Saved'); }
+function addAllow() {
+  const el = $('allowin'), p = el.value.trim(); if (!p) return;
+  setSetting('run_allow', [...last.settings.run_allow, p]); el.value = '';
+}
+function delAllow(p) { setSetting('run_allow', last.settings.run_allow.filter(x => x !== p)); }
+
+// ---------- images: screenshots, recordings, attachments ----------
+function lightbox(src, cap) { $('lbimg').src = src; $('lbcap').textContent = cap || ''; $('lightbox').style.display = 'flex'; }
+const players = {};
+function playFrames(id) {
+  const img = $(id); if (!img) return;
+  const fr = JSON.parse(img.dataset.frames);
+  if (players[id]) { clearInterval(players[id]); delete players[id]; return; }
+  let i = 0;
+  players[id] = setInterval(() => { i = (i + 1) % fr.length; const el = $(id); if (el) el.src = fr[i].src; else clearInterval(players[id]); }, 350);
+}
+async function attachFiles(files) {
+  const t = selTask && last.tasks.find(x => x.id === selTask);
+  if (!t) return toast('Open a task first, then attach images to it', true);
+  for (const f of [...files].filter(f => f.type.startsWith('image/'))) {
+    if (f.size > 8e6) { toast(`${f.name} is over 8 MB`, true); continue; }
+    const text = $('chatin').value.trim(); $('chatin').value = '';
+    const r = await fetch(`/api/tasks/${t.id}/image?text=${encodeURIComponent(text)}`, {method:'POST', headers:{'Content-Type':f.type}, body:f});
+    toast(r.ok ? 'Image sent' : 'Upload failed', !r.ok);
+  }
+  stickBottom(); tick();
+}
+$('chatin').addEventListener('paste', e => {
+  const imgs = [...(e.clipboardData || {}).files || []].filter(f => f.type.startsWith('image/'));
+  if (imgs.length) { e.preventDefault(); attachFiles(imgs); }
+});
+for (const el of [$('chatbar'), $('chatlog')]) {
+  el.addEventListener('dragover', e => { e.preventDefault(); $('chatbar').classList.add('drop'); });
+  el.addEventListener('dragleave', () => $('chatbar').classList.remove('drop'));
+  el.addEventListener('drop', e => { e.preventDefault(); $('chatbar').classList.remove('drop'); attachFiles(e.dataTransfer.files); });
+}
+const startedAt = {};
+function since(tid, name) {  // how long a Goober has been on its current turn (seen by this page)
+  const k = tid + name; startedAt[k] = startedAt[k] || Date.now();
+  const s = Math.round((Date.now() - startedAt[k]) / 1000);
+  return s < 5 ? '' : s < 120 ? `${s}s` : `${Math.round(s / 60)}m`;
+}
+function pruneStarted(d) {
+  const live = new Set(d.tasks.flatMap(t => (t.active || []).map(a => t.id + a)));
+  for (const k of Object.keys(startedAt)) if (!live.has(k)) delete startedAt[k];
+}
+const CREDIT = ['💜', '🦄', '🍕', '🐙', '🌈', '🔥', '✨', '🧃', '🛸', '🍩', '🐸', '🎈', '🪩', '🧠', '🦖'];
+$('credit').textContent = `with ${CREDIT[Math.floor(Math.random() * CREDIT.length)]} from supernihil`;
+
+// ---------- chat commands ----------
+const COMMANDS = [
+  ['+ text', 'add a subtask; the orchestrator picks who does it'], ['+ @NAME text', 'add a subtask for one Goober'],
+  ['/retry s3', 'redo subtask s3 (with someone else)'], ['/retry', 'hand the task to a different lead'],
+  ['/pause', 'switch the task off'], ['/resume', 'switch it back on'], ['/cancel', 'cancel the task'],
+  ['/delete', 'delete the task'], ['@NAME text', 'talk to one Goober directly'], ['/help', 'show this list']];
+function cmdHint() {
+  const t = $('chatin').value, h = $('cmdhint');
+  if (!/^[\/+]/.test(t) || t.includes('\n')) { h.style.display = 'none'; return; }
+  const rows = COMMANDS.filter(([c]) => c.startsWith(t.split(' ')[0]) || t.length < 2);
+  h.innerHTML = (rows.length ? rows : COMMANDS).map(([c, d]) => `<div><b>${esc(c)}</b> · ${esc(d)}</div>`).join('');
+  h.style.display = 'block';
+}
+async function runCommand(t) {
+  const task = selTask && last.tasks.find(x => x.id === selTask);
+  const need = () => { if (!task) toast('Open a task first (Tasks tab)', true); return !!task; };
+  let m;
+  if (t === '/help') { cmdHint(); $('chatin').value = '/'; cmdHint(); return; }
+  if ((m = t.match(/^\+\s*(?:@([A-Za-z]+)[\s:,]+)?([\s\S]+)$/))) {
+    if (need()) api(`/api/tasks/${task.id}/subtasks`, {text:m[2].trim(), agent:(m[1] || '').toUpperCase()}, 'Subtask added');
+    return;
+  }
+  if ((m = t.match(/^\/retry(?:\s+(s\d+))?$/i))) {
+    if (!need()) return;
+    return m[1] ? api(`/api/tasks/${task.id}/subtasks/${m[1].toLowerCase()}/retry`, {}, `Retrying ${m[1]}`)
+                : api(`/api/tasks/${task.id}/retry`, {}, 'Handing it to a different lead');
+  }
+  if (/^\/(pause|resume)$/i.test(t)) {
+    if (!need()) return;
+    const want = /pause/i.test(t) ? 'RUNNING' : 'PAUSED';
+    return task.status === want || task.kind === 'chat' ? api(`/api/tasks/${task.id}/toggle`, {}) : toast(`Task is ${task.status}`, true);
+  }
+  if (/^\/cancel$/i.test(t)) return need() && api(`/api/tasks/${task.id}/cancel`, {}, 'Task cancelled');
+  if (/^\/delete$/i.test(t)) return need() && deleteTask(task.id);
+  toast('Unknown command: type /help', true);
+}
+ { if (last) api('/api/swarm', {on: !last.enabled}, last.enabled ? 'Swarm OFF: everything stopped' : 'Swarm ON'); }
 function toggleTask(tid, ev) { ev.stopPropagation(); api(`/api/tasks/${tid}/toggle`, {}); }
 function setFilter(f) { filter = f; if (last) renderTasks(last); }
 function cancelTask(tid, ev) { ev.stopPropagation(); api(`/api/tasks/${tid}/cancel`, {}, 'Task cancelled'); }
@@ -410,21 +586,29 @@ function taskCard(t, d, full) {
       <span class="st st-${t.status}">${t.status}</span>
       <span class="goal" title="${esc(t.goal)}" ${full ? 'style="white-space:normal"' : ''}>${esc(full ? t.goal : t.goal.split('\n')[0])}</span>
       ${t.kind !== 'work' ? `<span class="kind">${chat ? '🗣 chat' : '🎨 demo'}</span>` : ''}
-      <span class="meta">${chat ? `${(t.participants || []).map(x => who(x)).join(' ')} · ${t.steps} messages` : `lead ${who(t.lead)} · ${t.steps} turns${subs.length ? ` · ${nd}/${subs.length} subtasks` : ''}`} · ${dur}</span>
+      <span class="meta">${chat ? `${(t.participants || []).map(x => who(x)).join(' ')} · ${t.steps} messages` : `lead ${t.lead ? who(t.lead) : '🗳 <i>choosing…</i>'} · ${t.steps} turns${subs.length ? ` · ${nd}/${subs.length} subtasks` : ''}`} · ${dur}</span>
       ${t.view ? `<a class="view" href="/view/${t.view}" target="_blank" onclick="event.stopPropagation()" title="Open what the swarm built">▶ Open</a>` : ''}
       <span class="acts">
         ${full ? q('webapp.html#task-controls', 'Task controls') : ''}
         ${live || chat ? `<button class="mini ${run ? 'warn' : ''}" onclick="toggleTask('${t.id}', event)" title="Task on/off">${run ? '⏸ Off' : '▶ On'}</button>` : ''}
         ${live ? `<button class="mini bad" onclick="cancelTask('${t.id}', event)">Cancel</button>` : ''}
+        ${!live && !chat && t.status !== 'DONE' ? `<button class="mini warn" onclick="retryTask('${t.id}', event)" title="Hand it to a different lead, continuing from the current state">↻ Retry</button>` : ''}
+        ${!live || full ? `<button class="mini sec" onclick="deleteTask('${t.id}', event)" title="Delete task and its messages">🗑</button>` : ''}
       </span>
     </div>
     <div class="prog"><div style="width:${chat ? (run ? 100 : 0) : (run ? Math.max(pct, 4) : pct)}%"></div></div>
-    ${run && act.length ? `<div class="meta working">${act.map(x => who(x)).join(' ')} ${act.length > 1 ? 'are' : 'is'} working${!d.enabled ? ' (swarm is OFF)' : '…'}</div>` : ''}
+    ${t.phase ? `<div class="meta working">🗳 ${esc(t.phase)}…</div>` : ''}
+    ${(t.pending || []).length ? `<div class="meta" style="color:#d29922">⚠ ${t.pending.length} command${t.pending.length > 1 ? 's' : ''} waiting for your approval</div>` : ''}
+    ${run && act.length ? `<div class="meta working">${act.map(x => who(x) + ` <span class="meta">${since(t.id, x)}</span>`).join(' ')} ${act.length > 1 ? 'are' : 'is'} working${!d.enabled ? ' (swarm is OFF)' : '…'}</div>` : ''}
+    ${t.asking ? `<div class="meta" style="color:#58a6ff">❓ ${who(t.asking.agent)} is waiting for your answer</div>` : ''}
     ${(live || full) && subs.length ? `<div class="subs">${full ? `<div class="meta">Subtasks ${q('concepts.html#subtasks')}</div>` : ''}${subs.map(s => `<div class="sb">
         <span class="ic" style="color:${SUB_COL[s.status]}" title="${s.status}">${SUB_IC[s.status] || '?'}</span>
-        <span class="who">${who(s.from)} → ${who(s.to)}</span>
+        <span class="who">${s.review ? '🔍 ' : ''}${s.id} ${who(s.from)} → ${s.to ? who(s.to) : '🗳 <i>choosing</i>'}</span>
         <span class="txt" title="${esc(s.msg)}${s.result ? '\n\n→ ' + esc(s.result) : ''}">${esc(s.msg)}${s.result ? ' <i>→ ' + esc(s.result) + '</i>' : ''}</span>
+        ${full && !['queued', 'running'].includes(s.status) ? `<button class="mini sec" onclick="retrySub('${t.id}','${s.id}', event)" title="Redo this part">↻</button>` : ''}
       </div>`).join('')}</div>` : ''}
+    ${full && (t.files || []).length ? `<div class="files"><span class="meta">Files ${q('webapp.html#files')}</span>${t.files.map(f =>
+      `<a href="/view/${encodeURI(f)}" target="_blank" title="Open ${esc(f)}">📄 ${esc(f)}</a>`).join('')}</div>` : ''}
     ${!run && t.result ? `<div class="result">${esc(full ? t.result : t.result.slice(0, 240))}</div>` : ''}
   </div>`;
 }
@@ -439,42 +623,166 @@ function renderTasks(d) {
     : '<div class="empty">No tasks here yet. Describe some work above, or try a 🎨 demo task.</div>';
 }
 
+function md(text) {  // tiny markdown: fenced code, inline code, bold
+  const parts = String(text).split(/```[\w-]*\n?/);
+  return parts.map((p, i) => i % 2 ? `<pre><code>${esc(p.replace(/\n$/, ''))}</code></pre>`
+    : esc(p).replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>')).join('');
+}
 function bubble(m) {
   const time = new Date(m.ts * 1000).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit', second:'2-digit'});
   const k = m.kind;
-  if (['WRITE', 'READ', 'GIT', 'REROUTE', 'SYSTEM', 'TALENT'].includes(k)) {
-    const ic = {WRITE:'📝', READ:'📖', GIT:'🌿', REROUTE:'↪', SYSTEM:'⚙', TALENT:'✨'}[k];
+  if (k === 'BID') return `<div class="cm bid">${md(m.body)} <span class="meta">· ${time}</span></div>`;
+  if (k === 'APPROVE') {
+    const [rid, ...rest] = m.body.split('|'), cmd = rest.join('|');
+    const open = last && last.pending_runs.some(r => r.id === rid);
+    return `<div class="cm approve"><div class="hd">${who(m.sender, 1)} wants to run · ${time} ${q('webapp.html#run-approvals')}</div><pre><code>${esc(cmd)}</code></pre>
+      ${open ? `<div class="btns"><button class="mini" onclick="decideRun('${rid}','allow',${escA(JSON.stringify(cmd))})">✓ Allow once</button>
+      <button class="mini warn" onclick="decideRun('${rid}','always',${escA(JSON.stringify(cmd))})">✓ Always allow…</button>
+      <button class="mini bad" onclick="decideRun('${rid}','deny','')">✗ Deny</button></div>` : '<span class="meta">decided</span>'}</div>`;
+  }
+  if (k === 'RUN') {
+    if (/^[✓✗] /.test(m.body)) return `<div class="cm sys">${who(m.sender)} ${esc(m.body)} · ${time}</div>`;
+    const [head, ...rest] = m.body.split('\n');
+    return `<div class="cm run">▶ ${who(m.sender)} <code>${esc(head.replace(/^RUN /, ''))}</code> · ${time}<details><summary>output</summary>${md(rest.join('\n'))}</details></div>`;
+  }
+  if (k === 'SHOT') {
+    let s; try { s = JSON.parse(m.body); } catch (e) { s = {target:m.body, frames:[]}; }
+    const fr = s.frames || [], id = 'sh' + Math.round(m.ts * 1000);
+    const head = m.sender === 'USER' ? `${who('USER', 1)} attached ${fr.length > 1 ? fr.length + ' images' : 'an image'}`
+      : `📸 ${who(m.sender, 1)} looked at <code>${esc(s.target)}</code> · ${esc(s.size || '')}${s.steps ? ` · <span class="meta">${esc(s.steps)}</span>` : ''}`;
+    const imgs = fr.length > 1 && /frame/.test(fr[1].label)
+      ? `<figure><img id="${id}" src="${fr[0].src}" data-frames='${escA(JSON.stringify(fr))}' onclick="lightbox(this.src, '${escA(s.target)}')"><figcaption>
+          <button class="mini sec" onclick="playFrames('${id}')">▶ play ${fr.length} frames</button></figcaption></figure>`
+      : fr.map(f => `<figure><img loading="lazy" src="${f.src}" onclick="lightbox(this.src, ${escA(JSON.stringify(f.label))})"><figcaption>${esc(f.label)}</figcaption></figure>`).join('');
+    const bad = [...(s.issues || []).map(x => '⚠ ' + x), ...(s.console || []).map(x => '🐞 ' + x)];
+    return `<div class="cm shot ${m.sender === 'USER' ? 'user' : ''}" style="border-left-color:${colorOf(m.sender)}"><div class="hd">${head} · ${time} ${q('webapp.html#screenshots')}</div>
+      ${s.caption ? `<div class="txt">${md(s.caption)}</div>` : ''}${s.error ? `<div class="meta" style="color:#f85149">${esc(s.error)}</div>` : ''}
+      <div class="shots">${imgs}</div>
+      ${bad.length ? `<ul class="issues">${bad.slice(0, 8).map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : (fr.length && m.sender !== 'USER' ? '<div class="meta">✓ no layout issues found</div>' : '')}</div>`;
+  }
+  if (k === 'ASK') return `<div class="cm ask"><div class="hd">❓ ${who(m.sender, 1)} asks you · ${time}</div><div class="txt">${md(m.body)}</div>
+    <div class="meta">Reply in the box below: your answer goes to ${esc(m.sender)}.</div></div>`;
+  if (['WRITE', 'READ', 'GIT', 'REROUTE', 'SYSTEM', 'TALENT', 'FETCH', 'SEARCH', 'DIFF'].includes(k)) {
+    const ic = {WRITE:'📝', READ:'📖', GIT:'🌿', REROUTE:'↪', SYSTEM:'⚙', TALENT:'✨', FETCH:'🌐', SEARCH:'🔎', DIFF:'±'}[k];
     return `<div class="cm sys">${ic} ${who(m.sender)} ${k.toLowerCase()} ${esc(m.body.length > 160 ? m.body.slice(0, 160) + '…' : m.body)} · ${time}</div>`;
   }
   const user = m.sender === 'USER' || m.sender === 'MCP_CLIENT';
   const cls = user ? 'user' : (k === 'DONE' ? 'ok' : (['BLOCKED', 'FAILED', 'STALLED', 'ERROR', 'MAX_STEPS'].includes(k) ? 'bad' : ''));
-  if (k === 'CHAT' && !user) return `<div class="cm chat" style="border-left-color:${colorOf(m.sender)}"><div class="hd">${who(m.sender, 1)} · ${time}</div>${esc(m.body)}</div>`;
-  const label = {TASK:'new task', CHAT:'says', PAUSED:'paused', RESUMED:'resumed', FOLLOWUP:'follow-up', DIRECT:'direct', DELEGATE:'delegates', DONE:'done', BLOCKED:'blocked', REPLY:'reply'}[k] || k.toLowerCase();
-  const body = m.body.length > 700
-    ? `${esc(m.body.slice(0, 400))}<details><summary>show all (${m.body.length} chars)</summary>${esc(m.body.slice(400))}</details>`
-    : esc(m.body);
+  if (k === 'CHAT' && !user) return `<div class="cm chat" style="border-left-color:${colorOf(m.sender)}"><div class="hd">${who(m.sender, 1)} · ${time}</div>${md(m.body)}</div>`;
+  const label = {TASK:'new task', SUBTASK:'subtask', CHAT:'says', PAUSED:'paused', RESUMED:'resumed', FOLLOWUP:'follow-up', DIRECT:'direct', DELEGATE:'delegates', DONE:'done', BLOCKED:'blocked', REPLY:'reply'}[k] || k.toLowerCase();
+  const body = m.body.length > 900
+    ? `${md(m.body.slice(0, 500))}<details><summary>show all (${m.body.length} chars)</summary>${md(m.body.slice(500))}</details>`
+    : md(m.body);
   return `<div class="cm ${cls}" style="border-left-color:${colorOf(m.sender)}"><div class="hd">${who(m.sender, 1)} → ${who(m.target)} · ${label} · ${time}</div>${body}</div>`;
 }
 
-function renderChat(d) {
+// Stick to the bottom until the user scrolls away; a pill offers the way back.
+let stick = true, thread = {tid:null, msgs:[], since:0, busy:false};
+const nearBottom = b => b.scrollHeight - b.scrollTop - b.clientHeight < 40;
+function stickBottom() { stick = true; quietUntil = Date.now() + 150; const b = $('chatlog'); b.scrollTop = b.scrollHeight; $('newpill').style.display = 'none'; }
+let quietUntil = 0;  // scroll events caused by re-rendering are not the user scrolling away
+$('chatlog').addEventListener('scroll', () => {
+  if (Date.now() < quietUntil) return;
+  stick = nearBottom($('chatlog')); if (stick) $('newpill').style.display = 'none';
+});
+new ResizeObserver(() => { if (stick) $('chatlog').scrollTop = $('chatlog').scrollHeight; }).observe($('chatlog'));
+async function loadThread(tid) {  // a task's full history from the database, then only what's new
+  if (thread.busy) return;
+  if (thread.tid !== tid) thread = {tid, msgs:[], since:0, busy:false};
+  thread.busy = true;
+  try {
+    const r = await fetch(`/api/tasks/${tid}/messages?since=${thread.since}`);
+    if (r.ok && thread.tid === tid) {
+      const {messages} = await r.json();
+      if (messages.length) { thread.msgs.push(...messages); thread.since = messages[messages.length - 1].ts; }
+    }
+  } catch (e) {}
+  thread.busy = false;
+  if (last) renderChat(last, true);
+}
+function renderChat(d, fromThread) {
   const t = selTask && d.tasks.find(x => x.id === selTask);
-  const msgs = d.feed.filter(m => t ? m.task_id === t.id : true);
+  if (t && !fromThread) loadThread(t.id);
+  const msgs = t ? (thread.tid === t.id ? thread.msgs : []) : d.feed;
   $('taskhead').innerHTML = t ? taskCard(t, d, true)
     : `<div class="tk" style="cursor:default"><button class="back" onclick="showTab('tasks')">← Tasks</button>
        &nbsp;All swarm activity. Open a task from <b>Tasks</b> to see its own conversation.</div>`;
   $('tab-chat').textContent = t ? '💬 ' + (t.goal.split('\n')[0].slice(0, 28) + (t.goal.length > 28 ? '…' : '')) : '💬 Chat';
   $('chatin').placeholder = t
-    ? (t.kind === 'chat' ? 'Join the conversation…' : `Message ${t.lead} (the lead)${t.status !== 'RUNNING' ? ' — reopens the task' : ''}… · @NAME message = one Goober`)
+    ? (t.asking ? `Answer ${t.asking.agent}'s question…` : t.kind === 'chat' ? 'Join the conversation…' : `Message ${t.lead} (the lead)${t.status !== 'RUNNING' ? ' — reopens the task' : ''}… · @NAME message = one Goober`)
     : 'Start a new task… · @NAME message = talk to one Goober';
-  const key = `${selTask}|${msgs.length}|${msgs.length ? msgs[msgs.length - 1].ts : 0}`;
+  const pend = d.pending_runs.map(r => r.id).join(',');
+  const key = `${selTask}|${msgs.length}|${msgs.length ? msgs[msgs.length - 1].ts : 0}|${pend}`;
   if (key === feedKey) return;
+  const grew = feedKey.split('|')[0] === String(selTask) && msgs.length > +(feedKey.split('|')[1] || 0);
   feedKey = key;
-  const box = $('chatlog'), atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+  const box = $('chatlog');
+  if (box.dataset.sel !== String(selTask)) { stick = true; box.dataset.sel = String(selTask); }
+  const keep = box.scrollTop;
+  quietUntil = Date.now() + 150;
   box.innerHTML = msgs.length ? msgs.map(bubble).join('') : '<div class="empty">No messages yet.</div>';
-  if (atBottom || box.dataset.sel !== String(selTask)) { box.scrollTop = box.scrollHeight; box.dataset.sel = String(selTask); }
+  for (const img of box.querySelectorAll('img'))  // screenshots load after layout: keep the bottom pinned
+    img.addEventListener('load', () => { if (stick) { quietUntil = Date.now() + 150; box.scrollTop = box.scrollHeight; } }, {once:true});
+  if (stick) box.scrollTop = box.scrollHeight;
+  else { box.scrollTop = keep; if (grew) $('newpill').style.display = 'block'; }
 }
 
-function render(d) { renderTasks(d); renderChat(d); }
+function renderSettings(d) {
+  const s = d.settings, key = JSON.stringify(s);
+  if ($('setbody').dataset.key === key) return;
+  $('setbody').dataset.key = key;
+  $('setbody').innerHTML = `
+    <div class="srow"><label>Choosing who works</label>
+      <select onchange="setSetting('bidding', this.value)">
+        <option value="full" ${s.bidding === 'full' ? 'selected' : ''}>🗳 Bidding: ask candidates (best picks)</option>
+        <option value="quick" ${s.bidding === 'quick' ? 'selected' : ''}>⚡ Quick: talents + track record only</option></select>
+      ${q('concepts.html#choosing')}</div>
+    <div class="srow"><label>Review before done</label>
+      <select onchange="setSetting('review', this.value === 'on')">
+        <option value="on" ${s.review ? 'selected' : ''}>🔍 On: a second Goober reviews changed files</option>
+        <option value="off" ${!s.review ? 'selected' : ''}>Off</option></select>
+      ${q('concepts.html#review')}</div>
+    <div class="srow"><label>Running commands</label>
+      <select onchange="setSetting('run_mode', this.value)">
+        <option value="off" ${s.run_mode === 'off' ? 'selected' : ''}>⛔ Off: Goobers can't run commands</option>
+        <option value="ask" ${s.run_mode === 'ask' ? 'selected' : ''}>✋ Ask me (allowlisted commands run directly)</option>
+        <option value="all" ${s.run_mode === 'all' ? 'selected' : ''}>⚠ Allow everything (inside the VM)</option></select>
+      ${q('webapp.html#run-approvals')}</div>
+    <div class="srow"><label>Always allowed</label>
+      ${s.run_allow.map(p => `<span class="chip">${esc(p)}<button onclick="delAllow(${escA(JSON.stringify(p))})" title="Remove">×</button></span>`).join('') || '<span class="meta">nothing yet</span>'}
+      <input id="allowin" placeholder="e.g. pytest*  or  npm test" style="max-width:220px" onkeydown="if(event.key==='Enter')addAllow()">
+      <button class="mini" onclick="addAllow()">Add</button></div>`;
+}
+
+// ---------- notifications ----------
+let prevStatus = {}, seenRuns = new Set(), unseen = 0;
+function askNotify() { if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission(); }
+function notify(title, body, tid) {
+  unseen++; document.title = `(${unseen}) Goober Swarm`;
+  if ('Notification' in window && Notification.permission === 'granted' && document.hidden) {
+    const n = new Notification(title, {body, icon:avatar('DERP')}); n.onclick = () => { window.focus(); openTask(tid); n.close(); };
+  }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { unseen = 0; document.title = 'Goober Swarm'; } });
+function watch(d) {
+  for (const t of d.tasks) {
+    const was = prevStatus[t.id];
+    if (was === 'RUNNING' && t.status !== 'RUNNING' && t.status !== 'PAUSED')
+      notify(`Task ${t.status.toLowerCase()}`, t.goal.split('\n')[0].slice(0, 80), t.id);
+    prevStatus[t.id] = t.status;
+  }
+  for (const r of d.pending_runs) if (!seenRuns.has(r.id)) {
+    seenRuns.add(r.id);
+    notify(`${r.agent} wants to run a command`, r.cmd, r.tid);
+  }
+}
+
+function render(d) {
+  for (const t of d.tasks) t.pending = d.pending_runs.filter(r => r.tid === t.id);
+  pruneStarted(d); renderTasks(d); renderChat(d); renderSettings(d); watch(d);
+  const n = d.pending_runs.length;
+  $('approvec').style.display = n ? '' : 'none'; $('approvec').textContent = `⚠ ${n} to approve`;
+}
 
 // ---------- status polling ----------
 async function tick() {
@@ -494,7 +802,10 @@ async function tick() {
     $(`au-${n}`).textContent = `[${a.auth_status}]`; $(`au-${n}`).className = `A-${a.auth_status}`;
     const cd = a.cooldown_remaining_sec ? ` ${a.cooldown_remaining_sec}s` : '';
     $(`st-${n}`).textContent = `${a.status}${cd} · ${a.turns_used}/${a.max_turns}${a.pty_open ? ' · ⌨ live' : ''}${a.session_live ? ' · ● session' : (a.conversation_id ? ' · ○ session' : '')}`;
-    $(`tl-${n}`).innerHTML = `${esc(a.provider)}${a.model ? ' · ' + esc(a.model) : ''} | ${esc(a.talents)}` +
+    const st = a.stats || {};
+    const stx = st.turns ? ` <span class="stats" title="parts done · parts blocked + failed turns · average turn time">| ✓ ${st.done} · ✗ ${st.blocked + st.fails} · ~${st.avg_secs}s/turn${st.benched ? ' · <span class="bench">🪑 benched</span>' : ''}</span>` : '';
+    const eye = st.vision ? ' <span class="eye" title="Vision verified: gets screenshots as images">👁 sees</span>' : '';
+    $(`tl-${n}`).innerHTML = `${esc(a.provider)}${a.model ? ' · ' + esc(a.model) : ''} | ${esc(a.talents)}${eye}${stx}` +
       (a.last_error ? ` <span class="err">| ${esc(a.last_error)}</span>` : '');
     $(`tl-${n}`).title = (a.auth_hint ? 'Auth: ' + a.auth_hint + '\n' : '') + (a.last_error || '');
     $(`c-${n}`).classList.toggle('live', a.interactive);
@@ -507,7 +818,9 @@ async function tick() {
   });
   $('envlist').textContent = Object.entries(d.env || {}).map(([k, val]) => `${k}=${val}`).join('  ·  ') || 'No keys saved.';
 }
-showTab(['#chat', '#terms'].includes(location.hash) ? location.hash.slice(1) : 'tasks');
+const startHash = location.hash;
+if (startHash.startsWith('#task=')) openTask(startHash.slice(6));  // deep link to one task's chat
+else showTab(['#chat', '#terms'].includes(startHash) ? startHash.slice(1) : 'tasks');
 tick(); setInterval(tick, 1500);
 </script>
 </body>

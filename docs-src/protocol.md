@@ -5,6 +5,12 @@ carries it out. Tags must start a line; everything else in a reply is ignored.
 
 {{tags}}
 
+`@SHOT` example: the page at phone size, then click a button and record its animation:
+
+```text
+@SHOT:demos/pricing/index.html mobile | click #billing-switch; record 6 250
+```
+
 `@WRITE` is followed by a fenced code block containing the **full** file:
 
 ```text
@@ -18,8 +24,16 @@ def hello(name):
 
 ## What the orchestrator does {#execution}
 
-- `@READ` and `@GIT` results, and any write errors, come back to the same Goober on its next turn.
-- `@TO` creates a [subtask](concepts.html#subtasks) and queues the brief for that teammate; helpers can't use it.
+- `@READ`, `@SEARCH`, `@DIFF`, `@FETCH`, `@RUN`, `@SHOT` and `@GIT` results, and any write errors, come back to the
+  same Goober on its next turn.
+- `@SPLIT` creates a [subtask](concepts.html#subtasks) and the orchestrator [chooses](concepts.html#choosing) who does
+  it; `@TO` gives it to one named teammate. Helpers can't use either.
+- `@RUN` and `@SERVE` follow your [run permissions](concepts.html#running). Commands run in the repo inside the VM,
+  with secrets stripped from the environment. Servers stop when the task ends.
+- `@SHOT` screenshots a repo file or `http://localhost:PORT` ([seeing the work](concepts.html#seeing)); `@FETCH`
+  renders a web page in the same browser and returns it as markdown, marked as untrusted data. Neither can reach the
+  orchestrator's own ports or private network addresses.
+- `@ASK` puts a question to you and waits; your answer goes to the asker.
 - A helper's `@DONE` / `@BLOCKED` goes back to the lead with a list of parts still running.
 - The lead's `@DONE` finishes the task once all delegated parts have reported.
 - Paths are relative to the active repo; nothing outside the workspace (or secret files) can be read or written.

@@ -6,7 +6,8 @@ export DEBIAN_FRONTEND=noninteractive
 echo "==> [STEP 1/9] Installing Headless Base Tools & Python"
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends \
-  python3 python3-pip python3-venv git curl wget jq unzip ca-certificates gnupg fonts-liberation socat
+  python3 python3-pip python3-venv git curl wget jq unzip ca-certificates gnupg fonts-liberation socat \
+  ripgrep fonts-noto-color-emoji   # @SEARCH; emoji in @SHOT screenshots
 
 echo "==> [STEP 2/9] Installing GitHub CLI (gh)"
 sudo mkdir -p -m 755 /etc/apt/keyrings

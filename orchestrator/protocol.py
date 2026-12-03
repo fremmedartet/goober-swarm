@@ -1,42 +1,88 @@
 """UCP-1: ultra-compact peer-to-peer protocol between Goobers, routed by the orchestrator.
 
-Work model
+Work model (fully automatic orchestration)
 - Every Goober has its own queue + worker, so different Goobers work IN PARALLEL; one Goober handles one turn at a time.
-- The task's LEAD does the work itself by default and delegates (@TO) only sizeable, independent parts to the teammate
-  whose talents fit. All @TO lines of one reply run in parallel. Helpers do exactly their part and report @DONE back
-  to the lead; they cannot re-delegate (that caused endless ping-pong).
+- The ORCHESTRATOR picks who works on what: candidates are shortlisted by talent match, track record, idleness and
+  provider load, then (bidding mode "full") asked in parallel to score how well they fit. Best total wins.
+- The task's LEAD does the work itself by default. When the goal has sizeable independent parts it emits @SPLIT; the
+  orchestrator runs ONE bid round for the batch and assigns each part to the best-suited free Goober. @TO:NAME stays
+  as an explicit override. Helpers do exactly their part and report back; they cannot re-delegate.
+- Before a task is marked done, another Goober reviews the changed files (setting "review").
 - Reports that pile up for a busy lead are merged into one turn.
 - Swarm on/off (global) and pause/resume (per task) stop in-flight turns; their messages are re-queued or parked.
+- Goobers can SEE their work: @SHOT renders pages in the VM's headless Chrome. The user sees the frames in the chat;
+  every Goober gets a text layout report, and Goobers whose vision was verified also get the images attached.
 """
-import asyncio, json, random, re, time, traceback
+import asyncio, fnmatch, json, os, random, re, shutil, signal, socket, time, traceback
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Deque, Dict, List, Optional, Set
+from typing import Deque, Dict, List, Optional, Set, Tuple
+from urllib.parse import quote
+import browser
 from agents import AgentManager
 from db import SwarmDB
 from git_fs import WorkspaceManager
 
 BT3 = chr(96) * 3
 WRITE_RE = re.compile(r"^@WRITE:[ \t]*([^\n]+?)[ \t]*\n" + BT3 + r"[^\n]*\n([\s\S]*?)\n?" + BT3 + r"[ \t]*$", re.MULTILINE)
-CMD_RE = re.compile(r"^@(TO|READ|GIT|DONE|BLOCKED):[ \t]*(.*)$", re.MULTILINE)
+CMD_RE = re.compile(r"^@(TO|SPLIT|READ|RUN|SHOT|FETCH|SEARCH|DIFF|SERVE|ASK|GIT|DONE|BLOCKED):[ \t]*(.*)$", re.MULTILINE)
+WROTE_RE = re.compile(r"^\[FS OK\] Wrote \d+ bytes to (.+)$")
 MAX_STEPS = 60      # agent turns per work task before we stop it
 MAX_NUDGES = 2      # "please answer in UCP-1" retries per task
 FEED_SIZE = 500
+RUN_TIMEOUT = 180   # seconds for one @RUN command
+BID_TIMEOUT = 60    # seconds a Goober gets to answer a bid
+BID_ENOUGH = 20     # after this many seconds, stop waiting once at least 3 bids are in
+VISION_PROBE = 2    # bump to re-test every Goober's vision
+MAX_SERVERS = 3     # background dev servers per task (@SERVE)
+SERVE_WAIT = 40     # seconds for a dev server to start listening
+VISUAL_WORDS = {"html", "css", "design", "page", "layout", "visual", "canvas", "animation", "animated", "style",
+                "styling", "website", "landing", "screenshot", "responsive", "game", "theme", "colors", "frontend"}
 STATE_FILE = Path.home() / ".config" / "goober" / "swarm.json"
 OPEN = ("queued", "running")
+DEFAULT_SETTINGS = {"enabled": True, "bidding": "full", "review": True,
+                    "run_mode": "ask",          # off | ask | all   (permission for @RUN shell commands)
+                    "run_allow": []}            # command patterns that run without asking, e.g. "pytest*"
+RUN_MODES = ("off", "ask", "all")
+SHELL_META = re.compile(r"[;&|`$<>(){}\n]")  # chaining/substitution: a wildcard pattern never matches these
+GROUP_CAP = {"opencode": 2, "openrouter": 2}   # max concurrent turns on one shared free pool
 
 LEAD_ORDER = ["DERP", "CHONK", "HONK", "GRONK", "SPLAT", "ZONK", "BLORP", "KLONK", "SNOOT",
-              "GLORP", "GOOBER", "DOOFUS", "WOBBLE", "SNORT", "WIBBLE", "PLONK", "PICKLE", "SQUONK", "BLOOP", "FIZZ"]  # agents not listed are tried last
+              "GLORP", "GOOBER", "DOOFUS", "WOBBLE", "SNORT", "WIBBLE", "PLONK", "PICKLE", "SQUONK", "BLOOP", "FIZZ"]  # fallback order
 
-TAGS_HELP = (
-    "Reply ONLY with tags, each at the START of a line:\n"
-    "  @READ:path            (file or directory; contents come back next turn)\n"
-    "  @WRITE:path           followed by a fenced code block with the FULL file content\n"
-    "{to_line}"
-    "  @GIT:STATUS  or  @GIT:COMMIT:message  (commit + push)\n"
-    "  @DONE:summary         when your work is complete\n"
-    "  @BLOCKED:reason\n")
+# Example tags are indented on purpose so an echoed prompt can never be parsed as commands.
+TAG_LINES = [
+    ("all", "  @READ:path            file or directory; contents come back next turn"),
+    ("all", "  @WRITE:path           followed by a fenced code block with the FULL file content"),
+    ("all", "  @RUN:command          run a shell command in the repo (tests, builds); output comes back next turn"),
+    ("all", "  @SEARCH:regex|glob    ripgrep the repo (glob optional, e.g. *.py); matching lines come back"),
+    ("all", "  @DIFF:path            uncommitted changes (git diff; path optional)"),
+    ("all", "  @SHOT:target size | steps   SEE a page: target = repo file (page.html) or http://localhost:PORT;\n"
+            "                        size = mobile|tablet|desktop|WxH (+ full); steps optional: click #id; type #q hi;\n"
+            "                        press Enter; scroll 600; wait 500; shot; record 6 250 (= 6 frames, 250ms apart).\n"
+            "                        You get a layout report (+ the images if you can see them); the user sees them.\n"
+            "                        Use it to check and iterate on anything visual."),
+    ("all", "  @SERVE:command|PORT   start a dev server in the background (for @SHOT); stops when the task ends"),
+    ("all", "  @FETCH:url            a web page (docs, references), rendered in a real browser, as markdown"),
+    ("all", "  @ASK:question         ask the user something only they can answer; wait for the reply"),
+    ("lead", "  @SPLIT:brief|files    one sizeable independent part; the orchestrator picks who does it (parallel)"),
+    ("lead", "  @TO:NAME|brief        give a part to one specific teammate"),
+    ("all", "  @GIT:STATUS  or  @GIT:COMMIT:message  (commit + push)"),
+    ("all", "  @DONE:summary         when your work is complete"),
+    ("all", "  @BLOCKED:reason       when you cannot continue"),
+]
+
+
+def tags_help(role: str = "lead") -> str:
+    return "Reply ONLY with tags, each at the START of a line:\n" + "\n".join(
+        line for who, line in TAG_LINES if who == "all" or who == role) + "\n"
+
+
+REVIEW_BRIEF = """Review the work on this goal before it is marked done.
+Files changed: {files}
+@READ them (and @RUN the tests if the repo has any). Fix only clear bugs, directly with @WRITE.
+Then reply @DONE:APPROVED <what you checked/fixed> if it is good, or @DONE:CHANGES NEEDED <what the lead must fix>."""
 
 DEMO_GOAL = """Build a fun, good-looking animated web page in {d}/ that runs by opening {d}/index.html
 (plain HTML/CSS/JS, no libraries, no network, no build step). Theme: {theme}.
@@ -49,7 +95,7 @@ Shared contract so parts can be built in parallel:
   stretch) that chase items in Demo.food.
 - {d}/interact.js: click/tap drops food into Demo.food (with a splash effect), hover shows a creature's name, a small
   stats/FPS overlay.
-These parts are independent: the lead should write index.html itself and delegate the three scripts in parallel,
+These parts are independent: the lead should write index.html itself and @SPLIT the three scripts,
 then @READ them all, fix any contract mismatches and @DONE."""
 
 CHAT_TOPICS = [
@@ -62,6 +108,22 @@ CHAT_TOPICS = [
     "Plan a heist movie where the vault is protected by a very polite AI",
     "Which fictional spaceship is the best place to work, and what is the on-call rotation like",
 ]
+
+TEMPLATES = {
+    "fix-tests": "Run the test suite (@RUN), find why tests fail, fix the code (not the tests, unless they are wrong) "
+                 "and re-run until green.",
+    "docs": "Write or update clear documentation (README and docstrings) for: ",
+    "review": "Review this repository for bugs, security problems and confusing code. Fix the clear bugs; list the rest "
+              "in REVIEW.md with file:line references.",
+    "feature": "Add this feature, with tests: ",
+    "design": "Build or improve this UI, iterating on how it LOOKS: after each change @SHOT it at mobile and desktop "
+              "sizes (with steps to show interactions), fix every issue the layout report or the images show, and "
+              "repeat until it looks polished (at most 4 rounds). Finish with a final @SHOT. The UI: ",
+}
+
+WORD_RE = re.compile(r"[a-z]{3,}")
+STOPWORDS = {"the", "and", "for", "with", "this", "that", "you", "your", "are", "from", "into", "all", "not", "but",
+             "fast", "make", "add", "use", "using", "via", "new", "code", "coding", "file", "files", "write"}
 
 
 @dataclass
@@ -88,41 +150,117 @@ class Msg:
     body: str
     sub: str = ""
     attempts: int = 0
+    images: Tuple[str, ...] = ()   # screenshots for this turn (attached only for Goobers that can see)
 
 
 class SwarmOrchestrator:
     def __init__(self, agents: AgentManager, ws: WorkspaceManager, db: SwarmDB):
         self.agents, self.ws, self.db = agents, ws, db
+        self.servers: Dict[str, List[dict]] = {}   # tid -> background dev servers (@SERVE)
         self.feed: Deque[SwarmMessage] = deque([SwarmMessage(**m) for m in db.load_messages(FEED_SIZE)], maxlen=FEED_SIZE)
         self.tasks: Dict[str, dict] = db.load_tasks()
-        for t in self.tasks.values():  # mid-flight when the server restarted: pause, so the user can resume it
+        self._resume: List[str] = []   # running when the server stopped: picked up again once the loop runs
+        for t in self.tasks.values():
             if t["status"] == "RUNNING":
+                self._resume.append(t["id"])
                 t["status"], t["active"] = "PAUSED", []
                 for s in t["subtasks"]:
                     if s["status"] in OPEN: s["status"], s["result"] = "cancelled", "interrupted by restart"
                 self.db.save_task(t)
+        self.stats: Dict[str, dict] = db.load_stats()
         self.queues: Dict[str, asyncio.Queue] = {}
         self.workers: Dict[str, asyncio.Task] = {}
         self.inflight: Dict[str, Set[str]] = {}     # agent -> task ids it is handling right now
+        self.reserved: Set[str] = set()              # agents just picked for a part, not started yet
         self.stopped: Set[str] = set()               # agents whose current turn we killed on purpose
         self.parked: Dict[str, List[Msg]] = {}       # task id -> messages held while the task is paused
         self.chat_loops: Dict[str, asyncio.Task] = {}
+        self.group_sems: Dict[str, asyncio.Semaphore] = {}
         self._nudges: Dict[str, int] = {}
+        self._bg: Optional[asyncio.Task] = None
+        self.pending_runs: Dict[str, dict] = {}     # run approvals waiting for the user
+        self.settings = self._load_settings()
         self.on = asyncio.Event()
-        if self._load_enabled(): self.on.set()
+        if self.settings["enabled"]: self.on.set()
 
-    # ---------- global on/off ----------
+    # ---------- settings & global on/off ----------
     @staticmethod
-    def _load_enabled() -> bool:
-        try: return bool(json.loads(STATE_FILE.read_text()).get("enabled", True))
-        except (OSError, ValueError): return True
+    def _load_settings() -> dict:
+        try: return {**DEFAULT_SETTINGS, **json.loads(STATE_FILE.read_text())}
+        except (OSError, ValueError): return dict(DEFAULT_SETTINGS)
+
+    def _save_settings(self):
+        STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        STATE_FILE.write_text(json.dumps(self.settings))
+
+    def update_settings(self, bidding: Optional[str] = None, review: Optional[bool] = None,
+                        run_mode: Optional[str] = None, run_allow: Optional[List[str]] = None) -> dict:
+        if bidding is not None:
+            if bidding not in ("full", "quick"): raise ValueError("bidding must be 'full' or 'quick'")
+            self.settings["bidding"] = bidding
+        if review is not None: self.settings["review"] = bool(review)
+        if run_mode is not None:
+            if run_mode not in RUN_MODES: raise ValueError(f"run_mode must be one of {RUN_MODES}")
+            self.settings["run_mode"] = run_mode
+        if run_allow is not None:
+            self.settings["run_allow"] = sorted({p.strip() for p in run_allow if p.strip()})
+        self._save_settings()
+        return self.settings
+
+    # ---------- @RUN permissions ----------
+    def run_allowed(self, cmd: str) -> bool:
+        """Allowlisted? Exact match always counts; a wildcard pattern never matches commands with shell chaining."""
+        cmd = cmd.strip()
+        for pat in self.settings["run_allow"]:
+            if cmd == pat: return True
+            if any(ch in pat for ch in "*?[") and not SHELL_META.search(cmd) and fnmatch.fnmatchcase(cmd, pat):
+                return True
+        return False
+
+    async def decide_run(self, rid: str, decision: str, pattern: str = "") -> str:
+        """User's answer to a pending @RUN: allow (once) | always (allowlist `pattern` or the command) | deny."""
+        r = self.pending_runs.pop(rid, None)
+        if not r: raise ValueError(f"Unknown or already decided run: {rid}")
+        t = self.tasks.get(r["tid"])
+        if decision == "always":
+            self.update_settings(run_allow=self.settings["run_allow"] + [pattern.strip() or r["cmd"]])
+        if decision in ("allow", "always"):
+            self.log_msg("USER", r["agent"], "RUN", f"✓ allowed: {r['cmd']}", r["tid"])
+            if r.get("port"):
+                res = await self._serve(r["tid"], r["agent"], r["cmd"], r["port"])
+            else:
+                res = await self._run(r["cmd"])
+                self.log_msg(r["agent"], "ORCHESTRATOR", "RUN", res[:1500], r["tid"])
+        else:
+            self.log_msg("USER", r["agent"], "RUN", f"✗ denied: {r['cmd']}", r["tid"])
+            res = f"[RUN DENIED] The user did not allow `{r['cmd']}`. Continue without it."
+        if t and t["status"] in ("RUNNING", "PAUSED"):
+            await self._post(Msg(r["tid"], "ORCHESTRATOR", r["agent"], t["goal"], res, r["sub"]))
+        return decision
+
+    async def _request_run(self, tid: str, agent: str, cmd: str, sub: str, port: int = 0) -> Optional[str]:
+        """Apply the run mode (to @RUN, and to @SERVE with a port). Returns output now, or None when the user
+        has to approve first."""
+        mode = self.settings["run_mode"]
+        if mode == "off":
+            return f"[RUN DISABLED] Running commands is turned off by the user; do without `{cmd}`."
+        if mode == "all" or self.run_allowed(cmd):
+            if port: return await self._serve(tid, agent, cmd, port)
+            res = await self._run(cmd)
+            self.log_msg(agent, "ORCHESTRATOR", "RUN", res[:1500], tid)
+            return res
+        rid = f"r{int(time.time() * 1000)}{random.randint(10, 99)}"
+        self.pending_runs[rid] = {"id": rid, "tid": tid, "agent": agent, "cmd": cmd, "sub": sub, "ts": time.time(),
+                                  "port": port}
+        self.log_msg(agent, "USER", "APPROVE", f"{rid}|{cmd}", tid)
+        return None
 
     @property
     def enabled(self) -> bool: return self.on.is_set()
 
     def set_enabled(self, on: bool):
-        STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
-        STATE_FILE.write_text(json.dumps({"enabled": on}))
+        self.settings["enabled"] = on
+        self._save_settings()
         if on:
             self.on.set()
             self.log_msg("ORCHESTRATOR", "ALL", "SYSTEM", "Swarm switched ON: work resumes.")
@@ -143,11 +281,167 @@ class SwarmOrchestrator:
         self.feed.append(SwarmMessage(ts, sender, target, kind, body, tid))
         self.db.append_message(ts, sender, target, kind, body, tid)
 
+    # ---------- track record ----------
+    def _stat(self, name: str, **inc):
+        s = self.stats.setdefault(name, {"done": 0, "blocked": 0, "turns": 0, "secs": 0.0, "fails": 0, "streak": 0})
+        for k, v in inc.items():
+            if k in ("streak", "probed_at", "vision", "vision_at", "vision_v"): s[k] = v
+            else: s[k] = s.get(k, 0) + v
+        self.db.save_stats(name, s)
+
+    def stats_for(self, name: str) -> dict:
+        s = self.stats.get(name, {})
+        turns = s.get("turns", 0)
+        return {"done": s.get("done", 0), "blocked": s.get("blocked", 0), "fails": s.get("fails", 0), "turns": turns,
+                "avg_secs": round(s.get("secs", 0) / turns) if turns else None, "benched": s.get("streak", 0) >= 3,
+                "vision": s.get("vision")}   # True / False once probed, None = not tested yet
+
+    def sees(self, name: str) -> bool:
+        return self.stats.get(name, {}).get("vision") is True
+
+    def _reliability(self, name: str) -> float:
+        s = self.stats.get(name, {})
+        good, bad = s.get("done", 0), s.get("blocked", 0) + s.get("fails", 0)
+        return (good + 1) / (good + bad + 2)
+
+    # ---------- candidates & scoring ----------
     def _usable(self, a) -> bool:
         """Can take a turn (possibly after waiting for its current one)?"""
         return bool(a) and self.agents.routable(a) and not a.interactive and a.auth_status != "NEEDS_AUTH" \
             and (a.is_available() or a.status == "RUNNING")
 
+    def _group(self, name: str) -> str:
+        a = self.agents.get(name)
+        model = a.config.model if a else ""
+        return model.split("/", 1)[0] if "/" in model else name
+
+    def _busy(self, name: str) -> bool:
+        a = self.agents.get(name)
+        return bool(self.inflight.get(name)) or name in self.reserved or (a is not None and a.status == "RUNNING")
+
+    def _group_full(self, name: str) -> bool:
+        g = self._group(name)
+        cap = GROUP_CAP.get(g)
+        return bool(cap) and sum(1 for n in self.agents.agents if self._group(n) == g and self._busy(n)) >= cap
+
+    @staticmethod
+    def _words(text: str) -> Set[str]:
+        return {w for w in WORD_RE.findall(text.lower()) if w not in STOPWORDS}
+
+    def _talent_match(self, name: str, text: str) -> float:
+        a = self.agents.get(name)
+        tw = self._words(f"{a.talents} {a.config.talents}") if a else set()
+        base = min(1.0, len(tw & self._words(text)) / 2) if tw else 0.0
+        if self.sees(name) and self._words(text) & VISUAL_WORDS: base += 0.5  # visual work: prefer Goobers that can see
+        return min(1.0, base)
+
+    def _prescore(self, name: str, text: str) -> float:
+        return (0.45 * self._talent_match(name, text) + 0.35 * self._reliability(name)
+                + 0.2 * (0 if self._busy(name) else 1) - (0.3 if self._group_full(name) else 0))
+
+    def _candidates(self, text: str, exclude=(), n: int = 6) -> List[str]:
+        pool = [x for x, a in self.agents.agents.items()
+                if x not in exclude and self._usable(a) and a.auth_status == "READY" and not self.stats_for(x)["benched"]]
+        if not pool:  # nobody verified READY: fall back to anything usable
+            pool = [x for x, a in self.agents.agents.items() if x not in exclude and self._usable(a)]
+        pool.sort(key=lambda x: self._prescore(x, text), reverse=True)
+        picked, per_group = [], {}
+        for x in pool:  # at most 2 per provider group, so one rate limit can't sink a whole bid round
+            g = self._group(x)
+            if per_group.get(g, 0) < 2:
+                picked.append(x); per_group[g] = per_group.get(g, 0) + 1
+            if len(picked) >= n: break
+        return picked
+
+    async def _bid_round(self, tid: str, parts: List[Tuple[str, str]], cands: List[str], purpose: str) -> Dict[str, Dict[str, float]]:
+        """Ask candidates in parallel to score each part 0-10. Returns {agent: {part_id: score}}."""
+        listing = "\n".join(f"PART {pid}: {text[:700]}" for pid, text in parts)
+        fmt = "\n".join(f"{pid}: <0-10>" for pid, _ in parts)
+
+        async def ask(name: str):
+            a = self.agents.get(name)
+            prompt = (f"You are {name} ({a.talents or a.config.talents}). The orchestrator of a coding swarm is choosing "
+                      f"who should {purpose}.\n{listing}\n\nFor each part, score 0-10 how well YOU fit it and can do it "
+                      f"well right now (be honest; low scores are fine). Reply with ONLY these lines:\n{fmt}\n"
+                      "Do not use any tools.")
+            try:
+                verdict, out = await asyncio.wait_for(self.agents.run_raw(name, prompt, timeout=BID_TIMEOUT, oneshot=True),
+                                                      BID_TIMEOUT + 10)
+            except asyncio.TimeoutError:
+                return name, {}
+            if verdict != "OK": return name, {}
+            got = {}
+            for pid, sc in re.findall(r"\b(s\d+|lead)\b\s*[:=\-]\s*(\d+(?:\.\d+)?)", out, re.I):
+                got[pid.lower()] = max(0.0, min(10.0, float(sc)))
+            return name, got
+
+        # Answers arrive one by one; once BID_ENOUGH seconds have passed and 3 bids are in, stop waiting for the rest.
+        jobs = [asyncio.create_task(ask(n)) for n in cands]
+        out: Dict[str, Dict[str, float]] = {}
+        t0 = time.time()
+        pending = set(jobs)
+        while pending:
+            done_, pending = await asyncio.wait(pending, timeout=2, return_when=asyncio.FIRST_COMPLETED)
+            for j in done_:
+                name, got = j.result()
+                out[name] = got
+            if time.time() - t0 > BID_ENOUGH and sum(1 for g in out.values() if g) >= 3: break
+        for j in pending:
+            j.cancel()
+        for n in cands: out.setdefault(n, {})
+        return out
+
+    async def _choose(self, tid: str, parts: List[Tuple[str, str]], exclude=(), purpose: str = "do these parts") -> Dict[str, str]:
+        """Pick a Goober per part: shortlist by talents/track record/load, then (full mode) one parallel bid round."""
+        text = " ".join(t for _, t in parts)
+        cands = self._candidates(text, exclude, n=min(8, max(4, 2 * len(parts))))
+        if not cands:
+            alt = self.pick_lead(exclude=tuple(exclude))
+            return {pid: alt for pid, _ in parts} if alt else {}
+        full = self.settings["bidding"] == "full" and len(cands) > 1
+        if full:
+            for c in cands: self.reserved.add(c)
+            try:
+                bids = await self._bid_round(tid, parts, cands, purpose)
+            finally:
+                for c in cands: self.reserved.discard(c)
+        else:
+            bids = {}
+        totals = {}
+        for c in cands:
+            for pid, ptxt in parts:
+                pre = self._prescore(c, ptxt)
+                b = bids.get(c, {}).get(pid)
+                totals[(c, pid)] = (0.6 * b / 10 + 0.4 * pre) if b is not None else (0.6 * pre if full else pre)
+        assign, used = {}, set()
+        for (c, pid), sc in sorted(totals.items(), key=lambda kv: kv[1], reverse=True):  # greedy, one part each first
+            if pid in assign or (c in used and len(used) < len(cands)): continue
+            assign[pid] = c; used.add(c)
+        for pid, _ in parts:  # more parts than candidates: reuse the best
+            if pid not in assign:
+                assign[pid] = max(cands, key=lambda c: totals[(c, pid)])
+        # Explain the decision in the task's thread
+        lines = []
+        for pid, _ in parts:
+            ranked = sorted(cands, key=lambda c: totals[(c, pid)], reverse=True)[:4]
+            desc = ", ".join(f"{c} {bids[c][pid]:g}/10" if full and pid in bids.get(c, {}) else
+                             (f"{c} (no answer)" if full else f"{c} {totals[(c, pid)]:.2f}") for c in ranked)
+            lines.append(f"{pid} → {assign[pid]}  ({desc})")
+        how = "bids + talents + track record" if full else "talents + track record + load"
+        self.log_msg("ORCHESTRATOR", "ALL", "BID", f"🗳 {purpose} — chose by {how}:\n" + "\n".join(lines), tid)
+        return assign
+
+    def pick_lead(self, exclude: tuple = ()) -> Optional[str]:
+        """Fallback when nobody can be scored: the first usable Goober in LEAD_ORDER."""
+        for prefer_ready in (True, False):
+            for n in LEAD_ORDER + [x for x in self.agents.agents if x not in LEAD_ORDER]:
+                a = self.agents.get(n)
+                if n in exclude or not self._usable(a): continue
+                if prefer_ready and (a.auth_status != "READY" or not a.is_available()): continue
+                return n
+        return None
+
+    # ---------- prompts ----------
     def roster_summary(self, exclude: str = "") -> str:
         out = []
         for a in self.agents.agents.values():
@@ -161,42 +455,100 @@ class SwarmOrchestrator:
 
     def _subs_summary(self, t: dict) -> str:
         if not t["subtasks"]: return "none"
-        return "; ".join(f"{s['id']} {s['to']}: {s['status']}" for s in t["subtasks"][-12:])
+        return "; ".join(f"{s['id']} {s.get('to') or '?'}: {s['status']}" for s in t["subtasks"][-12:])
+
+    ACTION_KINDS = ("READ", "WRITE", "RUN", "SHOT", "SEARCH", "DIFF", "FETCH", "APPROVE", "ASK", "DELEGATE", "SUBTASK")
+
+    def _my_actions(self, tid: str, name: str, limit: int = 14) -> str:
+        """What this Goober already did in this task. CLIs without a persistent session start every turn from scratch;
+        this log keeps them from redoing steps."""
+        rows = [x for x in self.db.load_task_messages(tid, kinds=self.ACTION_KINDS, limit=120) if x["sender"] == name]
+        out = []
+        for x in rows[-limit:]:
+            body = x["body"]
+            if x["kind"] == "SHOT":
+                try:
+                    j = json.loads(body); body = f"{j.get('target')} {j.get('size', '')} -> {len(j.get('frames', []))} frame(s), " \
+                                                 f"{len(j.get('issues', []))} issue(s)"
+                except ValueError: pass
+            elif x["kind"] == "APPROVE": body = "asked the user to allow: " + body.split("|", 1)[-1]
+            out.append(f"- {x['kind']} {body.splitlines()[0][:140] if body else ''}")
+        return ("Your actions so far in this task (oldest first; do not redo them):\n" + "\n".join(out) + "\n") if out else ""
 
     def build_prompt(self, m: Msg, task: Optional[dict]) -> str:
         name = m.target
         a = self.agents.get(name)
         summ = f"Prior summary: {a.session_summary}\n" if a and a.session_summary else ""
+        if task: summ += self._my_actions(task["id"], name)
         base = (f"PROTOCOL UCP-1. You are {name}, in a swarm of coding agents doing real work on a real codebase. "
                 f"The orchestrator executes your tags; do NOT use your own file/shell tools.\n"
                 f"Repo tree:\n{self.ws.list_tree()}\n{summ}")
-        # Example tags are indented on purpose so an echoed prompt can never be parsed as commands.
         if not task:
-            return (base + f"Teammates:\n{self.roster_summary(name)}\n"
-                    + TAGS_HELP.format(to_line="  @TO:NAME|message      ask a teammate (their reply comes back to you)\n")
-                    + f"FROM {m.sender}:\n{m.body}")
+            return base + tags_help("helper") + f"FROM {m.sender}:\n{m.body}"
         if name == task["lead"]:
-            return (base + f"You are the LEAD for this goal.\nTeammates and their talents:\n{self.roster_summary(name)}\n"
+            files = f"Files changed so far: {', '.join(task.get('files', [])[-30:])}\n" if task.get("files") else ""
+            return (base + "You are the LEAD for this goal.\n"
                     "How to work:\n"
-                    "- Do the work yourself by default (@READ, @WRITE). Efficiency matters: no busywork, no ceremony.\n"
-                    "- Delegate with @TO only when the goal has sizeable parts that are genuinely independent (separate\n"
-                    "  files/modules) and can be built AT THE SAME TIME. Give each to the teammate whose talents fit,\n"
-                    "  with exact files it owns and a complete, self-contained brief. All @TO lines in one reply run in\n"
-                    "  parallel. Never delegate trivial work and never split work just to involve more agents.\n"
-                    "- Teammates' results come back to you. Review them (@READ), integrate and fix.\n"
-                    "- @DONE only when the goal is complete and every delegated part has reported back.\n"
-                    + TAGS_HELP.format(to_line="  @TO:NAME|brief        delegate one independent part (runs in parallel)\n")
-                    + f"GOAL: {m.goal}\nSubtasks so far: {self._subs_summary(task)}\nFROM {m.sender}:\n{m.body}")
+                    "- Do the work yourself by default (@READ, @WRITE, @RUN to test). No busywork, no ceremony.\n"
+                    "- Only when the goal has sizeable parts that are genuinely independent (separate files/modules) and\n"
+                    "  can be built AT THE SAME TIME, describe each with @SPLIT:brief|files it owns. The orchestrator\n"
+                    "  picks the best-suited teammate for each part and they run in parallel. Briefs must be complete and\n"
+                    "  self-contained. Never split trivial work or split just to involve more agents.\n"
+                    "- Results come back to you: review them (@READ, @RUN tests), integrate and fix.\n"
+                    "- @DONE only when the goal is complete and every part has reported back.\n"
+                    + tags_help("lead")
+                    + f"GOAL: {m.goal}\n{files}Subtasks so far: {self._subs_summary(task)}\nFROM {m.sender}:\n{m.body}")
         sub = self._sub(task, m.sub)
         brief = sub["msg"] if sub else m.body
         latest = "" if sub and m.body == sub["msg"] else f"\nLATEST MESSAGE FROM {m.sender}:\n{m.body}"
-        return (base + f"Lead {task['lead']} assigned you ONE part of a larger goal; other agents are doing the other\n"
-                "parts in parallel. Do your part yourself with @READ/@WRITE, touch only the files your brief names,\n"
+        return (base + f"You were picked for ONE part of a larger goal led by {task['lead']}; others may be doing other\n"
+                "parts in parallel. Do your part yourself with @READ/@WRITE/@RUN, touch only the files your brief names,\n"
                 "do NOT delegate, and do NOT do other parts. Finish with @DONE:what you did (files), or @BLOCKED:reason.\n"
-                + TAGS_HELP.format(to_line="")
-                + f"OVERALL GOAL (context only): {m.goal}\nYOUR PART (from {sub['from'] if sub else m.sender}):\n{brief}{latest}")
+                + tags_help("helper")
+                + f"OVERALL GOAL (context only): {m.goal}\nYOUR PART:\n{brief}{latest}")
 
-    # ---------- talents ----------
+    # ---------- talents & background upkeep ----------
+    async def _probe_one(self, name: str) -> bool:
+        a = self.agents.get(name)
+        verdict, rep = await self.agents.run_raw(
+            name, f"You are {name}. In ONE line of at most 20 words, state your top 3 coding/research strengths.",
+            timeout=90, oneshot=True)
+        lines = [ln.strip() for ln in rep.splitlines() if ln.strip() and not ln.strip().startswith(">")]
+        self._stat(name, probed_at=time.time())
+        if verdict == "OK" and lines:
+            a.talents = lines[-1][:180]
+            self.agents.persist(a)
+            self.log_msg(name, "ORCHESTRATOR", "TALENT", a.talents)
+            return True
+        return False
+
+    async def _probe_vision(self, name: str) -> bool:
+        """Can this Goober SEE images? Show it a rendered random word and check the answer (no guessing from docs)."""
+        a = self.agents.get(name)
+        if not browser.available(): return False
+        word = "".join(random.choice("BCDFGHJKLMNPRSTVWZ") + random.choice("AEIOU") for _ in range(3))
+        color = random.choice(["#e63946", "#2a9d8f", "#264653", "#6a4c93", "#f4a261"])
+        html = (f"<body style='margin:0;display:grid;place-items:center;height:100vh;background:{color}'>"
+                f"<b style='font:bold 96px sans-serif;color:#fff;letter-spacing:6px'>{word}</b></body>")
+        tmp = self.ws.root / ".goober" / "probe"
+        res = await browser.shoot("data:text/html," + quote(html), tmp / f"vision-{name}", size=(640, 240), settle=100)
+        if not res.get("frames") or word not in res.get("digest", {}).get("text", ""): return False  # bad test image
+        img = res["frames"][0]["path"]
+        before = (a.status, a.auth_status, a.last_error)
+        verdict, out = await self.agents.run_raw(
+            name, "What word is written in large letters in the attached image? Reply with only that word. "
+                  "If you cannot see an image, reply NOIMAGE.", timeout=120, oneshot=True, images=[img])
+        if verdict != "OK":  # a text-only model may simply reject image input: that is an answer, not a failure
+            a.status, a.auth_status, a.last_error = before
+            self.agents.persist(a)
+        ok = verdict == "OK" and word in re.sub(r"[^A-Z]", "", out.upper())
+        self._stat(name, vision=ok, vision_at=time.time(), vision_v=VISION_PROBE)
+        self.log_msg(name, "ORCHESTRATOR", "TALENT", "👁 can see images (vision check passed)" if ok
+                     else "no vision: gets text layout reports instead of screenshots")
+        try: Path(img).unlink()
+        except OSError: pass
+        return ok
+
     async def probe_talents(self):
         self.log_msg("ORCHESTRATOR", "ALL", "SYSTEM", "Probing Goober squad talents...")
         sem = asyncio.Semaphore(3)
@@ -204,28 +556,57 @@ class SwarmOrchestrator:
         async def _probe(name, a):
             async with sem:
                 if not a.is_available() or a.interactive or a.auth_status == "NEEDS_AUTH" or not self.agents.routable(a): return
-                verdict, rep = await self.agents.run_raw(
-                    name, f"You are {name}. In ONE line of at most 20 words, state your top 3 coding/research strengths.", timeout=90, oneshot=True)
-                lines = [ln.strip() for ln in rep.splitlines() if ln.strip() and not ln.strip().startswith(">")]
-                if verdict == "OK" and lines:
-                    a.talents = lines[-1][:180]
-                    self.agents.persist(a)
-                    self.log_msg(name, "ORCHESTRATOR", "TALENT", a.talents)
-                else:
-                    self.log_msg(name, "ORCHESTRATOR", "BLOCKED", f"Talent probe: {verdict}")
+                if not await self._probe_one(name): return self.log_msg(name, "ORCHESTRATOR", "BLOCKED", "Talent probe failed")
+                await self._probe_vision(name)
         await asyncio.gather(*[_probe(n, a) for n, a in self.agents.agents.items()], return_exceptions=True)
         self.log_msg("ORCHESTRATOR", "ALL", "SYSTEM", "Talent probe finished.")
 
-    # ---------- tasks & subtasks ----------
-    def pick_lead(self, exclude: tuple = ()) -> Optional[str]:
-        for prefer_ready in (True, False):
-            for n in LEAD_ORDER + [x for x in self.agents.agents if x not in LEAD_ORDER]:
-                a = self.agents.get(n)
-                if n in exclude or not self._usable(a): continue
-                if prefer_ready and (a.auth_status != "READY" or not a.is_available()): continue
-                return n
-        return None
+    def start_background(self):
+        if self._bg is None or self._bg.done():
+            self._bg = asyncio.create_task(self._background())
+        resume, self._resume = self._resume, []
+        if resume: asyncio.create_task(self._resume_after_restart(resume))
 
+    async def _resume_after_restart(self, tids: List[str]):
+        """Tasks that were running when the orchestrator restarted carry on by themselves."""
+        await asyncio.sleep(3)
+        for tid in tids:
+            t = self.tasks.get(tid)
+            if t and t["status"] == "PAUSED":
+                self.log_msg("ORCHESTRATOR", "USER", "SYSTEM", "↻ The orchestrator restarted; picking up where we left off.", tid)
+                await self.toggle_task(tid)
+
+    async def _background(self):
+        """Upkeep: health-ping Goobers that aren't READY (hourly), un-bench recovered ones, and probe the talents of
+        every Goober once it is READY (again after a week)."""
+        await asyncio.sleep(20)
+        last_ping = 0.0
+        while True:
+            try:
+                if self.enabled:
+                    if time.time() - last_ping > 3600:
+                        last_ping = time.time()
+                        for n, a in self.agents.agents.items():
+                            if self.agents.installed(a) and not a.interactive and a.is_available() and \
+                                    (a.auth_status != "READY" or self.stats_for(n)["benched"]) and self.agents.has_required_env(a):
+                                await self.agents.verify(n)
+                                if a.auth_status == "READY": self._stat(n, streak=0)
+                    for n, a in self.agents.agents.items():
+                        if a.auth_status == "READY" and self._usable(a) and not self._busy(n) and \
+                                time.time() - self.stats.get(n, {}).get("probed_at", 0) > 7 * 86400:
+                            await self._probe_one(n)
+                            break  # one per cycle: stay gentle on free quotas
+                    else:
+                        for n, a in self.agents.agents.items():
+                            if a.auth_status == "READY" and self._usable(a) and not self._busy(n) and \
+                                    self.stats.get(n, {}).get("vision_v") != VISION_PROBE:
+                                await self._probe_vision(n)
+                                break
+            except Exception:
+                traceback.print_exc()
+            await asyncio.sleep(60)
+
+    # ---------- tasks & subtasks ----------
     def _save(self, t: Optional[dict]):
         if t: self.db.save_task(t)
 
@@ -238,30 +619,77 @@ class SwarmOrchestrator:
             s["status"] = status
             if result: s["result"] = result[:500]
             if to: s["to"] = to
-            if status not in OPEN: s["finished_at"] = time.time()
+            if status not in OPEN:
+                s["finished_at"] = time.time()
+                if s.get("to") and status in ("done", "blocked"): self._stat(s["to"], **{status: 1})
             self._save(t)
 
     def _new_task(self, goal: str, lead: str, kind: str = "work", **extra) -> dict:
         tid = f"task-{int(time.time() * 1000)}"
         t = {"id": tid, "goal": goal, "lead": lead, "status": "RUNNING", "steps": 0, "result": "", "created_at": time.time(),
-             "subtasks": [], "active": [], "finished_at": None, "kind": kind, **extra}
+             "subtasks": [], "active": [], "finished_at": None, "kind": kind, "files": [], **extra}
         self.tasks[tid] = t
         self._save(t)
         return t
 
+    def _reopen(self, t: dict):
+        if t["status"] != "RUNNING":
+            t["status"], t["finished_at"], t["result"] = "RUNNING", None, ""
+            self._nudges.pop(t["id"], None)
+        t["steps"] = min(t["steps"], MAX_STEPS - 15)  # give follow-up work room
+        self._save(t)
+
     async def submit_task(self, goal: str, lead: Optional[str] = None, kind: str = "work", **extra) -> str:
-        ld = (lead or self.pick_lead() or "DERP").upper()
-        if not self.agents.get(ld): raise ValueError(f"Unknown Goober: {ld}")
+        ld = (lead or "").upper()
+        if ld and not self.agents.get(ld): raise ValueError(f"Unknown Goober: {ld}")
         t = self._new_task(goal, ld, kind, **extra)
-        self.log_msg("USER", ld, "TASK", goal, t["id"])
-        await self._post(Msg(t["id"], "USER", ld, goal, goal))
+        self.log_msg("USER", ld or "ORCHESTRATOR", "TASK", goal, t["id"])
+        if ld:
+            await self._post(Msg(t["id"], "USER", ld, goal, goal))
+        else:
+            asyncio.create_task(self._elect_lead(t["id"], goal))
         return t["id"]
+
+    async def _elect_lead(self, tid: str, body: str, exclude=()):
+        """Choose the lead automatically, then hand it the goal."""
+        t = self.tasks.get(tid)
+        if not t: return
+        t["phase"] = "choosing a lead"
+        try:
+            await self.on.wait()
+            pick = await self._choose(tid, [("lead", t["goal"])], exclude=exclude, purpose="lead this task")
+        finally:
+            t.pop("phase", None)
+        if not self.tasks.get(tid) or t["status"] not in ("RUNNING", "PAUSED"): return
+        lead = pick.get("lead")
+        if not lead:
+            return self._finish(tid, "FAILED", "No Goober is ready. Sign some in and run Health Check.")
+        t["lead"] = lead
+        self._save(t)
+        await self._post(Msg(tid, "USER", lead, t["goal"], body))
+
+    async def retry_task(self, tid: str) -> str:
+        """Hand the whole task to a different lead (chosen automatically), continuing from the current state."""
+        t = self.tasks.get(tid)
+        if not t or t.get("kind") == "chat": raise ValueError(f"Unknown work task: {tid}")
+        old, why = t["lead"], t.get("result") or t["status"]
+        self._reopen(t)
+        self.log_msg("USER", "ORCHESTRATOR", "FOLLOWUP", f"Retry with a different lead (was {old or 'none'}).", tid)
+        asyncio.create_task(self._elect_lead(
+            tid, f"Take over this goal. The previous lead ({old}) stopped with: {why}\nCheck the current state "
+                 f"(@READ, @RUN) and finish it. Subtasks so far: {self._subs_summary(t)}", exclude=(old,) if old else ()))
+        return tid
 
     async def submit_demo(self, theme: str = "") -> str:
         n = 1 + sum(1 for t in self.tasks.values() if t.get("kind") == "demo")
+        while (self.ws.active_repo / f"demos/demo-{n}").exists(): n += 1
         d = f"demos/demo-{n}"
         theme = theme or "an aquarium of googly-eyed blob creatures called Goobers"
         return await self.submit_task(DEMO_GOAL.format(d=d, theme=theme), kind="demo", view=f"{d}/index.html")
+
+    async def submit_template(self, template: str, text: str = "") -> str:
+        if template not in TEMPLATES: raise ValueError(f"Unknown template: {template}")
+        return await self.submit_task((TEMPLATES[template] + text).strip())
 
     async def submit_chat(self, topic: str = "", size: int = 4) -> str:
         """An endless group conversation between Goobers from different providers. Runs until paused/cancelled."""
@@ -269,7 +697,7 @@ class SwarmOrchestrator:
         by_provider: Dict[str, List[str]] = {}
         for a in self.agents.agents.values():
             if self._usable(a) and a.auth_status == "READY":
-                by_provider.setdefault(a.config.provider, []).append(a.config.name)
+                by_provider.setdefault(a.config.provider.split("·")[0].strip(), []).append(a.config.name)
         groups = list(by_provider.values())
         random.shuffle(groups)
         people = [random.choice(g) for g in groups][:size]
@@ -279,23 +707,95 @@ class SwarmOrchestrator:
         self._start_chat(t["id"])
         return t["id"]
 
-    async def continue_task(self, tid: str, text: str) -> str:
-        """User message in a task's thread: goes to the lead (or into the conversation); reopens a finished task."""
+    async def continue_task(self, tid: str, text: str, images=()) -> str:
+        """User message in a task's thread: answers a pending @ASK, else goes to the lead (or into the conversation);
+        reopens a finished task. `images`: files the user attached (screenshots, mockups)."""
         t = self.tasks.get(tid)
         if not t: raise ValueError(f"Unknown task: {tid}")
-        if t["status"] != "RUNNING":
-            t["status"], t["finished_at"], t["result"] = "RUNNING", None, ""
-            self._nudges.pop(tid, None)
-        t["steps"] = min(t["steps"], MAX_STEPS - 15)  # give a follow-up room to work
-        self._save(t)
+        self._reopen(t)
+        if images:
+            self.log_msg("USER", t.get("lead") or "ALL", "SHOT", json.dumps(
+                {"target": "attached by you", "frames": [{"src": self._shot_src(i), "label": Path(i).name} for i in images],
+                 "caption": text}), tid)
+            text = (text or "See the attached image.") + "\n[The user attached image(s): " + ", ".join(map(str, images)) + "]"
+        if (ask := t.pop("asking", None)) and t.get("kind") != "chat":
+            self._save(t)
+            if not images: self.log_msg("USER", ask["agent"], "FOLLOWUP", text, tid)
+            await self._post(Msg(tid, "USER", ask["agent"], t["goal"], f"The user answered your @ASK: {text}", ask.get("sub", ""),
+                                 images=tuple(map(str, images))))
+            await self._release(tid)
+            return tid
         if t.get("kind") == "chat":
             self.log_msg("USER", "ALL", "CHAT", text, tid)
             self._start_chat(tid)
+        elif not t["lead"]:
+            self.log_msg("USER", "ORCHESTRATOR", "FOLLOWUP", text, tid)
+            asyncio.create_task(self._elect_lead(tid, f"{t['goal']}\n\nUser follow-up: {text}"))
         else:
-            self.log_msg("USER", t["lead"], "FOLLOWUP", text, tid)
-            await self._post(Msg(tid, "USER", t["lead"], t["goal"], text))
+            if not images: self.log_msg("USER", t["lead"], "FOLLOWUP", text, tid)
+            await self._post(Msg(tid, "USER", t["lead"], t["goal"], text, images=tuple(map(str, images))))
             await self._release(tid)
         return tid
+
+    async def add_subtask(self, tid: str, text: str, agent: str = "") -> str:
+        """A subtask added by the user: assigned automatically (or to `agent`); its report goes to the lead."""
+        t = self.tasks.get(tid)
+        if not t or t.get("kind") == "chat": raise ValueError(f"Unknown work task: {tid}")
+        agent = agent.upper().lstrip("@")
+        if agent and not self.agents.get(agent): raise ValueError(f"Unknown Goober: {agent}")
+        self._reopen(t)
+        sid = self._new_sub(t, "USER", agent, text)
+        self.log_msg("USER", agent or "ORCHESTRATOR", "SUBTASK", f"{sid}: {text}", tid)
+        asyncio.create_task(self._assign(tid, [sid], forced={sid: agent} if agent else None))
+        return sid
+
+    async def retry_subtask(self, tid: str, sid: str) -> str:
+        t = self.tasks.get(tid)
+        s = self._sub(t, sid)
+        if not s: raise ValueError(f"Unknown subtask: {sid}")
+        if s["status"] in OPEN: raise ValueError(f"{sid} is still {s['status']}")
+        prev = s.get("to")
+        self._reopen(t)
+        s.update(status="queued", result="", to="", finished_at=None)
+        self._save(t)
+        self.log_msg("USER", "ORCHESTRATOR", "SUBTASK", f"retry {sid} (was {prev or '?'})", tid)
+        asyncio.create_task(self._assign(tid, [sid], exclude=(prev,) if prev else ()))
+        return sid
+
+    def _new_sub(self, t: dict, frm: str, to: str, msg: str, **extra) -> str:
+        sid = f"s{len(t['subtasks']) + 1}"
+        t["subtasks"].append({"id": sid, "from": frm, "to": to, "msg": msg[:1500], "status": "queued", "result": "",
+                              "created_at": time.time(), **extra})
+        self._save(t)
+        return sid
+
+    async def _assign(self, tid: str, sids: List[str], exclude=(), forced: Optional[Dict[str, str]] = None):
+        """Give each subtask to a Goober: forced ones as asked, the rest through one bid round."""
+        t = self.tasks.get(tid)
+        if not t: return
+        try:
+            todo = [s for s in (self._sub(t, x) for x in sids) if s]
+            forced = forced or {}
+            auto = [(s["id"], s["msg"]) for s in todo if not forced.get(s["id"])]
+            pick = dict(forced)
+            if auto:
+                t["phase"] = f"assigning {', '.join(p for p, _ in auto)}"
+                await self.on.wait()
+                pick.update(await self._choose(tid, auto, exclude=tuple(exclude) + ((t["lead"],) if t["lead"] else ()),
+                                               purpose=f"take part{'s' if len(auto) > 1 else ''} {', '.join(p for p, _ in auto)}"))
+        finally:
+            t.pop("phase", None)
+        for s in todo:
+            who = pick.get(s["id"])
+            if not who:
+                self._set_sub(t, s["id"], "blocked", "nobody available")
+                if t["lead"]: await self._report(t, "ORCHESTRATOR", s["id"], "BLOCKED", "No Goober was available for it.")
+                continue
+            s["to"] = who
+            self._save(t)
+            self.log_msg(s["from"] if s["from"] != "USER" else "ORCHESTRATOR", who, "DELEGATE", f"{s['id']}: {s['msg']}", tid)
+            await self._post(Msg(tid, s["from"] if s["from"] in self.agents.agents else "ORCHESTRATOR", who,
+                                 t["goal"], s["msg"], s["id"]))
 
     async def toggle_task(self, tid: str) -> str:
         """Per-task on/off: pause stops its running turns and holds its messages; resume releases them."""
@@ -312,6 +812,7 @@ class SwarmOrchestrator:
             self._save(t)
             self.log_msg("ORCHESTRATOR", "USER", "RESUMED", "Task resumed.", tid)
             if t.get("kind") == "chat": self._start_chat(tid)
+            elif not t["lead"]: asyncio.create_task(self._elect_lead(tid, t["goal"]))
             elif not await self._release(tid):
                 await self._post(Msg(tid, "ORCHESTRATOR", t["lead"], t["goal"],
                                      "Resuming after a pause/restart. Check the current state (@READ) and continue the "
@@ -328,9 +829,25 @@ class SwarmOrchestrator:
         if not t or t["status"] not in ("RUNNING", "PAUSED"): return False
         self._finish(tid, "CANCELLED", "Cancelled by user.")
         self.parked.pop(tid, None)
+        for rid in [r for r, x in self.pending_runs.items() if x["tid"] == tid]: self.pending_runs.pop(rid)
         for name, tids in list(self.inflight.items()):
             if tid in tids: self._stop_agent(name)
         return True
+
+    def delete_task(self, tid: str) -> bool:
+        """Remove a task with its subtasks and messages (files the swarm wrote stay in the workspace)."""
+        if tid not in self.tasks: return False
+        self.cancel_task(tid)
+        self.tasks.pop(tid, None)
+        self.parked.pop(tid, None)
+        self.feed = deque((m for m in self.feed if m.task_id != tid), maxlen=FEED_SIZE)
+        self.db.delete_task(tid)
+        return True
+
+    def clear_finished(self) -> int:
+        done = [tid for tid, t in self.tasks.items() if t["status"] not in ("RUNNING", "PAUSED")]
+        for tid in done: self.delete_task(tid)
+        return len(done)
 
     async def send_direct(self, target: str, msg: str, sender: str = "USER"):
         target = target.upper()
@@ -345,6 +862,7 @@ class SwarmOrchestrator:
                 for s in t["subtasks"]:
                     if s["status"] in OPEN: s["status"], s["finished_at"] = "cancelled", time.time()
                 self._save(t)
+                self._stop_servers(tid)
                 if status != "DONE": self.log_msg("ORCHESTRATOR", "USER", status, result, tid)  # DONE: lead already said it
 
     # ---------- per-agent parallel workers ----------
@@ -368,10 +886,12 @@ class SwarmOrchestrator:
         if len(merged) == 1: return m
         senders = {x.sender for x in merged}
         return Msg(m.tid, senders.pop() if len(senders) == 1 else "TEAM", m.target, m.goal,
-                   "\n\n---\n\n".join(f"[from {x.sender}]\n{x.body}" for x in merged))
+                   "\n\n---\n\n".join(f"[from {x.sender}]\n{x.body}" for x in merged),
+                   images=tuple(i for x in merged for i in x.images)[-6:])
 
     def _mark(self, t: Optional[dict], name: str, on: bool):
         tids = self.inflight.setdefault(name, set())
+        if on: self.reserved.discard(name)
         if t:
             (tids.add if on else tids.discard)(t["id"])
             act = [x for x in t.get("active", []) if x != name] + ([name] if on else [])
@@ -380,6 +900,8 @@ class SwarmOrchestrator:
 
     async def _agent_worker(self, name: str):
         q = self.queues[name]
+        g = self._group(name)
+        sem = self.group_sems.setdefault(g, asyncio.Semaphore(GROUP_CAP.get(g, 1)))
         while True:
             m: Msg = await q.get()
             await self.on.wait()
@@ -388,7 +910,8 @@ class SwarmOrchestrator:
             if t and t["status"] == "PAUSED":
                 self.parked.setdefault(m.tid, []).append(m); continue
             try:
-                await self._handle(m)
+                async with sem:  # shared free pools (OpenCode, OpenRouter) get a few concurrent turns, not all
+                    await self._handle(m)
             except Exception as e:
                 traceback.print_exc()
                 self.log_msg("ORCHESTRATOR", "ALL", "ERROR", f"{type(e).__name__}: {e}", m.tid)
@@ -397,14 +920,150 @@ class SwarmOrchestrator:
                 self._mark(t, name, False)
 
     async def _reroute(self, m: Msg, task: Optional[dict], why: str) -> bool:
-        alt = self.pick_lead(exclude=(m.target, m.sender))
-        if not alt or m.attempts >= 2: return False
+        if m.attempts >= 2: return False
+        text = (self._sub(task, m.sub) or {}).get("msg") or (task or {}).get("goal") or m.body
+        cands = self._candidates(text, exclude=(m.target, m.sender), n=1)
+        alt = cands[0] if cands else self.pick_lead(exclude=(m.target, m.sender))
+        if not alt: return False
         self.log_msg("ORCHESTRATOR", alt, "REROUTE", f"{m.target} {why}; handing to {alt}", m.tid)
         if task and task["lead"] == m.target: task["lead"] = alt
         if s := self._sub(task, m.sub): s["to"] = alt
         self._save(task)
-        await self._post(Msg(m.tid, m.sender, alt, m.goal, m.body, m.sub, m.attempts + 1))
+        await self._post(Msg(m.tid, m.sender, alt, m.goal, m.body, m.sub, m.attempts + 1, m.images))
         return True
+
+    async def _run(self, cmd: str) -> str:
+        """@RUN: a shell command in the active repo, inside the VM, with a timeout and no secrets in its env."""
+        env = {k: v for k, v in os.environ.items() if not re.search(r"KEY|TOKEN|SECRET|PASSWORD", k)}
+        env["PATH"] = os.environ.get("PATH", "/usr/bin:/bin")
+        try:
+            p = await asyncio.create_subprocess_shell(cmd, cwd=str(self.ws.active_repo), env=env, start_new_session=True,
+                                                      stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+                                                      stdin=asyncio.subprocess.DEVNULL)
+        except Exception as e:
+            return f"[RUN ERROR] {e}"
+        try:
+            out, _ = await asyncio.wait_for(p.communicate(), RUN_TIMEOUT)
+            code = p.returncode
+        except asyncio.TimeoutError:
+            try: os.killpg(p.pid, signal.SIGKILL)
+            except ProcessLookupError: pass
+            out, code = b"", f"timeout after {RUN_TIMEOUT}s"
+        text = out.decode(errors="replace")
+        if len(text) > 6000: text = text[:1500] + "\n…[truncated]…\n" + text[-4000:]
+        return f"RUN {cmd} -> exit {code}\n{BT3}\n{text}\n{BT3}"
+
+    # ---------- seeing & finding things: @SHOT @FETCH @SEARCH @DIFF @SERVE ----------
+    def _shot_src(self, path) -> str:
+        """URL the web UI uses for a screenshot file."""
+        try: return "/shots/" + str(Path(path).relative_to(self.ws.root / ".goober" / "shots"))
+        except ValueError: return ""
+
+    async def _shot(self, tid: str, agent: str, arg: str) -> Tuple[str, List[str]]:
+        if not browser.available(): return "[SHOT ERROR] no headless browser in this VM (node + puppeteer-core)", []
+        target, size, steps, full = browser.parse_shot(arg)
+        if not target: return "[SHOT ERROR] say what to show: @SHOT:path/to/page.html or @SHOT:http://localhost:PORT", []
+        if re.match(r"https?://", target):
+            if why := browser.check_url(target, allow_remote=False): return f"[SHOT ERROR] {target}: {why}", []
+            url = target
+        else:
+            try: path = self.ws._safe_path(target)
+            except PermissionError as e: return f"[SHOT ERROR] {e}", []
+            if path.is_dir(): path = path / "index.html"
+            if not path.is_file(): return f"[SHOT ERROR] Not found: {target}", []
+            url = path.as_uri()
+        res = await browser.shoot(url, browser.new_shot_prefix(self.ws.root, tid), size, steps, full)
+        frames = [f["path"] for f in res.get("frames", [])]
+        d = res.get("digest", {})
+        self.log_msg(agent, "USER", "SHOT", json.dumps({
+            "target": target, "size": f"{size[0]}x{size[1]}", "steps": " ; ".join(" ".join(x) for x in steps),
+            "frames": [{"src": self._shot_src(f["path"]), "label": f["label"]} for f in res.get("frames", [])],
+            "issues": d.get("issues", []), "console": d.get("console", []), "error": res.get("error", "")}), tid)
+        return browser.digest_text(target, size, res), frames
+
+    async def _fetch(self, tid: str, agent: str, url: str) -> str:
+        if not browser.available(): return "[FETCH ERROR] no headless browser in this VM"
+        url = url.split()[0] if url.split() else ""
+        if not re.match(r"https?://", url): url = "https://" + url
+        if why := browser.check_url(url, allow_remote=True): return f"[FETCH ERROR] {url}: {why}"
+        res = await browser.fetch(url)
+        self.log_msg(agent, "ORCHESTRATOR", "FETCH", f"{url} — {res.get('title') or res.get('error', '')} "
+                                                     f"({len(res.get('markdown', ''))} chars)", tid)
+        return browser.fetch_text(url, res)
+
+    async def _search(self, tid: str, agent: str, arg: str) -> str:
+        pattern, _, glob = arg.partition("|")
+        pattern, glob = pattern.strip(), glob.strip()
+        if not pattern: return "[SEARCH ERROR] give a pattern: @SEARCH:regex|*.py"
+        if shutil.which("rg"):
+            cmd = ["rg", "-n", "--no-heading", "--max-columns", "220", "--max-count", "30", "-g", "!.goober*",
+                   "-g", "!.env*", "-g", "!*.db"] + (["-g", glob] if glob else []) + ["-e", pattern, "."]
+        else:
+            cmd = ["grep", "-rnE", "--exclude-dir=.git", "--exclude-dir=node_modules", "--exclude-dir=.goober",
+                   "--exclude=.env*", "--exclude=*.db"] + ([f"--include={glob}"] if glob else []) + ["-e", pattern, "."]
+        p = await asyncio.create_subprocess_exec(*cmd, cwd=str(self.ws.active_repo), stdout=asyncio.subprocess.PIPE,
+                                                 stderr=asyncio.subprocess.STDOUT)
+        try: out, _ = await asyncio.wait_for(p.communicate(), 30)
+        except asyncio.TimeoutError:
+            p.kill(); return f"[SEARCH ERROR] {pattern}: took too long"
+        lines = out.decode(errors="replace").splitlines()
+        self.log_msg(agent, "ORCHESTRATOR", "SEARCH", f"{pattern}{' in ' + glob if glob else ''} -> {len(lines)} lines", tid)
+        body = "\n".join(lines[:150]) + (f"\n…[{len(lines) - 150} more lines; narrow the search]" if len(lines) > 150 else "")
+        return f"SEARCH {pattern}{' (' + glob + ')' if glob else ''}:\n{BT3}\n{body or '(no matches)'}\n{BT3}"
+
+    def _diff(self, tid: str, agent: str, path: str) -> str:
+        code, _ = self.ws._git(["rev-parse", "--is-inside-work-tree"])
+        if code != 0:
+            self.log_msg(agent, "ORCHESTRATOR", "DIFF", "not a git repository", tid)
+            return "[DIFF] The active folder is not a git repository, so there is no diff (clone a repo, or @RUN:git init)."
+        args = ["--", path.strip()] if path.strip() else []
+        _, stat = self.ws._git(["diff", "--stat"] + args)
+        _, diff = self.ws._git(["diff"] + args)
+        _, new = self.ws._git(["ls-files", "--others", "--exclude-standard"] + args)
+        if len(diff) > 12000: diff = diff[:12000] + "\n…[truncated; @DIFF:path for one file]"
+        self.log_msg(agent, "ORCHESTRATOR", "DIFF", (stat.splitlines() or ["no changes"])[-1], tid)
+        return f"DIFF {path.strip() or '(repo)'}\n{BT3}diff\n{stat}\n{diff or '(no changes to tracked files)'}\n{BT3}" + \
+            (f"\nNew, untracked files:\n{new}" if new.strip() else "")
+
+    async def _serve(self, tid: str, agent: str, cmd: str, port: int) -> str:
+        """@SERVE: a background dev server for this task; it is stopped when the task ends."""
+        live = [x for x in self.servers.get(tid, []) if x["proc"].returncode is None]
+        if any(x["port"] == port for x in live): return f"SERVING already on http://localhost:{port}"
+        if len(live) >= MAX_SERVERS: return f"[SERVE ERROR] at most {MAX_SERVERS} servers per task"
+        safe_tid = re.sub(r"[^\w-]", "_", tid)
+        log = self.ws.root / ".goober" / "serve" / f"{safe_tid}-{port}.log"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        env = {k: v for k, v in os.environ.items() if not re.search(r"KEY|TOKEN|SECRET|PASSWORD", k)}
+        env["PORT"] = str(port)
+        fh = open(log, "wb")
+        p = await asyncio.create_subprocess_shell(cmd, cwd=str(self.ws.active_repo), env=env, start_new_session=True,
+                                                  stdout=fh, stderr=asyncio.subprocess.STDOUT,
+                                                  stdin=asyncio.subprocess.DEVNULL)
+        fh.close()
+        self.servers.setdefault(tid, []).append({"proc": p, "port": port, "cmd": cmd})
+        up = False
+        for _ in range(SERVE_WAIT * 2):
+            if p.returncode is not None: break
+            try:
+                with socket.create_connection(("127.0.0.1", port), timeout=0.5): up = True; break
+            except OSError:
+                await asyncio.sleep(0.5)
+        tail = log.read_text(errors="replace")[-1500:]
+        if up:
+            self.log_msg(agent, "ORCHESTRATOR", "RUN", f"▶ serving `{cmd}` on localhost:{port}", tid)
+            return f"SERVING `{cmd}` on http://localhost:{port} — look at it with @SHOT:http://localhost:{port}\n{BT3}\n{tail}\n{BT3}"
+        self._stop_server(p)
+        self.log_msg(agent, "ORCHESTRATOR", "RUN", f"✗ server `{cmd}` did not listen on :{port}", tid)
+        return f"[SERVE ERROR] `{cmd}` did not start listening on port {port} within {SERVE_WAIT}s. Output:\n{BT3}\n{tail}\n{BT3}"
+
+    @staticmethod
+    def _stop_server(p):
+        if p.returncode is None:
+            try: os.killpg(p.pid, signal.SIGTERM)
+            except ProcessLookupError: pass
+
+    def _stop_servers(self, tid: str):
+        for x in self.servers.pop(tid, []): self._stop_server(x["proc"])
 
     async def _handle(self, m: Msg):
         tid, sender, target, goal = m.tid, m.sender, m.target, m.goal
@@ -422,7 +1081,12 @@ class SwarmOrchestrator:
 
         self._mark(task, target, True)
         self._set_sub(task, m.sub, "running", to=target)
-        verdict, reply = await self.agents.run_raw(target, self.build_prompt(m, task), cwd=str(self.ws.active_repo))
+        t0 = time.time()
+        prompt = self.build_prompt(m, task)
+        if m.images and not self.sees(target):
+            prompt += "\n(Screenshots were taken but you get text layout reports instead of images.)"
+        verdict, reply = await self.agents.run_raw(target, prompt, cwd=str(self.ws.active_repo),
+                                                   images=m.images if self.sees(target) else ())
         self._mark(task, target, False)
 
         if target in self.stopped:  # we killed this turn (pause / swarm off / cancel): not the agent's fault
@@ -431,12 +1095,15 @@ class SwarmOrchestrator:
             if task and task["status"] == "PAUSED": self.parked.setdefault(tid, []).append(m)
             elif not task or task["status"] == "RUNNING": await self._post(m)  # swarm off, or collateral: redo later
             return
+        ok = verdict == "OK"
+        self._stat(target, turns=1, secs=time.time() - t0, fails=0 if ok else 1)
+        self._stat(target, streak=0 if ok else self.stats.get(target, {}).get("streak", 0) + 1)
         if task:
             task["steps"] += 1
             self._save(task)
         if task and task["status"] == "CANCELLED": return
 
-        if verdict != "OK":
+        if not ok:
             self.log_msg(target, "ORCHESTRATOR", "BLOCKED", f"{verdict}: {reply[-200:]}", tid)
             if await self._reroute(m, task, f"returned {verdict}"): return
             self._set_sub(task, m.sub, "blocked", f"{target} returned {verdict}")
@@ -446,18 +1113,52 @@ class SwarmOrchestrator:
         is_lead = bool(task) and task["lead"] == target
         is_helper = bool(task) and not is_lead
         fb: List[str] = []
-        routed = done = False
+        shots: List[str] = []
+        new_subs: List[str] = []
+        forced: Dict[str, str] = {}
+        routed = done = waiting = False
         for w in WRITE_RE.finditer(reply):
             path = w.group(1).strip()
             try: res = self.ws.write_file(path, w.group(2) + "\n")
             except Exception as e: res = f"[FS ERROR] {e}"
             self.log_msg(target, "ORCHESTRATOR", "WRITE", res, tid)
+            if task and (wm := WROTE_RE.match(res)) and wm.group(1) not in task.setdefault("files", []):
+                task["files"].append(wm.group(1))
             fb.append(res)
         for c in CMD_RE.finditer(reply):
             cmd, arg = c.group(1), c.group(2).strip()
             if cmd == "READ":
                 fb.append(f"FILE {arg}:\n{BT3}\n{self.ws.read_file(arg)}\n{BT3}")
                 self.log_msg(target, "ORCHESTRATOR", "READ", arg, tid)
+            elif cmd == "RUN":
+                res = await self._request_run(tid, target, arg, m.sub)
+                if res is None: waiting = True   # output is sent once the user decides
+                else: fb.append(res)
+            elif cmd == "SHOT":
+                text, frames = await self._shot(tid, target, arg)
+                fb.append(text); shots += frames
+            elif cmd == "FETCH":
+                fb.append(await self._fetch(tid, target, arg))
+            elif cmd == "SEARCH":
+                fb.append(await self._search(tid, target, arg))
+            elif cmd == "DIFF":
+                fb.append(self._diff(tid, target, arg))
+            elif cmd == "SERVE":
+                srv, _, port = arg.rpartition("|")
+                if not srv.strip() or not port.strip().isdigit():
+                    fb.append("[SERVE ERROR] use @SERVE:command|PORT, e.g. @SERVE:python3 -m http.server 8000|8000"); continue
+                if int(port) in browser.BLOCKED_PORTS or not 1024 <= int(port) < 65536:
+                    fb.append(f"[SERVE ERROR] port {port} is off limits; pick another"); continue
+                if any(x["port"] == int(port) and x["proc"].returncode is None for x in self.servers.get(tid, [])):
+                    fb.append(f"SERVING already on http://localhost:{port} (started earlier in this task)"); continue
+                res = await self._request_run(tid, target, srv.strip(), m.sub, port=int(port))
+                if res is None: waiting = True
+                else: fb.append(res)
+            elif cmd == "ASK":
+                if not task: fb.append("[ROUTER] @ASK works inside a task."); continue
+                task["asking"] = {"agent": target, "sub": m.sub}
+                self.log_msg(target, "USER", "ASK", arg, tid)
+                waiting = True
             elif cmd == "GIT":
                 if arg.upper() == "STATUS":
                     res = self.ws.git_status()
@@ -466,33 +1167,36 @@ class SwarmOrchestrator:
                     res = self.ws.git_commit_and_push(msg or f"Goober Swarm: {goal[:60]}")
                 self.log_msg(target, "ORCHESTRATOR", "GIT", f"{arg} -> {res}", tid)
                 fb.append(res)
-            elif cmd == "TO" and "|" in arg:
-                peer, pmsg = [x.strip() for x in arg.split("|", 1)]
-                peer = peer.upper().lstrip("@")
-                if is_helper:
-                    fb.append(f"[ROUTER] Only the lead ({task['lead']}) delegates. Do your part yourself.")
-                elif not self.agents.get(peer) or peer == target:
-                    fb.append(f"[ROUTER] Unknown teammate '{peer}'.")
+            elif cmd in ("SPLIT", "TO"):
+                if not task or is_helper:
+                    fb.append(f"[ROUTER] Only the lead{' (' + task['lead'] + ')' if task else ''} splits work. "
+                              "Do your part yourself."); continue
+                if cmd == "TO":
+                    if "|" not in arg: continue
+                    peer, brief = [x.strip() for x in arg.split("|", 1)]
+                    peer = peer.upper().lstrip("@")
+                    if not self.agents.get(peer) or peer == target:
+                        fb.append(f"[ROUTER] Unknown teammate '{peer}'."); continue
+                    sid = self._new_sub(task, target, peer, brief)
+                    forced[sid] = peer
                 else:
-                    sid = ""
-                    if task:
-                        sid = f"s{len(task['subtasks']) + 1}"
-                        task["subtasks"].append({"id": sid, "from": target, "to": peer, "msg": pmsg[:1500],
-                                                 "status": "queued", "result": "", "created_at": time.time()})
-                        self._save(task)
-                    self.log_msg(target, peer, "DELEGATE", pmsg, tid)
-                    await self._post(Msg(tid, target, peer, goal, pmsg, sid))
-                    routed = True
+                    brief, _, files = arg.partition("|")
+                    sid = self._new_sub(task, target, "", brief.strip() + (f"\nFiles you own: {files.strip()}" if files.strip() else ""))
+                new_subs.append(sid)
+                routed = True
             elif cmd == "DONE":
                 done = True
                 if is_helper and m.sub:
                     self.log_msg(target, task["lead"], "DONE", arg, tid)
                     await self._report(task, target, m.sub, "DONE", arg)
                 elif is_lead:
-                    if (open_ := self._open_subs(task)) and not routed:
+                    if routed: continue
+                    if open_ := self._open_subs(task):
                         self.log_msg("ORCHESTRATOR", target, "SYSTEM",
-                                     f"{target} said DONE, waiting for {', '.join(s['id'] + ' ' + s['to'] for s in open_)}", tid)
-                    elif not routed:
+                                     f"{target} said DONE, waiting for {', '.join(s['id'] + ' ' + (s.get('to') or '?') for s in open_)}", tid)
+                    elif self._needs_review(task):
+                        await self._start_review(task, arg)
+                    else:
                         self.log_msg(target, "USER", "DONE", arg, tid)
                         self._finish(tid, "DONE", arg)
                 else:
@@ -505,12 +1209,15 @@ class SwarmOrchestrator:
                 else:
                     self.log_msg(target, sender, "BLOCKED", arg, tid)
                     if is_lead and not routed: self._finish(tid, "BLOCKED", arg)
+        if task: self._save(task)
+        if new_subs:
+            asyncio.create_task(self._assign(tid, new_subs, forced=forced))
 
-        # Feed tool results back to the same agent. Pure write acks after a delegation don't need an extra turn.
+        # Feed tool results back to the same agent. Pure write acks after a split don't need an extra turn.
         needs_turn = any(not x.startswith("[FS OK]") for x in fb)
-        if fb and not done and (needs_turn or not routed):
-            await self._post(Msg(tid, "ORCHESTRATOR", target, goal, "\n\n".join(fb), m.sub))
-        elif not (fb or routed or done):  # free-form answer with no tags
+        if fb and not done and (needs_turn or not (routed or waiting)):
+            await self._post(Msg(tid, "ORCHESTRATOR", target, goal, "\n\n".join(fb), m.sub, images=tuple(shots[-6:])))
+        elif not (fb or routed or done or waiting):  # free-form answer with no tags
             if is_helper and m.sub:
                 self.log_msg(target, task["lead"], "REPLY", reply[:1500], tid)
                 await self._report(task, target, m.sub, "DONE", reply[:3000])
@@ -522,15 +1229,35 @@ class SwarmOrchestrator:
                 else:
                     await self._post(Msg(tid, "ORCHESTRATOR", target, goal,
                                          "Your last reply contained no UCP-1 tags. Continue using ONLY tags at the start "
-                                         "of lines (@READ/@WRITE/@TO/@GIT/@DONE/@BLOCKED)."))
+                                         "of lines (@READ/@WRITE/@RUN/@SHOT/@SPLIT/@ASK/@DONE/@BLOCKED)."))
             else:
                 self.log_msg(target, sender, "REPLY", reply[:1500])
+
+    # ---------- review before done ----------
+    def _needs_review(self, task: dict) -> bool:
+        return (self.settings["review"] and task.get("kind") in ("work", "demo") and bool(task.get("files"))
+                and not task.get("reviewed"))
+
+    async def _start_review(self, task: dict, summary: str):
+        task["reviewed"], task["pending_done"] = True, summary
+        sid = self._new_sub(task, task["lead"], "", REVIEW_BRIEF.format(files=", ".join(task["files"][-40:])), review=True)
+        self.log_msg("ORCHESTRATOR", "USER", "SYSTEM", f"🔍 {task['lead']} says done; a second Goober reviews first ({sid}).",
+                     task["id"])
+        await self._assign(task["id"], [sid])
 
     async def _report(self, task: dict, helper: str, sid: str, kind: str, text: str):
         """A helper finished (or gave up on) its part: mark the subtask and tell the lead."""
         self._set_sub(task, sid, "done" if kind == "DONE" else "blocked", text)
+        sub = self._sub(task, sid) or {}
+        if sub.get("review"):
+            if kind == "DONE" and text.strip().upper().startswith("APPROVED"):
+                self.log_msg(helper, "USER", "DONE", f"{task.get('pending_done', '')}\n\n✓ Reviewed by {helper}: {text}", task["id"])
+                return self._finish(task["id"], "DONE", f"{task.get('pending_done', '')} (✓ reviewed by {helper})")
+            return await self._post(Msg(task["id"], helper, task["lead"], task["goal"],
+                                        f"Review by {helper}: {text}\nFix what is needed, then @DONE."))
         open_ = self._open_subs(task)
-        left = f"Still running: {', '.join(s['id'] + ' ' + s['to'] for s in open_)}." if open_ else "All delegated parts have reported back."
+        left = (f"Still running: {', '.join(s['id'] + ' ' + (s.get('to') or '?') for s in open_)}." if open_
+                else "All parts have reported back.")
         await self._post(Msg(task["id"], helper, task["lead"], task["goal"],
                              f"Subtask {sid} {kind} by {helper}: {text}\n{left}"))
 
@@ -541,6 +1268,7 @@ class SwarmOrchestrator:
 
     async def _chat_loop(self, tid: str):
         fails: Dict[str, int] = {}
+        pages: Dict[str, str] = {}
         i = 0
         while True:
             t = self.tasks.get(tid)
@@ -551,26 +1279,40 @@ class SwarmOrchestrator:
                 return self._finish(tid, "STALLED", "Not enough Goobers left to keep the conversation going.")
             name = people[i % len(people)]
             i += 1
+            last = self.db.load_task_messages(tid, kinds=("CHAT",), limit=1)
+            if last and last[-1]["sender"] == "USER":  # the user spoke: the quickest reliable Goober answers first
+                ready = [p for p in people if self._usable(self.agents.get(p)) and not self._busy(p)]
+                if ready:
+                    name = min(ready, key=lambda p: (self.stats_for(p)["avg_secs"] or 60) / self._reliability(p))
             a = self.agents.get(name)
             if not self._usable(a):
                 fails[name] = fails.get(name, 0) + 1
                 await asyncio.sleep(2); continue
-            hist = [m for m in self.feed if m.task_id == tid and m.kind == "CHAT"][-14:]
-            transcript = "\n".join(f"{m.sender}: {m.body}" for m in hist) or "(nobody has spoken yet: open the conversation)"
+            hist = self.db.load_task_messages(tid, kinds=("CHAT",), limit=14)
+            transcript = "\n".join(f"{m['sender']}: {m['body']}" for m in hist) or "(nobody has spoken yet: open the conversation)"
+            page = ""   # the user shared a link: everyone gets the rendered page so they can talk about it for real
+            user_recent = [m for m in hist[-4:] if m["sender"] == "USER"]
+            if user_recent and (u := re.search(r"https?://[^\s)>\]]+", user_recent[-1]["body"])):
+                url = u.group(0).rstrip(".,!?")
+                if url not in pages:
+                    pages[url] = await self._fetch(tid, "ORCHESTRATOR", url)
+                page = f"\nThe user shared {url}. Rendered page (excerpt):\n{pages[url][:3500]}\n"
+            to_user = bool(hist) and hist[-1]["sender"] == "USER"
             others = ", ".join(p for p in people if p != name)
             prompt = (f"You are {name}, chatting in a lively group conversation with {others} about:\n{t['goal']}\n\n"
-                      f"Conversation so far:\n{transcript}\n\n"
+                      f"Conversation so far:\n{transcript}\n{page}\n"
+                      + ("The USER just spoke: answer them directly first.\n" if to_user else "") +
                       f"Write {name}'s next message: 1-3 sentences, conversational and witty. React to what was just said "
                       "(agree, disagree, joke, build on it) and add something new. Plain text only: no tags, no markdown, "
                       "no name prefix, do not use any tools.")
             self._mark(t, name, True)
-            verdict, reply = await self.agents.run_raw(name, prompt, timeout=120, oneshot=True)
+            verdict, reply = await self.agents.run_raw(name, prompt, timeout=75, oneshot=True)
             self._mark(t, name, False)
             if name in self.stopped:
                 self.stopped.discard(name)
                 a.status, a.last_error = "IDLE", ""
                 continue
-            if self.tasks[tid]["status"] != "RUNNING": return
+            if tid not in self.tasks or self.tasks[tid]["status"] != "RUNNING": return
             text = "\n".join(ln for ln in reply.splitlines() if not ln.lstrip().startswith(">")).strip()  # CLI banners
             text = re.sub(rf"^\s*\**{name}\**\s*:\s*", "", text).strip()
             if verdict == "OK" and text:

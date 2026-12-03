@@ -3,16 +3,22 @@
 <h1 align="center">Goober Swarm</h1>
 
 <p align="center"><b>A crew of 20 free AI coding agents that build your stuff together, in parallel, inside a safe little VM.</b><br>
-<a href="https://sloev.github.io/goober-swarm/">Website</a> · <a href="https://sloev.github.io/goober-swarm/docs/">Docs</a></p>
+<a href="https://github.com/sloev/goober-swarm/releases/latest/download/GooberSwarm-x86_64.AppImage">⬇ Download AppImage</a> ·
+<a href="https://sloev.github.io/goober-swarm/">Website</a> · <a href="https://sloev.github.io/goober-swarm/docs/">Docs</a> ·
+<a href="https://buymeacoffee.com/sloev">☕ Buy me a coffee</a></p>
 
 ---
 
-You describe the work. A lead Goober takes it, hands the independent parts to the teammates best suited for them,
-and they all build **at the same time**. You watch it happen in your browser, with each Goober's live terminal one tab
-away.
+You describe the work. The orchestrator picks the best Goober to lead it (they bid for it). Independent parts go to
+the teammates best suited for them, and they all build **at the same time**. You watch it happen in your browser,
+with each Goober's live terminal one tab away.
 
 - 🆓 **Free tiers only**: Codex, Antigravity, Copilot, Grok, OpenCode, Mistral Vibe, Kilo, Rovo Dev and more.
 - ⚡ **Really parallel**: real work, split only where it makes sense, no busywork.
+- 👁 **They can see**: Goobers screenshot what they build in a headless browser and iterate on the design while you
+  watch the screenshots land in the chat.
+- ✋ **Your rules**: running commands is off, ask-me, or allow-all, with an always-allowed list; a second Goober
+  reviews the work before it counts as done.
 - 🛡 **Sandboxed**: everything runs in a disposable VM; your machine only sees a web page.
 - ⏻ **One big off switch**: plus pause, resume and cancel per task.
 - 🔌 **MCP server**: let Claude or any MCP client hand work to the swarm.
@@ -22,7 +28,11 @@ away.
 
 ## Try it
 
-On Ubuntu, Linux Mint or Debian, with virtualization turned on:
+**Easiest:** download the [AppImage](https://github.com/sloev/goober-swarm/releases/latest/download/GooberSwarm-x86_64.AppImage),
+`chmod +x` it and run it. On first run it installs what it needs, builds the VM on your machine (20–60 min), and opens
+the app in its own window. Closing the window shuts the VM down.
+
+**From source**, on Ubuntu, Linux Mint or Debian, with virtualization turned on:
 
 ```bash
 git clone https://github.com/sloev/goober-swarm && cd goober-swarm
@@ -51,4 +61,9 @@ Stuck? Every **?** in the app opens the matching page in the [docs](https://sloe
 
 The orchestrator is plain Python + one HTML file in `orchestrator/`, live-reloaded inside the VM when you save.
 See [Development](https://sloev.github.io/goober-swarm/docs/development.html). After changing the code, run
-`python3 scripts/gen_docs.py` to regenerate the docs.
+`python3 scripts/gen_docs.py` to regenerate the docs. `scripts/build_appimage.sh` builds the AppImage; pushing a
+`v*` tag publishes it as the (only) GitHub release.
+
+---
+
+<p align="center">with 🐸 from <a href="https://supernihil.party">supernihil</a> · <a href="https://buymeacoffee.com/sloev">☕ buy me a coffee</a></p>

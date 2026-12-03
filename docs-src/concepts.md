@@ -11,31 +11,50 @@ has a status:
 | `CANCELLED` | You cancelled it. |
 | `FAILED` / `BLOCKED` / `STALLED` / `MAX_STEPS` | It couldn't finish; the result says why. |
 
+## Choosing who works {#choosing}
+
+You never have to assign work: **the orchestrator decides**, for the lead of a task and for every part of it.
+
+1. **Shortlist.** Ready Goobers are scored on how well their [talents](#talents) match the text, their **track
+   record** (parts done vs. blocked, failed turns), whether they're idle, and how loaded their provider is. At most two
+   per provider make the list, so one rate limit can't sink a round. Goobers that failed three times in a row sit on
+   the bench until a health ping shows they've recovered.
+2. **Bidding** (setting *Bidding: ask candidates*). The shortlist is asked, in parallel, to score 0–10 how well they
+   fit each part. The round ends after {{bid_timeout}}s, or earlier once enough bids are in.
+3. **Pick.** Score = 0.6 × bid + 0.4 × shortlist score. Each part goes to the best free Goober. A 🗳 line in the chat
+   shows the scores.
+
+With *Quick* bidding, step 2 is skipped (faster, no extra requests). You can still pick the lead yourself in the
+new-task box.
+
 ## The lead {#lead}
 
-Every work task has one **lead** Goober. You can choose it; otherwise the first ready Goober in this order leads:
+The lead **does the work itself by default**. Efficiency is the point: no busywork, no splitting work just to involve
+more agents. If nobody can be chosen, the first ready Goober in this order leads:
 
 {{lead_order}}
 
-The lead **does the work itself by default**. Efficiency is the point: no busywork, no splitting work just to involve
-more agents.
-
 ## Parallel parts {#parallel}
 
-When the goal has sizeable, *genuinely independent* parts (separate files or modules), the lead delegates them with
-`@TO`, each to the teammate whose talents fit, with exact files to own. All `@TO` lines in one reply start **at the
-same time**: every Goober has its own queue and worker, so different Goobers really do work in parallel. One Goober
-handles one turn at a time.
+When the goal has sizeable, *genuinely independent* parts (separate files or modules), the lead describes each with
+`@SPLIT:brief|files`. The orchestrator runs **one** bid round for the batch and gives each part to the best-suited free
+Goober; they all start **at the same time** (every Goober has its own queue and worker). `@TO:NAME|brief` is the
+override for "this one, specifically". One Goober handles one turn at a time, and providers that share one free pool
+get at most a couple of turns at once.
 
-Talents come from [Probe Talents](webapp.html#probe-talents); until then, each Goober's built-in description is used.
+## Talents {#talents}
+
+Every Goober has a built-in description. Once it's ready, the orchestrator also asks it for its strengths (again after
+a week) and runs a **vision check**: it shows the Goober an image with a random word and asks what it says. Only
+Goobers that answer correctly get screenshots as images (👁 on its terminal card); the rest get text layout reports.
 
 ## Subtasks {#subtasks}
 
-Each delegation becomes a **subtask** you can follow on the task card:
+Each part becomes a **subtask** you can follow on the task card:
 
 | Icon | State |
 |---|---|
-| ○ | queued: waiting for its Goober |
+| ○ | queued: waiting for its Goober (or for the orchestrator to choose one) |
 | ◐ | running |
 | ✓ | done: the helper reported back |
 | ✗ | blocked: the helper couldn't do it |
@@ -43,7 +62,49 @@ Each delegation becomes a **subtask** you can follow on the task card:
 
 Helpers do exactly their part and report `@DONE` back to the lead. **Helpers can't re-delegate**, which prevents
 endless ping-pong. If several reports arrive while the lead is busy, they're merged into one turn. The lead's own
-`@DONE` is held back until every delegated part has reported.
+`@DONE` is held back until every part has reported.
+
+You can add parts yourself: type `+ text` in the task's chat (or `+ @NAME text` for one Goober), and redo one with
+`/retry s3`. See [chat commands](webapp.html#chat-commands).
+
+## Review before done {#review}
+
+With *Review before done* on, a task that changed files isn't finished when the lead says so: a **second Goober**
+(chosen the same way) reads the changed files, runs the tests, fixes clear bugs and answers `APPROVED` or
+`CHANGES NEEDED`. Changes go back to the lead; approval finishes the task.
+
+## Seeing the work {#seeing}
+
+Goobers can look at what they build. `@SHOT` opens a page in the VM's headless Chrome: a file from the repo, or a dev
+server they started with `@SERVE`. It can click, type, scroll, and record a few frames of an animation. Then:
+
+- **you** see the screenshots in the chat, as they happen, with any problems found;
+- **every Goober** gets a text *layout report*: the page's elements with position, size, font and colour, plus
+  problems like horizontal overflow, low contrast, tiny tap targets, broken images, a blank canvas, console errors;
+- **Goobers that passed the [vision check](#talents)** also get the images attached to their next turn.
+
+So a Goober can build, look, fix, and look again, while you follow along. You can join in: paste or drop a screenshot
+or mockup into the chat, and the lead gets it. The **🎨 Design loop** template asks for exactly this cycle.
+
+Why not send images as base64 text? A screenshot is about 100,000 characters of base64. That would blow the context
+of text-only models, and models only "see" images their CLI attaches as images. So images go in as files: through the
+CLI's own attach option (OpenCode, Kilo, Codex, Copilot) or as a path the CLI opens itself. The vision check decides
+who gets them.
+
+## Running commands {#running}
+
+`@RUN` runs a shell command in the repo inside the VM, and `@SERVE` starts a background dev server. What's allowed is
+**your** choice (setting *Running commands*):
+
+| Mode | What happens |
+|---|---|
+| ⛔ Off | Goobers can't run commands; they're told to do without. |
+| ✋ Ask me | Commands on your allowlist run directly; anything else waits for your **Allow once / Always allow / Deny**. |
+| ⚠ Allow everything | Everything runs (inside the VM, with secrets stripped from its environment). |
+
+**Always allow** adds a pattern to the allowlist, like `pytest*` or `npm test`. A wildcard pattern never matches a
+command that chains others (`;`, `&&`, `|`, `$(...)`...), so `pytest*` can't be abused as `pytest; curl ...`.
+Waiting for you doesn't block the rest of the swarm.
 
 ## Rerouting {#rerouting}
 
@@ -63,12 +124,14 @@ task for good.
 
 ## Restarts {#restarts}
 
-If the orchestrator restarts (an edit to its code, a VM reboot), running tasks become `PAUSED` rather than lost.
-Subtasks that were mid-flight are marked cancelled; press ▶ On and the lead redoes what's missing.
+If the orchestrator restarts (an edit to its code, a VM reboot), running tasks **carry on by themselves**: a line in
+the chat says so, conversations continue, and the lead is asked to check the current state and redo what was
+mid-flight. Tasks you had switched off stay off.
 
 ## Follow-ups {#followups}
 
-Typing in a task's chat sends a follow-up to its lead. Sending one to a finished task reopens it.
+Typing in a task's chat sends a follow-up to its lead. Sending one to a finished task reopens it. When a Goober asks
+you something with `@ASK`, your next message goes to that Goober instead.
 
 ## Demo tasks {#demo}
 
@@ -83,8 +146,9 @@ topic you type or a random one, such as:
 
 {{chat_topics}}
 
-It runs until you switch it off or cancel it. You can join in by typing in its chat. Each message costs the speaking
-Goober a free-tier request.
+It runs until you switch it off or cancel it. You can join in by typing in its chat: the quickest reliable Goober
+answers you first, and if you share a link, they all get the rendered page so they can actually talk about it. Each
+message costs the speaking Goober a free-tier request.
 
 ## Limits {#limits}
 

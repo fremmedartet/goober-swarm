@@ -1,0 +1,44 @@
+name: AppImage release
+
+# Builds the AppImage launcher and publishes it as the ONLY release (older releases and their tags are deleted, so
+# https://github.com/sloev/goober-swarm/releases/latest/download/GooberSwarm-x86_64.AppImage is always the newest).
+# Run it by pushing a version tag (git tag v2.1.0 && git push origin v2.1.0) or from the Actions tab.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: appimage-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Version
+        id: v
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+          else echo "tag=build-$(date -u +%Y%m%d-%H%M)-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Build AppImage
+        run: scripts/build_appimage.sh "${{ steps.v.outputs.tag }}"
+
+      - name: Publish and keep only this release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.v.outputs.tag }}
+        run: |
+          gh release create "$TAG" dist/GooberSwarm-x86_64.AppImage \
+            --target "$GITHUB_SHA" --title "Goober Swarm $TAG" --notes-file .github/release-notes.md --latest
+          for t in $(gh release list --limit 200 --json tagName -q '.[].tagName'); do
+            [[ "$t" == "$TAG" ]] || gh release delete "$t" --yes --cleanup-tag
+          done

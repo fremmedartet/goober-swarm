@@ -44,6 +44,9 @@ class AgentConfig:
     logs_prompts: bool = False               # stealth/eval model: provider logs prompts; don't send secrets
     # (prompt text, reply) pairs answered automatically in interactive sessions, e.g. keychain fallbacks
     auto_answers: List[Tuple[str, str]] = field(default_factory=list)
+    # How this CLI attaches an image to a prompt ("{image}" = absolute path), appended after the prompt.
+    # Empty: the image path goes into the prompt text and the agent opens it with its own viewer, if it can.
+    image_args: List[str] = field(default_factory=list)
 
 
 OC = ["opencode", "run", "-m", "{model}", "{prompt}"]   # one-shot form (health pings, talent probes)
@@ -60,7 +63,7 @@ OC_FALLBACK = ["opencode/deepseek-v4.1-flash-free", "opencode/hy4-flash-free", "
 
 def oc(name, provider, talents, model, **kw):
     return AgentConfig(name, provider, OC, OC_AUTH, talents, model=model, tui_cmd=OC_TUI, resume_flag="-s",
-                       oc_session=True, auth_group="opencode", max_turns=40,
+                       oc_session=True, auth_group="opencode", max_turns=40, image_args=["-f", "{image}"],
                        auth_hint=OR_HINT if model.startswith("openrouter/") else OC_HINT,
                        requires_env="OPENROUTER_API_KEY" if model.startswith("openrouter/") else "", **kw)
 
@@ -72,7 +75,8 @@ ROSTER = [
                 auth_hint="Sign in with Google in the agy TUI: open the shown URL in your host browser; if it redirects "
                           "to http://localhost:..., paste that URL here to relay it."),
     AgentConfig("CHONK", "Codex CLI", ["codex", "exec", "--skip-git-repo-check", "{prompt}"], ["codex", "login", "--device-auth"],
-                "Algorithmic design & verification", auth_hint="Device-code flow: open the URL, enter the code."),
+                "Algorithmic design & verification", auth_hint="Device-code flow: open the URL, enter the code.",
+                image_args=["-i", "{image}"]),
     # --- OpenCode Console free pool (no key) ---
     oc("SPLAT", "OpenCode · DeepSeek V4.1 Flash", "Deep reasoning & security audit", "opencode/deepseek-v4.1-flash-free"),
     oc("GOOBER", "OpenCode · Nemotron 3.5 Lightning", "Fast boilerplate & API endpoints", "opencode/nemotron-3.5-lightning-free"),
@@ -92,11 +96,11 @@ ROSTER = [
     AgentConfig("HONK", "GitHub Copilot CLI", ["copilot", "-p", "{prompt}", "-s"], ["copilot", "login", "--device-code"],
                 "GitHub-native coding, PRs & issue context",
                 # The VM has no system keychain: let Copilot keep its token in ~/.copilot/ (inside the VM)
-                auto_answers=[("Store token in plaintext config file? (y/N)", "y\r")],
+                auto_answers=[("Store token in plaintext config file? (y/N)", "y\r")], image_args=["--attachment", "{image}"],
                 auth_hint="Device-code flow: open github.com/login/device, enter the code shown here "
                           "(a free GitHub Copilot plan works)."),
     AgentConfig("ZONK", "Kilo CLI", ["kilo", "run", "-m", "{model}", "{prompt}"], ["kilo", "auth", "login"],
-                "Multi-model coding & refactoring", model="kilo/kilo-auto/free",
+                "Multi-model coding & refactoring", model="kilo/kilo-auto/free", image_args=["-f", "{image}"],
                 auth_hint="Kilo free models need no login. Sign in (kilo auth login) for your Kilo account's models."),
     AgentConfig("BLORP", "Mistral Vibe", ["vibe", "-p", "{prompt}", "--max-turns", "8"], ["vibe", "--setup"],
                 "Fast Mistral/Devstral coding",
@@ -340,13 +344,14 @@ class AgentManager:
         a.push_bytes(b"\x1b[1;34m\xe2\x96\xb6 prompt\x1b[0m\r\n\x1b[34m" + _crlf(shown[:1200]) + b"\x1b[0m\r\n")
         a.push_bytes("\x1b[1;32m\u25c0 {}\x1b[0m\r\n".format(a.config.name).encode())
 
-    async def _opencode_turn(self, a: AgentState, prompt: str, timeout: int, cwd: str) -> Tuple[str, str]:
+    async def _opencode_turn(self, a: AgentState, prompt: str, timeout: int, cwd: str, images=()) -> Tuple[str, str]:
         """One turn on this agent's own opencode session (`run --format json -s <id>`), rendered as a transcript."""
         self._show_prompt(a, prompt)
         model = self.model_for(a)
         cmd = ["opencode", "run", "--format", "json", "-m", model]
         if a.conversation_id: cmd += ["-s", a.conversation_id]
         cmd.append(prompt)
+        cmd += self._image_args(a, images)   # after the prompt: -f takes several values
         p = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
                                                  cwd=cwd, env=self._load_env(), start_new_session=True,
                                                  limit=64 * 1024 * 1024)
@@ -468,11 +473,23 @@ class AgentManager:
             pass
         return self.live_models
 
-    def command_for(self, a: AgentState, prompt: str) -> Tuple[List[str], dict]:
+    def command_for(self, a: AgentState, prompt: str, images=()) -> Tuple[List[str], dict]:
         env = self._load_env()
         template = a.config.cmd
         model = self.model_for(a)
-        return [part.replace("{prompt}", prompt).replace("{model}", model) for part in template], env
+        cmd = [part.replace("{prompt}", prompt).replace("{model}", model) for part in template]
+        return cmd + self._image_args(a, images), env
+
+    @staticmethod
+    def _image_args(a: AgentState, images) -> List[str]:
+        return [x.replace("{image}", str(img)) for img in images for x in a.config.image_args]
+
+    @staticmethod
+    def with_image_note(a: AgentState, prompt: str, images) -> str:
+        """For CLIs without an attach flag: name the files so the agent can open them with its own image viewer."""
+        if not images or a.config.image_args: return prompt
+        return prompt + "\n\n[IMAGES] Look at these image files with your own image/file viewer (allowed for these " \
+                        "files only):\n" + "\n".join(str(i) for i in images)
 
     # ---------- PTY plumbing ----------
     def get(self, name: str) -> Optional[AgentState]: return self.agents.get(name.upper())
@@ -676,7 +693,7 @@ class AgentManager:
 
     # ---------- headless prompts ----------
     async def run_raw(self, name: str, prompt: str, timeout: int = 180, cwd: Optional[str] = None,
-                      oneshot: bool = False) -> Tuple[str, str]:
+                      oneshot: bool = False, images=()) -> Tuple[str, str]:
         """Run one prompt. Returns (verdict, cleaned_output); verdict is OK|AUTH|RATE|CONTEXT|ERROR|BUSY|TIMEOUT.
         Agents with a session_cmd use their persistent conversation unless oneshot=True (health pings, probes)."""
         a = self.get(name)
@@ -684,6 +701,7 @@ class AgentManager:
         if a.interactive: return "BUSY", f"{a.config.name} has an interactive session open"
         if not self.installed(a): return "ERROR", f"{a.config.cmd[0]} is not installed in the VM"
         if not self.has_required_env(a): return "AUTH", f"{a.config.requires_env} is not set"
+        prompt = self.with_image_note(a, prompt, images)
         async with a.lock:
             if a.turns_used >= a.config.max_turns: self.reset_context(name, "Max turns reached; continuing.")
             a.status = "RUNNING"
@@ -692,10 +710,10 @@ class AgentManager:
             sessioned = (a.config.session_cmd or a.config.oc_session) and not oneshot
             a.note(f"=== [{a.config.name} TURN {a.turns_used}{' · session' if sessioned else ''}] ===", "35")
             if sessioned:
-                turn = self._session_turn if a.config.session_cmd else self._opencode_turn
-                verdict, out = await turn(a, prompt, timeout, cwd or self.ws_dir)
+                if a.config.session_cmd: verdict, out = await self._session_turn(a, prompt, timeout, cwd or self.ws_dir)
+                else: verdict, out = await self._opencode_turn(a, prompt, timeout, cwd or self.ws_dir, images)
                 return self._settle(a, name, verdict, out, 0 if verdict == "OK" else 1)
-            cmd, env = self.command_for(a, prompt)
+            cmd, env = self.command_for(a, prompt, images)
             chunks: List[bytes] = []
             code: Optional[int] = None
             try:

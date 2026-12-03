@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# Goober Swarm AppImage launcher.
+# The AppImage carries only the project's scripts; the VM itself is built on this machine on first run (no disk
+# images are shipped). Steps: install host tools if missing -> build the VM (once) -> start it headless -> open the
+# web app in its own window -> shut the VM down when that window closes.
+set -uo pipefail
+
+HERE="$(dirname "$(readlink -f "$0")")"
+PAYLOAD="$HERE/usr/share/goober-swarm"
+DATA="${XDG_DATA_HOME:-$HOME/.local/share}/goober-swarm"
+URL="http://127.0.0.1:5700"
+TITLE="Goober Swarm"
+VERSION="$(cat "$PAYLOAD/VERSION" 2>/dev/null || echo dev)"
+
+# ---------- tiny UI helpers: zenity, kdialog, or the terminal ----------
+has() { command -v "$1" >/dev/null 2>&1; }
+info()  { if has zenity; then zenity --info --title="$TITLE" --width=420 --text="$1" 2>/dev/null
+          elif has kdialog; then kdialog --title "$TITLE" --msgbox "$1"; else echo -e "\n$1\n"; fi; }
+error() { if has zenity; then zenity --error --title="$TITLE" --width=420 --text="$1" 2>/dev/null
+          elif has kdialog; then kdialog --title "$TITLE" --error "$1"; else echo -e "\n[!] $1\n" >&2; fi; }
+ask()   { if has zenity; then zenity --question --title="$TITLE" --width=440 --text="$1" 2>/dev/null
+          elif has kdialog; then kdialog --title "$TITLE" --yesno "$1"
+          else read -r -p "$1 [Y/n] " a; [[ -z "$a" || "$a" =~ ^[Yy] ]]; fi; }
+
+# Run a command in a visible terminal window and wait for it (sudo prompts and long builds need one).
+in_terminal() {
+  local script="$DATA/.step.sh" done="$DATA/.step.done"
+  rm -f "$done"
+  printf '#!/usr/bin/env bash\ncd %q\n%s\necho $? > %q\necho; read -r -p "Press Enter to close this window..." _\n' \
+    "$DATA" "$1" "$done" > "$script"
+  chmod +x "$script"
+  if [[ -t 0 && -t 1 ]]; then bash "$script"            # already started from a terminal
+  elif has gnome-terminal; then gnome-terminal --wait --title="$TITLE" -- bash "$script"
+  elif has konsole; then konsole --nofork -p tabtitle="$TITLE" -e bash "$script"
+  elif has xfce4-terminal; then xfce4-terminal --disable-server --title="$TITLE" -x bash "$script"
+  elif has mate-terminal; then mate-terminal --disable-factory --title="$TITLE" -x bash "$script"
+  elif has x-terminal-emulator; then x-terminal-emulator -e bash "$script"
+  elif has xterm; then xterm -T "$TITLE" -e bash "$script"
+  else error "No terminal emulator found. Run this in a terminal instead:\n  cd $DATA && $1"; return 1; fi
+  for _ in $(seq 1 20); do [[ -f "$done" ]] && break; sleep 0.5; done   # some terminals return early
+  while [[ ! -f "$done" ]] && pgrep -f "$script" >/dev/null; do sleep 2; done
+  [[ "$(cat "$done" 2>/dev/null)" == "0" ]]
+}
+
+# ---------- 1. unpack the scripts to a writable place (images and the VM disk live there too) ----------
+mkdir -p "$DATA"
+if [[ "$(cat "$DATA/.version" 2>/dev/null)" != "$VERSION" ]]; then
+  cp -a "$PAYLOAD/." "$DATA/"            # updates scripts; never touches images/ (the VM disks)
+  echo "$VERSION" > "$DATA/.version"
+fi
+cd "$DATA" || exit 1
+
+case "${1:-}" in   # a few direct commands for people who like terminals
+  --down) exec ./vm.sh down ;;
+  --dir)  echo "$DATA"; exit 0 ;;
+  --help) echo "Goober Swarm $VERSION. Data and VM disks: $DATA"; echo "  (no args) start   --down stop the VM   --dir print the data folder"; exit 0 ;;
+esac
+
+# ---------- 2. host tools ----------
+if ! ./vm.sh check >/dev/null 2>&1; then
+  ask "Goober Swarm runs its AI agents inside a local virtual machine.\n\nIt needs a few host tools first (QEMU, Packer, xorriso) and access to KVM. Install them now?\n(A terminal opens and asks for your password.)" || exit 0
+  in_terminal "./vm.sh deps" || { error "Installing the host tools failed. See the terminal output, or run:\n  cd $DATA && ./vm.sh deps"; exit 1; }
+  if ! ./vm.sh check >/dev/null 2>&1; then
+    info "Almost there: you were added to the 'kvm' group.\nLog out and back in (or reboot), then start Goober Swarm again."
+    exit 0
+  fi
+fi
+
+# ---------- 3. build the VM once ----------
+if [[ ! -f images/base/base-ai.qcow2 ]]; then
+  free_gb=$(df -Pk "$DATA" | awk 'NR==2 {print int($4/1048576)}')
+  ask "First run: build the Goober Swarm VM now?\n\nIt downloads Ubuntu 24.04 and installs every agent CLI into it. This takes 20-60 minutes and about 25 GB of disk (you have ${free_gb} GB free in $DATA).\n\nA terminal shows the progress." || exit 0
+  in_terminal "./vm.sh build" && [[ -f images/base/base-ai.qcow2 ]] \
+    || { error "The VM build did not finish. Its log is in $DATA/images/build.log.\nStart Goober Swarm again to retry."; exit 1; }
+fi
+
+# ---------- 4. start the VM (headless) and wait for the web app ----------
+started_here=0
+if ! ./vm.sh status >/dev/null 2>&1; then
+  GOOBER_HEADLESS=1 ./vm.sh up >"$DATA/vm-up.log" 2>&1 || { error "The VM did not start:\n$(tail -5 "$DATA/vm-up.log")"; exit 1; }
+  started_here=1
+fi
+wait_ui() { for _ in $(seq 1 180); do curl -fs -m 2 "$URL/api/status" >/dev/null 2>&1 && return 0; echo "# Waiting for the swarm to wake up..."; sleep 1; done; return 1; }
+if has zenity; then
+  wait_ui | zenity --progress --pulsate --auto-close --no-cancel --title="$TITLE" --text="Starting the Goober Swarm VM..." 2>/dev/null
+fi
+curl -fs -m 2 "$URL/api/status" >/dev/null 2>&1 || wait_ui >/dev/null || { error "The web app did not come up at $URL.\nCheck $DATA/vm-up.log, or run ./vm.sh up in $DATA to see the VM console."; exit 1; }
+
+# ---------- 5. open the app in its own window; when it closes, offer to stop the VM ----------
+BROWSER=""
+for b in google-chrome google-chrome-stable chromium chromium-browser brave-browser microsoft-edge vivaldi; do
+  has "$b" && { BROWSER="$b"; break; }
+done
+if [[ -n "$BROWSER" ]]; then
+  # A profile of its own makes it a separate process we can wait for, and keeps it apart from your browsing.
+  "$BROWSER" --app="$URL" --class=GooberSwarm --user-data-dir="$DATA/browser-profile" --no-first-run \
+    --no-default-browser-check --window-size=1400,900 >/dev/null 2>&1
+else
+  xdg-open "$URL" >/dev/null 2>&1 &
+  info "Goober Swarm is running at $URL\n\nClick OK when you are done to shut the VM down."
+fi
+
+if [[ "$started_here" == "1" ]] || ask "Shut down the Goober Swarm VM too?"; then
+  ./vm.sh down >/dev/null 2>&1 &
+  has notify-send && notify-send -i "$DATA/goober-swarm.svg" "$TITLE" "Shutting the VM down. Your logins and workspace are kept." || true
+  wait
+fi
