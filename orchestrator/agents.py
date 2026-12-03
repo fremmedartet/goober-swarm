@@ -117,6 +117,16 @@ ROSTER = [
 ]
 
 
+def codex_answer(out: str) -> str:
+    """`codex exec` prints a banner, the prompt, warnings and then the answer between a line `codex` and
+    `tokens used`. Keep only the answer (the whole output if that shape isn't there)."""
+    m = list(re.finditer(r"^codex\s*$", out, re.MULTILINE))
+    if not out.lstrip().startswith("OpenAI Codex") or not m: return out
+    ans = out[m[-1].end():]
+    ans = re.split(r"^tokens used\s*$", ans, maxsplit=1, flags=re.MULTILINE)[0]
+    return ans.strip() or out
+
+
 @dataclass
 class AgentState:
     config: AgentConfig
@@ -271,6 +281,7 @@ class StreamSession:
 
 class AgentManager:
     def __init__(self, ws_dir: str, db: SwarmDB):
+        self.on_settle = None   # callback(name, verdict) after every turn: the orchestrator's usage meter
         self.ws_dir, self.db = ws_dir, db
         self.live_models: set = set()
         self._models_at = 0.0
@@ -395,7 +406,10 @@ class AgentManager:
         a.push_bytes("\x1b[90m[{} · exit {} · {} tok in / {} out · cost {}]\x1b[0m\r\n".format(
             model, p.returncode, tok.get("input", "?"), tok.get("output", "?"), stats.get("cost", "?")).encode())
         out = "".join(texts).strip()
-        if p.returncode == 0 and out and not errs:
+        # OpenCode prints notices like "! permission requested: external_directory (/tmp/*); auto-rejecting" when a
+        # model reaches for its own tools. That is noise, not a failure, if the model still answered.
+        real = [e for e in errs if e.strip() and not re.search(r"permission requested|auto-reject", e)]
+        if out and (p.returncode == 0 or not real):
             return "OK", out
         err = "\n".join(errs) or out or "empty response"
         if a.conversation_id and "session" in err.lower():  # stale/deleted session: start fresh next turn
@@ -732,12 +746,16 @@ class AgentManager:
                 await self._finish(mfd, pump)
                 a.proc, a.master_fd = None, None
             out = clean_output(b"".join(chunks), prompt)
+            if a.config.cmd[0] == "codex": out = codex_answer(out)
             verdict = "TIMEOUT" if code is None else classify(code, out)
             a.note(f"[EXIT {code} -> {verdict}]", "32" if verdict == "OK" else "31")
             return self._settle(a, name, verdict, out, code)
 
     def _settle(self, a: AgentState, name: str, verdict: str, out: str, code: Optional[int]) -> Tuple[str, str]:
         """Shared bookkeeping after a turn: status, auth, cooldown, persistence."""
+        if self.on_settle:
+            try: self.on_settle(name, verdict)
+            except Exception: pass
         a.last_error = "" if verdict == "OK" else f"{verdict} (exit {code}): {out[-200:]}"
         if verdict == "OK":
             a.auth_status, a.status = "READY", "IDLE"

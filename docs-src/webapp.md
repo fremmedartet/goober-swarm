@@ -3,6 +3,7 @@ The web app lives at **http://127.0.0.1:5700**. It has three tabs; the **?** nex
 ## Header {#header}
 
 - **N/{{n_goobers}} Goobers ready**: how many passed their last health ping.
+- **⚙**: [orchestration settings](#settings), from any tab.
 - **⚠ N to approve**: commands waiting for your OK; click to jump there ([running commands](concepts.html#running)).
 - **with … from supernihil**: who made this.
 - **⏻ SWARM ON/OFF** {#swarm-switch-ui}: the global switch, see [Swarm on/off](concepts.html#swarm-switch).
@@ -29,7 +30,8 @@ One click for common jobs. The text in the box is added to the template:
 
 ### Settings {#settings}
 
-**⚙ Orchestration settings** (saved in the VM):
+**⚙ Orchestration settings** (the ⚙ in the header, or the button on the Tasks tab; saved in the VM). Running
+commands can also be switched from any work task's header, or with `/mode` in the chat:
 
 - **Choosing who works**: *Bidding* asks candidates to score themselves; *Quick* uses talents and track record only
   ([details](concepts.html#choosing)).
@@ -44,9 +46,10 @@ One click for common jobs. The text in the box is added to the template:
 
 ### Task cards {#task-cards}
 
-Each card shows status, goal, lead (or participants), turns, subtasks done, and elapsed time; a progress bar; who is
-working right now and for how long; whether a Goober is waiting for your answer or a command for your approval; the
-subtasks ([icons](concepts.html#subtasks)); and the result. Filter with **all / active / finished**; **🗑 Clear
+Each card is an overview: status and goal; then the lead (or the conversation's participants), turns or messages,
+subtasks done ▣, running ◐, queued ○ and blocked ✗, files changed, elapsed time, who is working right now, and whether
+a Goober is waiting for your answer or a command for your approval; and the result. The bars after a Goober's name
+are its [fuel gauge](#fuel-gauge). Filter with **all / active / finished**; **🗑 Clear
 finished** deletes every finished task. Click a card to open its chat.
 
 ### Task controls {#task-controls}
@@ -54,13 +57,30 @@ finished** deletes every finished task. Click a card to open its chat.
 - **⏸ Off / ▶ On**: pause or resume this task ([details](concepts.html#pause-resume)).
 - **Cancel**: stop it for good.
 - **↻ Retry** (failed or stopped tasks): hand it to a different lead, continuing from the current state.
-- **🗑**: delete the task and its messages (asks first). Files the swarm wrote stay in the workspace.
+- **🗑**: delete the task and its messages, also while it runs or is paused (asks first, and cancels it). Files the swarm wrote stay in the workspace.
 - **▶ Open**: view what a demo task built (served from the workspace at `/view/...`).
 - **↻** on a subtask (open task): redo that part, with someone else.
 
 ### Files {#files}
 
-An open task lists the files it changed; click one to open it in a new tab.
+In an open task, **Subtasks & files** (folded by default) lists the parts ([icons](concepts.html#subtasks), ↻ to redo
+one) and the files it changed; click a file to open it in a new tab.
+
+### Fuel gauge {#fuel-gauge}
+
+The five little bars after a Goober's name show how it's doing on its free tier. Providers don't publish free
+quotas, so the orchestrator **learns** them: it counts every request (work, chat, bids, probes) and, when a Goober hits
+a rate limit, remembers how many requests it had made in the 24 hours before. From then on the bars show what's
+left of that.
+
+| Colour | Meaning |
+|---|---|
+| green | fine |
+| yellow | over 70% of its learned limit, or 2 of its last 5 requests failed (timeouts, errors) |
+| red | rate-limited right now, over 90%, or 3 of its last 5 failed |
+
+Faded bars mean no limit has been learned yet. Hover for the numbers: requests today and this hour, the learned
+limit, its last 10 results, and the cooldown.
 
 ## Chat tab {#chat-tab}
 
@@ -72,9 +92,13 @@ needs you, and the tab title counts what you missed.
 
 ### Screenshots {#screenshots}
 
+Every message has a **⧉ copy** button (top right, on hover). Failures the orchestrator already handled, like a
+timeout that was handed to someone else, show as one quiet line.
+
 📸 messages show what a Goober looked at with `@SHOT`: the page, the size, the steps it took, and the frames. Click an
 image to enlarge it; **▶ play** runs a recording. Problems the layout check found are listed underneath
-([seeing the work](concepts.html#seeing)).
+([seeing the work](concepts.html#seeing)). 🎞 messages are images, GIFs or videos a Goober made and showed you with
+`@SHOW`.
 
 **Show them yours:** paste an image (Ctrl+V), drop one on the chat, or click **📎**. Text in the box goes with it as a
 caption. The lead gets it; Goobers that can see get the image itself.
@@ -104,6 +128,9 @@ Type `/` or `+` to see them:
 | `/retry` | hand the task to a different lead |
 | `/pause` · `/resume` | switch the task off / on |
 | `/cancel` · `/delete` | cancel / delete the task |
+| `/mode off` · `/mode ask` · `/mode all` | [running commands](concepts.html#running): off, ask me, allow all |
+| `/allow pattern` | always allow commands like this, e.g. `/allow npm test*` |
+| `/settings` | open the settings |
 | `/help` | list the commands |
 
 ## Terminals tab {#terminals-tab}

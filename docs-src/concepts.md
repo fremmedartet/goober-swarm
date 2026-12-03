@@ -83,7 +83,9 @@ server they started with `@SERVE`. It can click, type, scroll, and record a few 
   problems like horizontal overflow, low contrast, tiny tap targets, broken images, a blank canvas, console errors;
 - **Goobers that passed the [vision check](#talents)** also get the images attached to their next turn.
 
-So a Goober can build, look, fix, and look again, while you follow along. You can join in: paste or drop a screenshot
+So a Goober can build, look, fix, and look again, while you follow along. Things a Goober *makes* (a chart, an
+animated GIF, a video rendered with ffmpeg) go into the chat with `@SHOW`; Goobers that can see get the image, or for
+videos and GIFs a 2×2 contact sheet of frames. You can join in: paste or drop a screenshot
 or mockup into the chat, and the lead gets it. The **🎨 Design loop** template asks for exactly this cycle.
 
 Why not send images as base64 text? A screenshot is about 100,000 characters of base64. That would blow the context
@@ -146,7 +148,10 @@ topic you type or a random one, such as:
 
 {{chat_topics}}
 
-It runs until you switch it off or cancel it. You can join in by typing in its chat: the quickest reliable Goober
+It runs until you switch it off or cancel it. Mention **all the Goobers** (or everyone) in the topic and every ready
+Goober joins. Links in the topic are read before the first message, and screenshots of the page go to the Goobers that
+can see (you see them in the chat too). Typing "start a conversation…" in the work box offers to start one instead.
+You can join in by typing in its chat: the quickest reliable Goober
 answers you first, and if you share a link, they all get the rendered page so they can actually talk about it. Each
 message costs the speaking Goober a free-tier request.
 

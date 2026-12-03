@@ -19,6 +19,10 @@ Any `<NAME>_MODEL` key overrides that Goober's model ([details](goobers.html#mod
 | `~/workspace/.goober/` | screenshots (`shots/`), dev-server logs (`serve/`); hidden from agents |
 | `/mnt/orchestrator/` | the orchestrator code, mounted from the host's `orchestrator/` folder |
 
+Tools Goobers can use with `@RUN` (and are told about): python3, node, git, jq, ripgrep, curl, sqlite3, ffmpeg,
+ImageMagick, gifsicle and the webp tools. Codex sandboxes its own commands with bubblewrap; an AppArmor profile in
+`/etc/apparmor.d/bwrap` lets bubblewrap (only) create the user namespaces it needs.
+
 CLI logins live in each CLI's own folder in the VM (`~/.codex`, `~/.copilot`, `~/.gemini` for Antigravity, …).
 
 ## Ports {#ports}

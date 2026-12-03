@@ -205,7 +205,7 @@ async def api_task_message(tid: str, req: TextReq):
     except ValueError as e: raise HTTPException(404, str(e))
 
 
-class TopicReq(BaseModel): topic: str = ""
+class TopicReq(BaseModel): topic: str = ""; size: int = 4
 class SubtaskReq(BaseModel): text: str; agent: str = ""
 class TemplateReq(BaseModel): template: str; text: str = ""
 class SettingsReq(BaseModel):
@@ -225,8 +225,9 @@ async def api_task_demo(req: TopicReq):
 
 @app.post("/api/tasks/chat")
 async def api_task_chat(req: TopicReq):
-    """Start an endless conversation between Goobers from different providers. `topic` is optional."""
-    try: return {"task_id": await swarm.submit_chat(req.topic.strip())}
+    """Start an endless conversation between Goobers from different providers. `topic` is optional; `size` is how
+    many take part (default 4, 0 = every ready Goober). Links in the topic are read and screenshotted first."""
+    try: return {"task_id": await swarm.submit_chat(req.topic.strip(), max(0, min(req.size, 30)))}
     except ValueError as e: raise HTTPException(409, str(e))
 
 

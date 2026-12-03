@@ -26,7 +26,7 @@ from git_fs import WorkspaceManager
 
 BT3 = chr(96) * 3
 WRITE_RE = re.compile(r"^@WRITE:[ \t]*([^\n]+?)[ \t]*\n" + BT3 + r"[^\n]*\n([\s\S]*?)\n?" + BT3 + r"[ \t]*$", re.MULTILINE)
-CMD_RE = re.compile(r"^@(TO|SPLIT|READ|RUN|SHOT|FETCH|SEARCH|DIFF|SERVE|ASK|GIT|DONE|BLOCKED):[ \t]*(.*)$", re.MULTILINE)
+CMD_RE = re.compile(r"^@(TO|SPLIT|READ|RUN|SHOT|SHOW|FETCH|SEARCH|DIFF|SERVE|ASK|GIT|DONE|BLOCKED):[ \t]*(.*)$", re.MULTILINE)
 WROTE_RE = re.compile(r"^\[FS OK\] Wrote \d+ bytes to (.+)$")
 MAX_STEPS = 60      # agent turns per work task before we stop it
 MAX_NUDGES = 2      # "please answer in UCP-1" retries per task
@@ -37,6 +37,10 @@ BID_ENOUGH = 20     # after this many seconds, stop waiting once at least 3 bids
 VISION_PROBE = 2    # bump to re-test every Goober's vision
 MAX_SERVERS = 3     # background dev servers per task (@SERVE)
 SERVE_WAIT = 40     # seconds for a dev server to start listening
+MEDIA_IMG = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"}
+MEDIA_VID = {".mp4", ".webm", ".mov"}
+VM_TOOLS = ["python3", "node", "git", "jq", "rg", "curl", "sqlite3", "ffmpeg", "ffprobe", "convert", "gifsicle",
+            "img2webp", "cwebp"]   # mentioned in prompts when installed, so Goobers know what @RUN can use
 VISUAL_WORDS = {"html", "css", "design", "page", "layout", "visual", "canvas", "animation", "animated", "style",
                 "styling", "website", "landing", "screenshot", "responsive", "game", "theme", "colors", "frontend"}
 STATE_FILE = Path.home() / ".config" / "goober" / "swarm.json"
@@ -63,6 +67,7 @@ TAG_LINES = [
             "                        press Enter; scroll 600; wait 500; shot; record 6 250 (= 6 frames, 250ms apart).\n"
             "                        You get a layout report (+ the images if you can see them); the user sees them.\n"
             "                        Use it to check and iterate on anything visual."),
+    ("all", "  @SHOW:path|caption    show an image, GIF or video you made (e.g. with ffmpeg/ImageMagick) to the user"),
     ("all", "  @SERVE:command|PORT   start a dev server in the background (for @SHOT); stops when the task ends"),
     ("all", "  @FETCH:url            a web page (docs, references), rendered in a real browser, as markdown"),
     ("all", "  @ASK:question         ask the user something only they can answer; wait for the reply"),
@@ -156,7 +161,11 @@ class Msg:
 class SwarmOrchestrator:
     def __init__(self, agents: AgentManager, ws: WorkspaceManager, db: SwarmDB):
         self.agents, self.ws, self.db = agents, ws, db
+        agents.on_settle = self._on_turn
         self.servers: Dict[str, List[dict]] = {}   # tid -> background dev servers (@SERVE)
+        tools = [t for t in VM_TOOLS if shutil.which(t)]
+        self.tools_line = (f"Tools in the VM for @RUN: {', '.join(tools)}"
+                           + (" (ImageMagick = convert)" if "convert" in tools else "") + ".\n") if tools else ""
         self.feed: Deque[SwarmMessage] = deque([SwarmMessage(**m) for m in db.load_messages(FEED_SIZE)], maxlen=FEED_SIZE)
         self.tasks: Dict[str, dict] = db.load_tasks()
         self._resume: List[str] = []   # running when the server stopped: picked up again once the loop runs
@@ -289,12 +298,44 @@ class SwarmOrchestrator:
             else: s[k] = s.get(k, 0) + v
         self.db.save_stats(name, s)
 
+    def _on_turn(self, name: str, verdict: str):
+        """Every request a Goober makes (work, chat, bids, probes) feeds its usage meter. A rate limit teaches us its
+        limit: the number of requests it had made in the 24 hours before."""
+        s = self.stats.setdefault(name, {"done": 0, "blocked": 0, "turns": 0, "secs": 0.0, "fails": 0, "streak": 0})
+        now = time.time()
+        reqs = [t for t in s.get("reqs", []) if now - t < 86400] + [now]
+        s["reqs"] = reqs[-600:]
+        s["recent"] = (s.get("recent", "") + {"OK": "o", "TIMEOUT": "t", "RATE": "r", "AUTH": "a"}.get(verdict, "e"))[-10:]
+        if verdict == "RATE":
+            s["limit_seen"], s["limit_at"] = len(reqs), now
+        self.db.save_stats(name, s)
+
+    @staticmethod
+    def why(name: str, verdict: str, reply: str, timeout: int = 0, model: str = "") -> str:
+        """A failed turn in plain words (the raw CLI tail is often just its banner)."""
+        m = f" ({model})" if model else ""
+        if verdict == "TIMEOUT":
+            return f"⌛ {name} didn't answer within {timeout or '?'}s{m}. Free model pools are sometimes slow or queued; someone else takes over."
+        if verdict == "RATE": return f"⛽ {name} hit its free-tier rate limit{m}; it rests for 15 min."
+        if verdict == "AUTH": return f"🔑 {name} is signed out: sign it in on the Terminals tab."
+        if verdict == "CONTEXT": return f"{name}'s conversation got too long; it starts a fresh one."
+        tail = " ".join(ln.strip() for ln in reply.strip().splitlines()[-3:] if ln.strip() and not ln.strip().startswith(">"))
+        return f"✗ {name} failed ({verdict}){m}" + (f": {tail[-200:]}" if tail else "")
+
     def stats_for(self, name: str) -> dict:
         s = self.stats.get(name, {})
         turns = s.get("turns", 0)
         return {"done": s.get("done", 0), "blocked": s.get("blocked", 0), "fails": s.get("fails", 0), "turns": turns,
                 "avg_secs": round(s.get("secs", 0) / turns) if turns else None, "benched": s.get("streak", 0) >= 3,
-                "vision": s.get("vision")}   # True / False once probed, None = not tested yet
+                "vision": s.get("vision"),   # True / False once probed, None = not tested yet
+                **self.usage_for(name)}
+
+    def usage_for(self, name: str) -> dict:
+        s = self.stats.get(name, {})
+        now = time.time()
+        reqs = [t for t in s.get("reqs", []) if now - t < 86400]
+        return {"today": len(reqs), "hour": sum(1 for t in reqs if now - t < 3600), "recent": s.get("recent", ""),
+                "limit": s.get("limit_seen"), "limit_at": s.get("limit_at")}
 
     def sees(self, name: str) -> bool:
         return self.stats.get(name, {}).get("vision") is True
@@ -482,7 +523,7 @@ class SwarmOrchestrator:
         if task: summ += self._my_actions(task["id"], name)
         base = (f"PROTOCOL UCP-1. You are {name}, in a swarm of coding agents doing real work on a real codebase. "
                 f"The orchestrator executes your tags; do NOT use your own file/shell tools.\n"
-                f"Repo tree:\n{self.ws.list_tree()}\n{summ}")
+                f"Repo tree:\n{self.ws.list_tree()}\n{self.tools_line}{summ}")
         if not task:
             return base + tags_help("helper") + f"FROM {m.sender}:\n{m.body}"
         if name == task["lead"]:
@@ -692,15 +733,20 @@ class SwarmOrchestrator:
         return await self.submit_task((TEMPLATES[template] + text).strip())
 
     async def submit_chat(self, topic: str = "", size: int = 4) -> str:
-        """An endless group conversation between Goobers from different providers. Runs until paused/cancelled."""
+        """An endless group conversation between Goobers from different providers. Runs until paused/cancelled.
+        `size` = how many take part (0 = every ready Goober). Links in the topic are read (and screenshotted for the
+        Goobers that can see) before the first message."""
         topic = topic or random.choice(CHAT_TOPICS)
-        by_provider: Dict[str, List[str]] = {}
-        for a in self.agents.agents.values():
-            if self._usable(a) and a.auth_status == "READY":
-                by_provider.setdefault(a.config.provider.split("·")[0].strip(), []).append(a.config.name)
-        groups = list(by_provider.values())
-        random.shuffle(groups)
-        people = [random.choice(g) for g in groups][:size]
+        ready = [a.config.name for a in self.agents.agents.values() if self._usable(a) and a.auth_status == "READY"]
+        if size <= 0:
+            people = random.sample(ready, len(ready))
+        else:
+            by_provider: Dict[str, List[str]] = {}
+            for n in ready:
+                by_provider.setdefault(self.agents.get(n).config.provider.split("·")[0].strip(), []).append(n)
+            groups = list(by_provider.values())
+            random.shuffle(groups)
+            people = [random.choice(g) for g in groups][:size]
         if len(people) < 2: raise ValueError("Need at least 2 READY Goobers for a conversation.")
         t = self._new_task(topic, people[0], "chat", participants=people)
         self.log_msg("USER", "ALL", "TASK", f"Conversation between {', '.join(people)} about: {topic}", t["id"])
@@ -981,6 +1027,59 @@ class SwarmOrchestrator:
             "issues": d.get("issues", []), "console": d.get("console", []), "error": res.get("error", "")}), tid)
         return browser.digest_text(target, size, res), frames
 
+    async def _contact_sheet(self, video: Path) -> Optional[Path]:
+        """4 frames of a video/GIF tiled 2x2: what Goobers with vision get instead of the video itself."""
+        if not shutil.which("ffmpeg"): return None
+        dur = 0.0
+        if shutil.which("ffprobe"):
+            p = await asyncio.create_subprocess_exec("ffprobe", "-v", "error", "-show_entries", "format=duration", "-of",
+                                                     "default=nw=1:nk=1", str(video), stdout=asyncio.subprocess.PIPE,
+                                                     stderr=asyncio.subprocess.DEVNULL)
+            out, _ = await p.communicate()
+            try: dur = float(out.decode().strip())
+            except ValueError: dur = 0.0
+        sheet = video.with_name(video.stem + "-sheet.webp")
+        rate = f"4/{dur:.3f}" if dur > 0.2 else "2"
+        p = await asyncio.create_subprocess_exec("ffmpeg", "-y", "-v", "error", "-i", str(video), "-vf",
+                                                 f"fps={rate},scale=480:-2,tile=2x2", "-frames:v", "1", str(sheet),
+                                                 stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+        try: await asyncio.wait_for(p.wait(), 60)
+        except asyncio.TimeoutError:
+            p.kill(); return None
+        return sheet if sheet.exists() else None
+
+    async def _show(self, tid: str, agent: str, arg: str) -> Tuple[str, List[str]]:
+        """@SHOW: put an image/GIF/video from the repo into the chat. Returns (feedback, images for vision Goobers)."""
+        rel, _, caption = arg.partition("|")
+        try: src = self.ws._safe_path(rel.strip())
+        except PermissionError as e: return f"[SHOW ERROR] {e}", []
+        if not src.is_file(): return f"[SHOW ERROR] Not found: {rel.strip()}", []
+        ext = src.suffix.lower()
+        if ext not in MEDIA_IMG | MEDIA_VID: return "[SHOW ERROR] images (png jpg gif webp svg) or videos (mp4 webm mov) only", []
+        if src.stat().st_size > 40 * 1024 * 1024: return "[SHOW ERROR] files up to 40 MB", []
+        dest = browser.new_shot_prefix(self.ws.root, tid, "m").with_suffix(ext)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src, dest)
+        frames = [{"src": self._shot_src(dest), "label": src.name}]
+        seen: List[str] = []
+        if ext in MEDIA_VID or ext == ".gif":
+            if sheet := await self._contact_sheet(dest):
+                seen = [str(sheet)]
+                if ext in MEDIA_VID: frames.append({"src": self._shot_src(sheet), "label": "4 frames"})
+            elif ext == ".gif": seen = [str(dest)]
+        elif ext == ".svg" and shutil.which("convert"):
+            png = dest.with_suffix(".png")
+            p = await asyncio.create_subprocess_exec("convert", str(dest), str(png), stdout=asyncio.subprocess.DEVNULL,
+                                                     stderr=asyncio.subprocess.DEVNULL)
+            await p.wait()
+            if png.exists(): seen = [str(png)]
+        else:
+            seen = [str(dest)]
+        self.log_msg(agent, "USER", "SHOT", json.dumps({"target": rel.strip(), "media": True, "frames": frames,
+                                                       "caption": caption.strip(), "issues": [], "console": []}), tid)
+        return (f"SHOWN {rel.strip()} to the user ({src.stat().st_size // 1024} KB)"
+                + (" — a 4-frame contact sheet is attached" if seen and ext in MEDIA_VID | {".gif"} else "")), seen
+
     async def _fetch(self, tid: str, agent: str, url: str) -> str:
         if not browser.available(): return "[FETCH ERROR] no headless browser in this VM"
         url = url.split()[0] if url.split() else ""
@@ -1104,7 +1203,7 @@ class SwarmOrchestrator:
         if task and task["status"] == "CANCELLED": return
 
         if not ok:
-            self.log_msg(target, "ORCHESTRATOR", "BLOCKED", f"{verdict}: {reply[-200:]}", tid)
+            self.log_msg(target, "ORCHESTRATOR", "BLOCKED", self.why(target, verdict, reply, 180, self.agents.model_for(a)), tid)
             if await self._reroute(m, task, f"returned {verdict}"): return
             self._set_sub(task, m.sub, "blocked", f"{target} returned {verdict}")
             if task and m.sub: return await self._report(task, target, m.sub, "BLOCKED", f"{target} returned {verdict}")
@@ -1137,6 +1236,9 @@ class SwarmOrchestrator:
             elif cmd == "SHOT":
                 text, frames = await self._shot(tid, target, arg)
                 fb.append(text); shots += frames
+            elif cmd == "SHOW":
+                text, seen = await self._show(tid, target, arg)
+                fb.append(text); shots += seen
             elif cmd == "FETCH":
                 fb.append(await self._fetch(tid, target, arg))
             elif cmd == "SEARCH":
@@ -1266,9 +1368,25 @@ class SwarmOrchestrator:
         if tid not in self.chat_loops or self.chat_loops[tid].done():
             self.chat_loops[tid] = asyncio.create_task(self._chat_loop(tid))
 
+    async def _look_at(self, tid: str, url: str, pages: Dict[str, str], shots: Dict[str, List[str]]):
+        """Read and screenshot a public page once per conversation; the screenshots also go into the thread."""
+        if url in pages: return
+        pages[url] = await self._fetch(tid, "ORCHESTRATOR", url)
+        shots[url] = []
+        if browser.available() and not browser.check_url(url, allow_remote=True):
+            res = await browser.shoot(url, browser.new_shot_prefix(self.ws.root, tid), (1280, 800),
+                                      [["scroll", "800"], ["shot"], ["scroll", "800"], ["shot"]], settle=1500)
+            shots[url] = [f["path"] for f in res.get("frames", [])]
+            if shots[url]:
+                self.log_msg("ORCHESTRATOR", "ALL", "SHOT", json.dumps({
+                    "target": url, "size": "1280x800", "steps": "scroll through the page",
+                    "frames": [{"src": self._shot_src(f["path"]), "label": f["label"]} for f in res["frames"]],
+                    "issues": [], "console": [], "error": "", "caption": "What the Goobers that can see are looking at:"}), tid)
+
     async def _chat_loop(self, tid: str):
         fails: Dict[str, int] = {}
         pages: Dict[str, str] = {}
+        shots: Dict[str, List[str]] = {}
         i = 0
         while True:
             t = self.tasks.get(tid)
@@ -1290,13 +1408,20 @@ class SwarmOrchestrator:
                 await asyncio.sleep(2); continue
             hist = self.db.load_task_messages(tid, kinds=("CHAT",), limit=14)
             transcript = "\n".join(f"{m['sender']}: {m['body']}" for m in hist) or "(nobody has spoken yet: open the conversation)"
-            page = ""   # the user shared a link: everyone gets the rendered page so they can talk about it for real
+            # Links in the topic or just shared by the user: everyone gets the rendered page text, and Goobers that
+            # can see also get screenshots, so they can talk about it for real.
+            urls = [u.rstrip(".,!?") for u in re.findall(r"https?://[^\s)>\]]+", t["goal"])]
             user_recent = [m for m in hist[-4:] if m["sender"] == "USER"]
-            if user_recent and (u := re.search(r"https?://[^\s)>\]]+", user_recent[-1]["body"])):
-                url = u.group(0).rstrip(".,!?")
-                if url not in pages:
-                    pages[url] = await self._fetch(tid, "ORCHESTRATOR", url)
-                page = f"\nThe user shared {url}. Rendered page (excerpt):\n{pages[url][:3500]}\n"
+            if user_recent:
+                urls += [u.rstrip(".,!?") for u in re.findall(r"https?://[^\s)>\]]+", user_recent[-1]["body"])]
+            page, imgs = "", []
+            for url in list(dict.fromkeys(urls))[-2:]:
+                await self._look_at(tid, url, pages, shots)
+                page += f"\nThe page {url}, rendered (excerpt):\n{pages[url][:3000]}\n"
+                imgs += shots.get(url, [])
+            sees = bool(imgs) and self.sees(name)
+            if imgs: page += ("Screenshots of it are attached: look at them.\n" if sees
+                              else "(You can't see images; go by the page text and what the others describe.)\n")
             to_user = bool(hist) and hist[-1]["sender"] == "USER"
             others = ", ".join(p for p in people if p != name)
             prompt = (f"You are {name}, chatting in a lively group conversation with {others} about:\n{t['goal']}\n\n"
@@ -1306,7 +1431,8 @@ class SwarmOrchestrator:
                       "(agree, disagree, joke, build on it) and add something new. Plain text only: no tags, no markdown, "
                       "no name prefix, do not use any tools.")
             self._mark(t, name, True)
-            verdict, reply = await self.agents.run_raw(name, prompt, timeout=75, oneshot=True)
+            verdict, reply = await self.agents.run_raw(name, prompt, timeout=110 if sees else 75, oneshot=True,
+                                                       images=imgs[:3] if sees else ())
             self._mark(t, name, False)
             if name in self.stopped:
                 self.stopped.discard(name)
@@ -1322,5 +1448,5 @@ class SwarmOrchestrator:
                 self.log_msg(name, "ALL", "CHAT", text[:1200], tid)
             else:
                 fails[name] = fails.get(name, 0) + 1
-                self.log_msg(name, "ALL", "BLOCKED", f"{verdict}: {reply[-160:]}", tid)
+                self.log_msg(name, "ALL", "BLOCKED", self.why(name, verdict, reply, 75, self.agents.model_for(a)), tid)
             await asyncio.sleep(1.5)

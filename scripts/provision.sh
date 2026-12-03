@@ -7,7 +7,20 @@ echo "==> [STEP 1/9] Installing Headless Base Tools & Python"
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends \
   python3 python3-pip python3-venv git curl wget jq unzip ca-certificates gnupg fonts-liberation socat \
-  ripgrep fonts-noto-color-emoji   # @SEARCH; emoji in @SHOT screenshots
+  ripgrep fonts-noto-color-emoji ffmpeg imagemagick gifsicle webp bubblewrap   # @SEARCH; emoji in @SHOT; media tools; codex sandbox
+
+# Codex sandboxes its commands with bubblewrap, which needs user namespaces; Ubuntu 24.04 restricts those through
+# AppArmor, so allow them for bwrap only (not system-wide).
+sudo tee /etc/apparmor.d/bwrap >/dev/null <<'BWRAP_EOF'
+abi <abi/4.0>,
+include <tunables/global>
+
+profile bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+  include if exists <local/bwrap>
+}
+BWRAP_EOF
+sudo apparmor_parser -r /etc/apparmor.d/bwrap || true
 
 echo "==> [STEP 2/9] Installing GitHub CLI (gh)"
 sudo mkdir -p -m 755 /etc/apt/keyrings
