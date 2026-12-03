@@ -159,20 +159,23 @@
 
 <section id="start"><div class="wrap">
   <h2>Get started</h2>
-  <p class="sub">You need a Linux host with KVM, <code>qemu</code> and <code>packer</code>. The base image installs every CLI for you.</p>
+  <p class="sub">You need a Linux host (Ubuntu/Debian) with hardware virtualization. <code>./vm.sh deps</code> installs the host tools, and the base image installs every CLI for you.</p>
   <div class="two">
     <div>
 <pre><span class="c"># 1. clone</span>
 git clone https://github.com/sloev/goober-swarm-orchestrator
 cd goober-swarm-orchestrator
 
-<span class="c"># 2. build the base image (Ubuntu 24.04 + all CLIs)</span>
+<span class="c"># 2. host tools: qemu, packer, xorriso, KVM access</span>
+./vm.sh deps
+
+<span class="c"># 3. build the base image (Ubuntu 24.04 + all CLIs)</span>
 ./vm.sh build
 
-<span class="c"># 3. boot the VM</span>
+<span class="c"># 4. boot the VM</span>
 ./vm.sh up
 
-<span class="c"># 4. open the app</span>
+<span class="c"># 5. open the app</span>
 xdg-open http://127.0.0.1:5700
 
 <span class="c"># shut down cleanly (ACPI, no password prompt)</span>

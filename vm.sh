@@ -10,7 +10,45 @@ QMP_SOCK="/tmp/ai-orchestrator-qmp.sock"
 
 mkdir -p "$ROOT_DIR/images" "$ORCH_DIR"
 
+# ---------- host dependencies ----------
+# apt packages providing what this script needs on the host (packer comes from HashiCorp's apt repo).
+HOST_PKGS=(qemu-system-x86 qemu-utils xorriso python3 curl gpg wmctrl tigervnc-viewer)
+
+check_deps() {  # usage: check_deps cmd...   -> exit with a hint if any is missing
+  local missing=()
+  for c in "$@"; do command -v "$c" >/dev/null 2>&1 || missing+=("$c"); done
+  if (( ${#missing[@]} )); then
+    echo "[!] Missing host tools: ${missing[*]}"
+    echo "    Run './vm.sh deps' to install everything this project needs."
+    exit 1
+  fi
+  if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+    echo "[!] No access to /dev/kvm. Enable virtualization in the BIOS, then: sudo usermod -aG kvm \$USER (and log in again)."
+    exit 1
+  fi
+}
+
+cmd_deps() {
+  echo "[*] Installing host dependencies (sudo)..."
+  sudo apt-get update
+  sudo apt-get install -y "${HOST_PKGS[@]}"
+  if ! command -v packer >/dev/null 2>&1; then
+    echo "[*] Adding HashiCorp apt repository for packer..."
+    curl -fsSL https://apt.releases.hashicorp.com/gpg | sudo gpg --dearmor --yes -o /usr/share/keyrings/hashicorp-archive-keyring.gpg
+    echo "deb [signed-by=/usr/share/keyrings/hashicorp-archive-keyring.gpg] https://apt.releases.hashicorp.com $(. /etc/os-release && echo "${UBUNTU_CODENAME:-$VERSION_CODENAME}") main" \
+      | sudo tee /etc/apt/sources.list.d/hashicorp.list >/dev/null
+    sudo apt-get update && sudo apt-get install -y packer
+  fi
+  if ! id -nG | grep -qw kvm; then
+    sudo usermod -aG kvm "$USER"
+    echo "[!] Added $USER to the 'kvm' group: log out and back in before './vm.sh build'."
+  fi
+  (cd "$ROOT_DIR/packer" && packer init ai-vm.pkr.hcl)
+  echo "[+] Host dependencies installed. Next: ./vm.sh build && ./vm.sh up"
+}
+
 cmd_build() {
+  check_deps qemu-system-x86_64 qemu-img packer xorriso python3
   echo "[*] Initializing and building base image with live VNC/OCR progress..."
   cd "$ROOT_DIR/packer"
   packer init ai-vm.pkr.hcl
@@ -35,6 +73,7 @@ cmd_up() {
     exit 0
   fi
 
+  check_deps qemu-system-x86_64 qemu-img python3
   cmd_init_state
   echo "[*] Starting AI Orchestrator VM (Non-Headless GTK)..."
   qemu-system-x86_64     -name "ai-orchestrator"     -enable-kvm     -cpu host     -smp 4     -m 8192     -drive file="$STATE_IMG",format=qcow2,if=virtio     -vga virtio     -display gtk,gl=on     -netdev user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:5700-:5700,hostfwd=tcp:127.0.0.1:5762-:5762,hostfwd=tcp:127.0.0.1:9222-:9223     -device virtio-net-pci,netdev=net0     -virtfs local,path="$ORCH_DIR",mount_tag=orchestrator,security_model=mapped-xattr     -daemonize     -qmp unix:"$QMP_SOCK",server=on,wait=off     -pidfile "$PID_FILE"
@@ -50,12 +89,12 @@ cmd_up() {
       sleep 0.5
     done
   else
-    echo "[!] Tip: install 'wmctrl' (sudo apt install wmctrl) to auto-place VM on Desktop 2."
+    echo "[!] Tip: './vm.sh deps' installs wmctrl, which auto-places the VM window on Desktop 2."
   fi
 
   echo "[+] VM running on Workspace 2!"
   echo "    Web UI / HTTP API : http://127.0.0.1:5700"
-  echo "    MCP Server (SSE)  : http://127.0.0.1:5762/sse"
+  echo "    MCP Server        : http://127.0.0.1:5762/mcp  (legacy SSE: /sse)"
   echo "    SSH into VM       : ssh -p 2222 aiuser@127.0.0.1"
 }
 
@@ -129,6 +168,7 @@ cmd_vnc() {
 }
 
 case "${1:-}" in
+  deps)        cmd_deps ;;
   vnc)         cmd_vnc ;;
   build)       cmd_build ;;
   up)          cmd_up ;;
@@ -137,7 +177,13 @@ case "${1:-}" in
   reset-state) cmd_reset_state ;;
   clean)       cmd_clean ;;
   *)
-    echo "Usage: $0 {build|up|down|rebuild|reset-state|clean|vnc}"
+    echo "Usage: $0 {deps|build|up|down|rebuild|reset-state|clean|vnc}"
+    echo "  deps         install host tools (qemu, packer, xorriso, ...) and KVM access"
+    echo "  build        build the base VM image (Ubuntu 24.04 + every agent CLI)"
+    echo "  up / down    start / gracefully stop the VM"
+    echo "  rebuild      rebuild the base image, keeping logins and workspace"
+    echo "  reset-state  wipe logins and workspace (fresh overlay disk)"
+    echo "  clean        remove caches and compact the overlay disk"
     exit 1
     ;;
 esac

@@ -1,6 +1,5 @@
 images/
 packer/packer_cache/
-shared/workspace/
 *.qcow2
 *.iso
 *.log

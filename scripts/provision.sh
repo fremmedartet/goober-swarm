@@ -85,7 +85,10 @@ sudo systemctl enable chrome-cdp-proxy.service
 echo "==> [STEP 5/9] Installing Python uv & Orchestrator Python Dependencies"
 UV_HOST="astral.sh"
 curl -LsSf "https://${UV_HOST}/uv/install.sh" | sudo env UV_INSTALL_DIR="/usr/local/bin" sh
-sudo pip3 install --break-system-packages --ignore-installed fastapi "uvicorn[standard]" mcp sse-starlette pydantic python-dotenv
+# Orchestrator runtime. mcp>=2.3 is required (MCPServer API); uvicorn[standard] brings websockets for the terminals.
+sudo pip3 install --break-system-packages --ignore-installed fastapi "uvicorn[standard]" "mcp>=2.3,<3" pydantic
+python3 -c "import fastapi, uvicorn, websockets, pydantic; from mcp.server.mcpserver import MCPServer" \
+  || { echo "[!] Orchestrator Python dependencies are broken"; exit 1; }
 
 echo "==> [STEP 6/9] Installing Free AI CLIs Globally"
 # One package per npm call so a single failure doesn't skip the rest.
