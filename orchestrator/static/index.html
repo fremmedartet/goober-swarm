@@ -215,7 +215,7 @@
   <span style="display:flex;gap:10px;align-items:baseline;flex-wrap:wrap"><strong style="color:#58a6ff">GOOBER SWARM // UCP-1</strong>
     <a class="credit" id="credit" href="https://supernihil.party" target="_blank">with 💜 from supernihil</a></span>
   <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
-    <a class="docs" href="https://sloev.github.io/goober-swarm/docs/" target="_blank" title="Documentation">📖 Docs</a>
+    <a class="docs" href="https://goober-swarm.github.io/docs/" target="_blank" title="Documentation">📖 Docs</a>
     <span class="badge hide-sm">MCP :5762/mcp + /sse <a class="q" data-doc="mcp.html"></a></span>
     <button class="sec hide-sm" onclick="copyCfg()">Copy MCP JSON</button>
     <button class="sec hide-sm" onclick="copyPrm()">Copy AI Prompt</button>
@@ -336,7 +336,7 @@ const v = id => $(id).value.trim();
 const esc = s => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 const escA = s => esc(s).replace(/"/g, '&quot;').replace(/'/g, '&#39;');  // for values inside attributes
 const terms = {};
-const DOCS = 'https://sloev.github.io/goober-swarm/docs/';
+const DOCS = 'https://goober-swarm.github.io/docs/';
 const q = (doc, title) => `<a class="q" href="${DOCS}${doc}" target="_blank" rel="noopener" title="${title || 'Open the docs'}" onclick="event.stopPropagation()">?</a>`;
 document.querySelectorAll('a.q[data-doc]').forEach(a => {
   a.href = DOCS + a.dataset.doc; a.target = '_blank'; a.rel = 'noopener'; a.textContent = '?'; a.title = 'Open the docs';

@@ -13,7 +13,7 @@
 | `packer/` | Packer template and cloud-init |
 | `scripts/appimage/`, `scripts/build_appimage.sh` | the AppImage launcher and its build |
 | `.github/workflows/appimage.yml` | builds the AppImage and publishes it as the only release |
-| `docs/` | GitHub Pages: project page + these docs (generated into `docs/docs/`) |
+| `docs-src/` | prose for these docs (the reference parts are read from the code) |
 | `docs-src/` | the hand-written parts of these docs |
 
 ## Hot reload {#hot-reload}
@@ -51,10 +51,17 @@ builds the AppImage, publishes it, and **deletes every older release**, so
 
 ## Regenerating these docs {#docs}
 
+The website lives in its own repo,
+[goober-swarm.github.io](https://github.com/goober-swarm/goober-swarm.github.io), served from its `docs/` folder: the
+landing page (`docs/index.html`) is written by hand there; these docs (`docs/docs/`) and the landing page's Goober
+gallery are generated from this repo's code and `docs-src/`. The site repo regenerates them by itself every 30
+minutes and on demand (its `.github/workflows/docs.yml`: Actions → docs → Run workflow). To do it by hand:
+
 ```bash
-python3 scripts/gen_docs.py          # write docs/docs/
+git clone https://github.com/goober-swarm/goober-swarm.github.io ../goober-swarm.github.io
+python3 scripts/gen_docs.py          # write the site's docs/docs/ and gallery
 python3 scripts/gen_docs.py --check  # fail if they're out of date
 ```
 
-The generator uses only the Python standard library. Reference sections (roster, API, MCP tools, tags, limits,
+`GOOBER_SITE=/path/to/site/docs` points it elsewhere. The generator uses only the Python standard library. Reference sections (roster, API, MCP tools, tags, limits,
 commands, ports, keys) are read from the code; prose comes from `docs-src/*.md`.

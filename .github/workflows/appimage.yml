@@ -1,7 +1,7 @@
 name: AppImage release
 
 # Builds the AppImage launcher and publishes it as the ONLY release (older releases and their tags are deleted, so
-# https://github.com/sloev/goober-swarm/releases/latest/download/GooberSwarm-x86_64.AppImage is always the newest).
+# https://github.com/goober-swarm/goober-swarm/releases/latest/download/GooberSwarm-x86_64.AppImage is always the newest).
 # Run it by pushing a version tag (git tag v2.1.0 && git push origin v2.1.0) or from the Actions tab.
 on:
   push:

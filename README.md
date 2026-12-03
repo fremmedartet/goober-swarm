@@ -1,10 +1,10 @@
-<p align="center"><img src="docs/img/goobers.png" alt="the Goobers" width="720"></p>
+<p align="center"><img src="https://goober-swarm.github.io/img/goobers.png" alt="the Goobers" width="720"></p>
 
 <h1 align="center">Goober Swarm</h1>
 
 <p align="center"><b>A crew of 20 free AI coding agents that build your stuff together, in parallel, inside a safe little VM.</b><br>
-<a href="https://github.com/sloev/goober-swarm/releases/latest/download/GooberSwarm-x86_64.AppImage">⬇ Download AppImage</a> ·
-<a href="https://sloev.github.io/goober-swarm/">Website</a> · <a href="https://sloev.github.io/goober-swarm/docs/">Docs</a> ·
+<a href="https://github.com/goober-swarm/goober-swarm/releases/latest/download/GooberSwarm-x86_64.AppImage">⬇ Download AppImage</a> ·
+<a href="https://goober-swarm.github.io/">Website</a> · <a href="https://goober-swarm.github.io/docs/">Docs</a> ·
 <a href="https://buymeacoffee.com/sloev">☕ Buy me a coffee</a></p>
 
 ---
@@ -24,19 +24,19 @@ terminal one click away.
 - ⏻ **One big off switch**: plus pause, resume and cancel per task.
 - 🔌 **MCP server**: let Claude or any MCP client hand work to the swarm.
 
-<p align="center"><img src="docs/img/aquarium.png" alt="Goober Aquarium, built by the swarm in under 10 minutes" width="720"><br>
+<p align="center"><img src="https://goober-swarm.github.io/img/aquarium.png" alt="Goober Aquarium, built by the swarm in under 10 minutes" width="720"><br>
 <sub>Made by the swarm from one click on “🎨 Demo task”: 3 Goobers coding at once, under 10 minutes.</sub></p>
 
 ## Try it
 
-**Easiest:** download the [AppImage](https://github.com/sloev/goober-swarm/releases/latest/download/GooberSwarm-x86_64.AppImage),
+**Easiest:** download the [AppImage](https://github.com/goober-swarm/goober-swarm/releases/latest/download/GooberSwarm-x86_64.AppImage),
 `chmod +x` it and run it. On first run it installs what it needs, builds the VM on your machine (20–60 min), and opens
 the app in its own window. Closing the window shuts the VM down.
 
 **From source**, on Ubuntu, Linux Mint or Debian, with virtualization turned on:
 
 ```bash
-git clone https://github.com/sloev/goober-swarm && cd goober-swarm
+git clone https://github.com/goober-swarm/goober-swarm && cd goober-swarm
 ./vm.sh deps    # one-time: installs qemu, packer and friends
 ./vm.sh build   # one-time: builds the VM with every agent inside (grab a coffee ☕)
 ./vm.sh up      # start it
@@ -50,7 +50,7 @@ Then open **http://127.0.0.1:5700**:
 
 `./vm.sh down` stops the VM. Your logins and work are kept for next time.
 
-Stuck? Every **?** in the app opens the matching page in the [docs](https://sloev.github.io/goober-swarm/docs/).
+Stuck? Every **?** in the app opens the matching page in the [docs](https://goober-swarm.github.io/docs/).
 
 ## Good to know
 
@@ -61,8 +61,9 @@ Stuck? Every **?** in the app opens the matching page in the [docs](https://sloe
 ## Hacking on it
 
 The orchestrator is plain Python + one HTML file in `orchestrator/`, live-reloaded inside the VM when you save.
-See [Development](https://sloev.github.io/goober-swarm/docs/development.html). After changing the code, run
-`python3 scripts/gen_docs.py` to regenerate the docs. `scripts/build_appimage.sh` builds the AppImage; pushing a
+See [Development](https://goober-swarm.github.io/docs/development.html). After changing the code, run
+`python3 scripts/gen_docs.py` to regenerate the docs (they live in the
+[website repo](https://github.com/goober-swarm/goober-swarm.github.io); it regenerates them by itself every 30 minutes). `scripts/build_appimage.sh` builds the AppImage; pushing a
 `v*` tag publishes it as the (only) GitHub release.
 
 ---

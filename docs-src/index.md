@@ -9,7 +9,7 @@ fit, and those parts are built **in parallel**. Everything is free-tier: provide
 You need a Linux host (Ubuntu/Debian) with hardware virtualization.
 
 ```bash
-git clone https://github.com/sloev/goober-swarm
+git clone https://github.com/goober-swarm/goober-swarm
 cd goober-swarm
 ./vm.sh deps     # host tools + KVM access (sudo)
 ./vm.sh build    # base image with every CLI (takes a while)

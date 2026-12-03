@@ -13,6 +13,6 @@ The AppImage is a small launcher (Ubuntu, Linux Mint and other Debian-based dist
 
 After that it starts in under a minute. Your logins and workspace are kept in `~/.local/share/goober-swarm`.
 
-Prefer the terminal? `git clone https://github.com/sloev/goober-swarm && cd goober-swarm && ./vm.sh deps && ./vm.sh build && ./vm.sh up`.
+Prefer the terminal? `git clone https://github.com/goober-swarm/goober-swarm && cd goober-swarm && ./vm.sh deps && ./vm.sh build && ./vm.sh up`.
 
-Docs: https://sloev.github.io/goober-swarm/docs/ · Like it? ☕ https://buymeacoffee.com/sloev
+Docs: https://goober-swarm.github.io/docs/ · Like it? ☕ https://buymeacoffee.com/sloev
