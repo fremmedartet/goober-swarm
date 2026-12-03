@@ -1,6 +1,18 @@
-import sqlite3, time
+import json, sqlite3, time
 from pathlib import Path
 from typing import Dict, List
+
+META_KEYS = ("kind", "view", "participants")  # extra task fields kept in the JSON `meta` column
+
+# Columns added after the first release: (table, column, DDL). Applied automatically to existing databases.
+MIGRATIONS = [
+    ("tasks", "subtasks", "TEXT DEFAULT '[]'"),
+    ("tasks", "active", "TEXT DEFAULT ''"),
+    ("tasks", "finished_at", "REAL"),
+    ("tasks", "meta", "TEXT DEFAULT '{}'"),
+    ("messages", "task_id", "TEXT DEFAULT ''"),
+]
+
 
 class SwarmDB:
     def __init__(self, db_path: str = "/home/aiuser/workspace/.goober_swarm.db"):
@@ -20,6 +32,9 @@ class SwarmDB:
                     id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, sender TEXT, target TEXT, kind TEXT, body TEXT
                 );
             """)
+            for table, col, ddl in MIGRATIONS:
+                if col not in {r["name"] for r in c.execute(f"PRAGMA table_info({table})")}:
+                    c.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
 
     def _conn(self) -> sqlite3.Connection:
         c = sqlite3.connect(str(self.db_path), check_same_thread=False)
@@ -40,20 +55,38 @@ class SwarmDB:
 
     def load_tasks(self) -> Dict[str, dict]:
         with self._conn() as c:
-            return {r["id"]: dict(r) for r in c.execute("SELECT * FROM tasks ORDER BY created_at ASC").fetchall()}
+            out = {}
+            for r in c.execute("SELECT * FROM tasks ORDER BY created_at ASC").fetchall():
+                t = dict(r)
+                try: t["subtasks"] = json.loads(t.get("subtasks") or "[]")
+                except ValueError: t["subtasks"] = []
+                t["active"] = [x for x in (t.get("active") or "").split(",") if x]
+                try: meta = json.loads(t.pop("meta", None) or "{}")
+                except ValueError: meta = {}
+                t.update({k: meta[k] for k in META_KEYS if k in meta})
+                t.setdefault("kind", "work")
+                out[t["id"]] = t
+            return out
 
     def save_task(self, t: dict):
         with self._conn() as c:
             c.execute("""
-                INSERT INTO tasks (id, goal, lead, status, steps, result, created_at) VALUES (?,?,?,?,?,?,?)
-                ON CONFLICT(id) DO UPDATE SET status=excluded.status, steps=excluded.steps, result=excluded.result
-            """, (t["id"], t["goal"], t["lead"], t["status"], t["steps"], t["result"], t.get("created_at", time.time())))
+                INSERT INTO tasks (id, goal, lead, status, steps, result, created_at, subtasks, active, finished_at, meta)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?)
+                ON CONFLICT(id) DO UPDATE SET lead=excluded.lead, status=excluded.status, steps=excluded.steps,
+                result=excluded.result, subtasks=excluded.subtasks, active=excluded.active,
+                finished_at=excluded.finished_at, meta=excluded.meta
+            """, (t["id"], t["goal"], t["lead"], t["status"], t["steps"], t["result"], t.get("created_at", time.time()),
+                  json.dumps(t.get("subtasks", [])), ",".join(t.get("active") or []), t.get("finished_at"),
+                  json.dumps({k: t[k] for k in META_KEYS if k in t})))
 
-    def append_message(self, ts: float, sender: str, target: str, kind: str, body: str):
+    def append_message(self, ts: float, sender: str, target: str, kind: str, body: str, task_id: str = ""):
         with self._conn() as c:
-            c.execute("INSERT INTO messages (ts, sender, target, kind, body) VALUES (?,?,?,?,?)", (ts, sender, target, kind, body))
+            c.execute("INSERT INTO messages (ts, sender, target, kind, body, task_id) VALUES (?,?,?,?,?,?)",
+                      (ts, sender, target, kind, body, task_id))
 
-    def load_messages(self, limit: int = 200) -> List[dict]:
+    def load_messages(self, limit: int = 300) -> List[dict]:
         with self._conn() as c:
-            rows = c.execute("SELECT ts, sender, target, kind, body FROM messages ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+            rows = c.execute("SELECT ts, sender, target, kind, body, task_id FROM messages ORDER BY id DESC LIMIT ?",
+                             (limit,)).fetchall()
             return [dict(r) for r in reversed(rows)]

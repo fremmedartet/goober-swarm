@@ -16,12 +16,13 @@ source "qemu" "ai_base" {
   disk_size        = "35G"
   format           = "qcow2"
   accelerator      = "kvm"
-  memory           = 4096
+  memory           = 6144
   cpus             = 4
   headless         = true
 
   cd_files         = ["cloud-init/user-data", "cloud-init/meta-data"]
   cd_label         = "cidata"
+  boot_wait        = "0s"
 
   ssh_username     = "aiuser"
   ssh_password     = "aiuser"

@@ -2,123 +2,497 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8" /><title>Goober Swarm</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/css/xterm.css" />
+<script src="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.10.0/lib/addon-fit.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@xterm/addon-web-links@0.11.0/lib/addon-web-links.js"></script>
 <style>
-  body { margin:0; font-family:monospace; background:#0d1117; color:#e6edf3; }
-  header { padding:10px 16px; background:#161b22; border-bottom:1px solid #30363d; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; }
+  * { box-sizing:border-box; }
+  html, body { height:100%; }
+  body { margin:0; font-family:ui-monospace,monospace; background:#0d1117; color:#e6edf3; font-size:12px;
+         display:flex; flex-direction:column; height:100vh; height:100dvh; overflow:hidden; }
+  header, nav.tabs { flex-shrink:0; }
+  header { padding:8px 14px; background:#161b22; border-bottom:1px solid #30363d; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; }
   .badge { font-size:11px; padding:3px 8px; border-radius:10px; background:#21262d; border:1px solid #30363d; }
-  .controls { display:grid; grid-template-columns:2fr 1.5fr; gap:10px; padding:10px 16px; }
-  .box { background:#161b22; border:1px solid #30363d; border-radius:8px; padding:10px; }
-  .row { display:flex; gap:6px; margin-bottom:6px; }
-  input, select, button { background:#0d1117; color:#e6edf3; border:1px solid #30363d; border-radius:5px; padding:6px 8px; font-family:inherit; font-size:12px; }
-  input { flex:1; } button { background:#238636; cursor:pointer; font-weight:bold; }
-  button.sec { background:#21262d; } button.warn { background:#9e6a03; }
-  .grid { display:grid; grid-template-columns:2fr 1fr; gap:10px; padding:0 16px 16px; }
-  .terms { display:grid; grid-template-columns:repeat(auto-fill, minmax(360px, 1fr)); gap:10px; }
-  .card { background:#161b22; border:1px solid #30363d; border-radius:8px; display:flex; flex-direction:column; height:280px; }
-  .head { padding:6px 10px; border-bottom:1px solid #30363d; display:flex; justify-content:space-between; font-size:12px; }
-  .sub { font-size:10px; color:#8b949e; padding:3px 10px; border-bottom:1px solid #21262d; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  pre { flex:1; margin:0; padding:8px; background:#090c10; color:#7ee787; font-size:11px; overflow-y:auto; white-space:pre-wrap; word-break:break-word; }
-  pre a { color:#58a6ff; text-decoration:underline; }
-  .abar { display:none; padding:5px; background:#1c2128; border-top:1px solid #30363d; gap:5px; }
-  .abar.on { display:flex; }
-  .feed { background:#161b22; border:1px solid #30363d; border-radius:8px; padding:10px; height:calc(100vh - 200px); overflow-y:auto; font-size:11px; }
-  .msg { background:#0d1117; border:1px solid #21262d; border-radius:5px; padding:6px; margin-bottom:6px; }
+  .controls { display:grid; grid-template-columns:2fr 1.4fr 1.4fr; gap:10px; padding:10px 14px; }
+  .box { background:#161b22; border:1px solid #30363d; border-radius:8px; padding:8px; }
+  .box h4 { margin:0 0 6px; font-size:11px; color:#8b949e; text-transform:uppercase; letter-spacing:.05em; }
+  .row { display:flex; gap:6px; margin-bottom:6px; align-items:center; }
+  input, select, button { background:#0d1117; color:#e6edf3; border:1px solid #30363d; border-radius:5px; padding:5px 8px; font-family:inherit; font-size:12px; }
+  input { flex:1; min-width:0; } button { background:#238636; cursor:pointer; font-weight:bold; white-space:nowrap; }
+  button.sec { background:#21262d; } button.warn { background:#9e6a03; } button.bad { background:#8e1519; }
+  button.mini { padding:1px 6px; font-size:10px; }
+  .grid { padding:0 14px 14px; }
+  .terms { display:grid; grid-template-columns:repeat(auto-fill, minmax(min(460px, 100%), 1fr)); gap:10px; }
+  .card { background:#161b22; border:1px solid #30363d; border-top-width:3px; border-radius:8px; display:flex; flex-direction:column; height:360px; min-width:0; }
+  .card.live { border-color:#d29922; }
+  .head { padding:5px 8px; border-bottom:1px solid #30363d; display:flex; justify-content:space-between; align-items:center; gap:6px; }
+  .sub { font-size:10px; color:#8b949e; padding:3px 8px; border-bottom:1px solid #21262d; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .sub .err { color:#f85149; }
+  .term { flex:1; min-height:0; background:#090c10; padding:3px; }
+  .bar { display:flex; gap:5px; padding:4px; border-top:1px solid #30363d; background:#1c2128; align-items:center; }
+  .bar a { color:#58a6ff; font-size:10px; max-width:40%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .A-READY { color:#3fb950; } .A-NEEDS_AUTH { color:#f85149; } .A-UNKNOWN { color:#8b949e; }
+  nav.tabs { display:flex; gap:2px; padding:0 14px; overflow-x:auto; background:#161b22; border-bottom:1px solid #30363d; }
+  nav.tabs button { background:none; border:none; border-bottom:2px solid transparent; border-radius:0; color:#8b949e; padding:8px 14px; }
+  nav.tabs button.on { color:#e6edf3; border-bottom-color:#f78166; }
+  .pane { display:none; } .pane.on { display:block; flex:1; min-height:0; overflow-y:auto; }
+  nav.tabs .cnt { background:#1f6feb; color:#fff; border-radius:8px; padding:0 6px; font-size:10px; margin-left:4px; }
+  /* ---- chat tab ---- */
+  #pane-tasks .wrap { max-width:1100px; margin:0 auto; padding:12px 14px; display:flex; flex-direction:column; gap:10px; }
+  .newtask { background:#161b22; border:1px solid #30363d; border-radius:10px; padding:10px; display:flex; flex-direction:column; gap:8px; }
+  .newtask textarea, .chatbar textarea { width:100%; resize:vertical; background:#0d1117; color:#e6edf3; border:1px solid #30363d;
+    border-radius:8px; padding:8px 10px; font-family:inherit; font-size:13px; }
+  .newtask textarea { min-height:64px; }
+  .newtask textarea:focus, .chatbar textarea:focus { outline:none; border-color:#58a6ff; }
+  .newtask .r { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
+  .newtask .r .grow { flex:1; }
+  .filters { display:flex; gap:4px; flex-wrap:wrap; }
+  .filters button { background:#21262d; font-weight:normal; } .filters button.on { background:#1f6feb; }
+  #taskbox { display:flex; flex-direction:column; gap:8px; }
+  #pane-chat.on { display:flex; flex-direction:column; overflow:hidden; max-width:1100px; width:100%; margin:0 auto; padding:10px 14px; gap:8px; }
+  #taskhead { flex-shrink:0; max-height:38%; overflow-y:auto; }
+  #taskhead .tk { cursor:default; }
+  .tk { background:#161b22; border:1px solid #30363d; border-radius:8px; padding:8px 10px; cursor:pointer; transition:border-color .15s; }
+  .tk:hover { border-color:#58a6ff; }
+  .tk.sel { border-color:#58a6ff; box-shadow:0 0 0 1px #58a6ff inset; }
+  .tk .top { display:flex; gap:8px; align-items:center; }
+  .tk .goal { flex:1; font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .tk .meta { color:#8b949e; font-size:11px; white-space:nowrap; }
+  .st { font-size:10px; font-weight:bold; padding:2px 7px; border-radius:9px; background:#21262d; white-space:nowrap; }
+  .st-RUNNING { background:#1f6feb; } .st-DONE { background:#238636; } .st-FAILED,.st-STALLED,.st-MAX_STEPS { background:#8e1519; }
+  .st-CANCELLED,.st-INTERRUPTED { background:#6e7681; }
+  .prog { height:4px; background:#21262d; border-radius:2px; margin:6px 0 3px; overflow:hidden; }
+  .prog > div { height:100%; background:#1f6feb; transition:width .4s; }
+  .tk.RUNNING .prog > div { background:linear-gradient(90deg,#1f6feb,#58a6ff,#1f6feb); background-size:200% 100%; animation:slide 1.5s linear infinite; }
+  @keyframes slide { from { background-position:200% 0; } to { background-position:0 0; } }
+  .tk.DONE .prog > div { background:#238636; }
+  .subs { margin-top:4px; display:flex; flex-direction:column; gap:2px; }
+  .sb { display:flex; gap:6px; font-size:11px; color:#c9d1d9; align-items:baseline; }
+  .sb .ic { width:14px; text-align:center; } .sb .who { color:#bc8cff; white-space:nowrap; }
+  .sb .txt { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; color:#8b949e; }
+  .result { font-size:11px; color:#c9d1d9; margin-top:3px; white-space:pre-wrap; }
+  .working { color:#d29922; } .working::before { content:'● '; animation:blink 1s infinite; }
+  @keyframes blink { 50% { opacity:.2; } }
+  #chatlog { flex:1; overflow-y:auto; background:#0d1117; border:1px solid #30363d; border-radius:8px; padding:10px; display:flex; flex-direction:column; gap:6px; }
+  .cm { max-width:85%; padding:6px 9px; border-radius:8px; background:#161b22; border:1px solid #21262d; white-space:pre-wrap; word-break:break-word; font-size:12px; }
+  .cm .hd { font-size:10px; color:#8b949e; margin-bottom:3px; } .cm .hd b { color:#bc8cff; }
+  .cm.user { align-self:flex-end; background:#0f2d52; border-color:#1f6feb; }
+  .cm.sys { align-self:center; background:none; border:none; color:#8b949e; font-size:11px; padding:1px; max-width:100%; text-align:center; }
+  .cm.ok { border-color:#238636; } .cm.bad { border-color:#8e1519; }
+  .cm details summary { cursor:pointer; color:#58a6ff; font-size:11px; }
+  .chatbar { display:flex; gap:6px; align-items:stretch; flex-shrink:0; }
+  .chatbar textarea { flex:1; resize:none; height:48px; }
+  .back { background:none; border:none; color:#58a6ff; padding:0; font-weight:normal; }
+  #ctx { font-size:11px; color:#8b949e; display:flex; gap:8px; align-items:center; flex-shrink:0; }
+  .empty { color:#6e7681; text-align:center; padding:20px; }
+  #power { font-size:14px; padding:7px 18px; border-radius:20px; min-width:150px; border:2px solid; }
+  #power.on { background:#238636; border-color:#3fb950; } #power.off { background:#8e1519; border-color:#f85149; animation:blink 1.5s infinite; }
+  .st-PAUSED { background:#9e6a03; } .st-BLOCKED { background:#8e1519; }
+  .tk.PAUSED .prog > div { background:#9e6a03; }
+  .tk .acts { display:flex; gap:3px; }
+  .tk a.view { color:#3fb950; font-weight:bold; text-decoration:none; font-size:11px; white-space:nowrap; }
+  .kind { font-size:10px; color:#8b949e; }
+  .cm.chat { border-color:#30363d; }
+  img.av { width:18px; height:18px; vertical-align:middle; margin-right:3px; border-radius:50%; background:#0d1117; }
+  img.av.big { width:26px; height:26px; }
+  .cm { border-left-width:3px; }
+  @media (max-width: 820px) {
+    header { padding:6px 8px; } header > div { width:100%; } .hide-sm { display:none; }
+    #power { flex:1; }
+    nav.tabs { padding:0 4px; } nav.tabs button { padding:8px 10px; flex:1; }
+    .controls { grid-template-columns:1fr; padding:8px; }
+    .grid { padding:0 8px 8px; }
+    .card { height:320px; }
+    #pane-tasks .wrap, #pane-chat.on { padding:8px; }
+    .tk .top { flex-wrap:wrap; } .tk .goal { flex-basis:100%; order:-1; white-space:normal; }
+    .tk .meta { white-space:normal; }
+    .cm { max-width:96%; }
+    .sb { flex-wrap:wrap; } .sb .txt { flex-basis:100%; white-space:normal; padding-left:20px; }
+    .row { flex-wrap:wrap; }
+  }
+  #toast { position:fixed; bottom:14px; left:50%; transform:translateX(-50%); background:#1f6feb; padding:6px 12px; border-radius:6px; display:none; z-index:9; }
 </style>
 </head>
 <body>
 <header>
   <strong style="color:#58a6ff">GOOBER SWARM // UCP-1</strong>
-  <div style="display:flex;gap:6px;align-items:center">
-    <span class="badge">UI :5700</span><span class="badge">MCP :5762/sse</span>
-    <button class="sec" onclick="copyCfg()">Copy MCP JSON</button>
-    <button class="sec" onclick="copyPrm()">Copy Universal AI Prompt</button>
-    <span class="badge" id="repo">Repo: /home/aiuser/workspace</span>
+  <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+    <span class="badge hide-sm">MCP :5762/mcp + /sse</span>
+    <button class="sec hide-sm" onclick="copyCfg()">Copy MCP JSON</button>
+    <button class="sec hide-sm" onclick="copyPrm()">Copy AI Prompt</button>
+    <span class="badge hide-sm" id="repo">Repo: …</span>
+    <span class="badge" id="readyc"></span>
+    <button id="power" class="on" onclick="togglePower()" title="Global on/off: OFF stops every running turn and holds all queued work">⏻ SWARM ON</button>
   </div>
 </header>
-<div class="controls">
-  <div class="box">
-    <div class="row">
-      <input id="goal" placeholder="Swarm goal..." /><select id="lead"><option value="">Auto Lead</option></select>
-      <button onclick="post('/api/tasks',{goal:v('goal'),lead_agent:v('lead')||null},'goal')">Launch</button>
-    </div>
-    <div class="row">
-      <select id="dma"></select><input id="dmi" placeholder="Direct message..." />
-      <button class="sec" onclick="post('/api/message',{agent_name:v('dma'),message:v('dmi')},'dmi')">DM</button>
-      <button class="warn" onclick="post('/api/health-check',{})">Health Check</button>
-      <button class="sec" onclick="post('/api/probe',{})">Probe Talents</button>
-    </div>
-  </div>
-  <div class="box">
-    <div class="row">
-      <input id="gurl" placeholder="Repo URL..." /><button class="sec" onclick="git('/api/git/clone',{repo_url:v('gurl')})">Clone</button>
-      <button class="warn" onclick="post('/api/git/auth',{})">GitHub Login</button>
-    </div>
-    <div class="row">
-      <input id="gmsg" value="Update from Goober Swarm" /><button onclick="git('/api/git/push',{commit_message:v('gmsg')})">Commit & Push</button>
-    </div>
-    <div id="gout" style="font-size:11px;color:#8b949e">Ready.</div>
-  </div>
-</div>
-<div class="grid">
-  <div class="terms" id="terms"></div>
-  <div class="feed" id="feed"></div>
-</div>
-<script>
-const v = id => document.getElementById(id).value.trim();
-const streams = {};
-const urlRe = new RegExp('(https?' + '://[^\\s<>"\']+)', 'g');
-const linkify = s => s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(urlRe, '<a href="$1" target="_blank">$1</a>');
+<nav class="tabs">
+  <button id="tab-tasks" onclick="showTab('tasks')">📋 Tasks<span class="cnt" id="runc" style="display:none"></span></button>
+  <button id="tab-chat" onclick="showTab('chat')">💬 Chat</button>
+  <button id="tab-terms" onclick="showTab('terms')">🖥 Terminals</button>
+</nav>
 
-async function post(u, body, clearId) {
-  if (clearId && !v(clearId)) return;
-  if (clearId) document.getElementById(clearId).value = '';
-  await fetch(u, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
-  tick();
+<div class="pane" id="pane-tasks"><div class="wrap">
+  <div class="newtask">
+    <textarea id="taskin" placeholder="Describe real work for the swarm… (Ctrl+Enter = start)"
+      onkeydown="if(event.key==='Enter'&&(event.ctrlKey||event.metaKey)){event.preventDefault();newTask();}"></textarea>
+    <div class="r">
+      <select id="lead" title="Lead Goober (does the work, delegates independent parts)"><option value="">Auto lead</option></select>
+      <button onclick="newTask()">🚀 Start task</button>
+      <span class="grow"></span>
+      <button class="sec" onclick="newDemo()" title="The swarm builds an animated web page in parallel (text in the box = theme)">🎨 Demo task</button>
+      <button class="sec" onclick="newChat()" title="Goobers from different providers chat endlessly (text in the box = topic)">🗣 Conversation</button>
+    </div>
+  </div>
+  <div class="filters" id="filters"></div>
+  <div id="taskbox"></div>
+</div></div>
+
+<div class="pane" id="pane-chat">
+  <div id="taskhead"></div>
+  <div id="chatlog"></div>
+  <div class="chatbar">
+    <textarea id="chatin" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();chatSend();}"></textarea>
+    <button onclick="chatSend()">Send</button>
+  </div>
+</div>
+
+<div class="pane" id="pane-terms">
+
+<div class="controls">
+  <div class="box"><h4>Swarm</h4>
+    <div class="row">
+      <select id="dma"></select><input id="dmi" placeholder="Direct message…" onkeydown="if(event.key==='Enter')dm()" />
+      <button class="sec" onclick="dm()">DM</button>
+      <button class="warn" onclick="api('/api/health-check',{}, 'Health check started')">Health Check</button>
+      <button class="sec" onclick="api('/api/probe',{}, 'Probing talents')">Probe Talents</button>
+    </div>
+  </div>
+  <div class="box"><h4>Keys &amp; models (stored in VM ~/.config/goober/.env)</h4>
+    <div class="row">
+      <select id="envk">
+        <option>OPENROUTER_API_KEY</option><option>GROQ_API_KEY</option><option>MISTRAL_API_KEY</option><option>XAI_API_KEY</option><option>OPENAI_API_KEY</option>
+      </select>
+      <input id="envv" type="password" placeholder="value (empty = delete)" />
+      <button onclick="saveEnv()">Save</button>
+    </div>
+    <div id="envlist" style="color:#8b949e;font-size:10px;word-break:break-all"></div>
+  </div>
+  <div class="box"><h4>Git</h4>
+    <div class="row">
+      <input id="gurl" placeholder="Repo URL…" /><button class="sec" onclick="git('/api/git/clone',{repo_url:v('gurl')})">Clone</button>
+      <button class="warn" onclick="api('/api/git/auth',{}, 'gh login running in DERP terminal')">GitHub Login</button>
+    </div>
+    <div class="row">
+      <input id="gmsg" value="Update from Goober Swarm" /><button onclick="git('/api/git/push',{commit_message:v('gmsg')})">Commit &amp; Push</button>
+    </div>
+    <div id="gout" style="font-size:10px;color:#8b949e;white-space:pre-wrap;max-height:40px;overflow:auto">Ready.</div>
+  </div>
+</div>
+
+<div class="grid"><div class="terms" id="terms"></div></div>
+</div>
+<div id="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const v = id => $(id).value.trim();
+const esc = s => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+const terms = {};
+const MCP_URL = 'http://127.0.0.1:5762';
+
+async function copyText(text, msg) {
+  try { await navigator.clipboard.writeText(text); toast(msg || 'Copied'); }
+  catch (e) { toast('Clipboard blocked: ' + e, true); }
 }
+function toast(msg, bad) {
+  const t = $('toast'); t.textContent = msg; t.style.background = bad ? '#8e1519' : '#1f6feb';
+  t.style.display = 'block'; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = 'none', 3500);
+}
+async function api(u, body, okMsg) {
+  try {
+    const r = await fetch(u, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { toast(d.detail || `HTTP ${r.status}`, true); return null; }
+    if (okMsg || d.output) toast(d.output || okMsg);
+    tick(); return d;
+  } catch (e) { toast(String(e), true); return null; }
+}
+function dm() { const m = v('dmi'); if (!m) return; $('dmi').value = ''; api('/api/message', {agent_name:v('dma'), message:m}, 'Message queued'); }
+async function saveEnv() { if (await api('/api/env', {key:v('envk'), value:v('envv')}, 'Saved')) $('envv').value = ''; }
 async function git(u, body) {
-  document.getElementById('gout').textContent = 'Running git...';
-  const r = await (await fetch(u, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)})).json();
-  document.getElementById('gout').textContent = r.output; tick();
+  $('gout').textContent = 'Running git…';
+  const d = await api(u, body); $('gout').textContent = d ? d.output : 'Failed.';
 }
 function copyCfg() {
-  const u = 'http' + '://127.0.0.1:5762/sse';
-  navigator.clipboard.writeText(JSON.stringify({mcpServers:{"goober-swarm":{url:u}}}, null, 2));
-  document.getElementById('gout').textContent = 'Copied MCP JSON!';
+  navigator.clipboard.writeText(JSON.stringify({mcpServers:{"goober-swarm":{type:"http", url:`${MCP_URL}/mcp`}}}, null, 2));
+  toast('Copied MCP JSON (Streamable HTTP; SSE is at /sse)');
 }
 function copyPrm() {
-  const u = 'http' + '://127.0.0.1:5762/sse';
-  navigator.clipboard.writeText(`Connect to the MCP server at ${u} (SSE) and use submit_task & get_swarm_status to run the Goober AI swarm.`);
-  document.getElementById('gout').textContent = 'Copied Universal AI Prompt!';
+  navigator.clipboard.writeText(`Connect to the MCP server at ${MCP_URL}/mcp (Streamable HTTP; legacy SSE at ${MCP_URL}/sse) and use submit_task, get_swarm_status and get_conversation_log to run the Goober AI swarm.`);
+  toast('Copied AI prompt');
 }
-function sub(n) {
-  if (streams[n]) return; streams[n] = true;
-  new EventSource(`/api/logs/${n}/stream`).onmessage = e => {
-    const p = document.getElementById(`b-${n}`);
-    if (p) { p.insertAdjacentHTML('beforeend', linkify(JSON.parse(e.data).chunk)); p.scrollTop = p.scrollHeight; }
-  };
+
+// ---------- terminals ----------
+function connect(n) {
+  const T = terms[n];
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  const ws = new WebSocket(`${proto}://${location.host}/ws/terminal/${n}`);
+  ws.binaryType = 'arraybuffer';
+  ws.onopen = () => { T.term.reset(); T.ws = ws; sendSize(n); };
+  ws.onmessage = e => T.term.write(typeof e.data === 'string' ? e.data : new Uint8Array(e.data));
+  ws.onclose = () => { T.ws = null; setTimeout(() => connect(n), 2000); };
 }
+function sendSize(n) {
+  const T = terms[n];
+  try { T.fit.fit(); } catch (e) {}
+  if (T.ws && T.ws.readyState === 1) T.ws.send(JSON.stringify({resize:{rows:T.term.rows, cols:T.term.cols}}));
+}
+async function smartSend(n) {
+  const el = $(`in-${n}`), t = el.value.trim(); if (!t) return;
+  el.value = '';
+  await api(`/api/agents/${n}/input`, {text:t});
+}
+function makeCard(a) {
+  const n = a.name, el = document.createElement('div');
+  el.className = 'card'; el.id = `c-${n}`;
+  el.innerHTML = `
+    <div class="head">
+      <b><span id="nm-${n}"></span> <span id="au-${n}"></span></b>
+      <span id="st-${n}" style="color:#8b949e"></span>
+      <span style="display:flex;gap:3px">
+        <button class="mini warn" title="Run this CLI's login flow" onclick="api('/api/agents/${n}/interactive/auth',{})">Auth</button>
+        ${a.has_tui ? `<button class="mini warn" title="Open the interactive UI on this agent's persistent conversation" onclick="api('/api/agents/${n}/interactive/tui',{})">TUI</button>` : ''}
+        <button class="mini sec" title="Interactive bash in the workspace" onclick="api('/api/agents/${n}/interactive/shell',{})">Shell</button>
+        <button class="mini" title="Send 'Reply OK' and update READY/NEEDS_AUTH" onclick="api('/api/agents/${n}/health',{},'Health ping ${n}')">Ping</button>
+        <button class="mini bad" title="Kill the running process" onclick="api('/api/agents/${n}/kill',{})">Kill</button>
+        <button class="mini sec" title="Reset context counter" onclick="api('/api/agents/${n}/reset',{})">Reset</button>
+      </span>
+    </div>
+    <div class="sub" id="tl-${n}"></div>
+    <div class="term" id="t-${n}"></div>
+    <div class="bar">
+      <a id="url-${n}" target="_blank" rel="noopener"></a>
+      <button class="mini warn" id="code-${n}" style="display:none" title="Copy the login code"
+        onclick="copyText(this.dataset.code, 'Copied code ' + this.dataset.code)"></button>
+      <input id="in-${n}" type="${a.has_tui ? 'text' : 'password'}" placeholder="${a.has_tui ? 'Chat with the session, or paste a code / localhost callback URL → Enter' : 'Paste API key / auth code / http://localhost callback URL → Enter'}"
+        onkeydown="if(event.key==='Enter')smartSend('${n}')" />
+      <button class="mini" onclick="smartSend('${n}')">Send</button>
+    </div>`;
+  $('terms').appendChild(el);
+  const term = new Terminal({fontSize:11, convertEol:false, scrollback:5000, cursorBlink:true,
+    theme:{background:'#090c10', foreground:'#c9d1d9'}});
+  const fit = new FitAddon.FitAddon();
+  term.loadAddon(fit); term.loadAddon(new WebLinksAddon.WebLinksAddon());
+  term.open($(`t-${n}`));
+  terms[n] = {term, fit, ws:null};
+  // Copy like a desktop terminal: selecting copies; Ctrl+C copies when text is selected (else it's SIGINT);
+  // Ctrl+Shift+C always copies; Ctrl+Shift+V pastes into the terminal.
+  term.onSelectionChange(() => { const t = term.getSelection(); if (t) navigator.clipboard.writeText(t).catch(() => {}); });
+  term.attachCustomKeyEventHandler(ev => {
+    if (ev.type !== 'keydown' || !(ev.ctrlKey || ev.metaKey)) return true;
+    const k = ev.key.toLowerCase();
+    if (k === 'c' && (ev.shiftKey || term.hasSelection())) {
+      copyText(term.getSelection(), 'Copied selection'); term.clearSelection(); ev.preventDefault(); return false;
+    }
+    if (k === 'v' && ev.shiftKey) {
+      navigator.clipboard.readText().then(t => term.paste(t)).catch(() => {}); ev.preventDefault(); return false;
+    }
+    return true;
+  });
+  // Keystrokes (arrows, Enter, Ctrl-C, paste) go straight to the PTY: TUI menus just work.
+  term.onData(d => { const ws = terms[n].ws; if (ws && ws.readyState === 1) ws.send(new TextEncoder().encode(d)); });
+  new ResizeObserver(() => { clearTimeout(terms[n]._rz); terms[n]._rz = setTimeout(() => sendSize(n), 120); }).observe($(`t-${n}`));
+  connect(n);
+  $('lead').add(new Option(n, n)); $('dma').add(new Option(n, n));
+}
+
+// ---------- Goober identity: colour + generated avatar ----------
+const FIXED = {USER:'#58a6ff', MCP_CLIENT:'#58a6ff', ORCHESTRATOR:'#8b949e', TEAM:'#d29922', ALL:'#8b949e'};
+const hashOf = s => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
+function colorOf(n) {
+  if (FIXED[n]) return FIXED[n];
+  const i = agentNames.indexOf(n), h = i >= 0 ? (i * 137.508 + 20) % 360 : hashOf(n) % 360;  // golden angle: max spread
+  return `hsl(${Math.round(h)},75%,64%)`;
+}
+const avCache = {};
+function avatar(n) {
+  if (avCache[n] && avCache[n].c === colorOf(n)) return avCache[n].u;
+  const c = colorOf(n), r = hashOf(n), b = k => (r >> k) & 3;
+  let svg;
+  if (n === 'USER' || n === 'MCP_CLIENT') svg = `<circle cx="32" cy="24" r="12" fill="${c}"/><path d="M10 60c2-14 12-20 22-20s20 6 22 20z" fill="${c}"/>`;
+  else if (FIXED[n]) svg = `<rect x="14" y="18" width="36" height="30" rx="8" fill="${c}"/><circle cx="25" cy="33" r="5" fill="#0d1117"/><circle cx="39" cy="33" r="5" fill="#0d1117"/><path d="M32 18v-8" stroke="${c}" stroke-width="3"/><circle cx="32" cy="9" r="3" fill="${c}"/>`;
+  else {
+    const eyes = [[32], [24, 40], [20, 32, 44], [26, 38]][b(0)], ey = 30 + b(2) * 2, big = b(4) === 0 ? 7 : 5.5;
+    const body = [`<ellipse cx="32" cy="38" rx="24" ry="21" fill="${c}"/>`,
+                  `<path d="M8 58c0-30 10-46 24-46s24 16 24 46z" fill="${c}"/>`,
+                  `<rect x="9" y="16" width="46" height="42" rx="16" fill="${c}"/>`,
+                  `<path d="M32 10c14 0 24 12 24 26 0 16-10 24-24 24S8 52 8 36c0-14 10-26 24-26z" fill="${c}"/>`][b(6)];
+    const top = [`<path d="M24 16l-4-10M40 16l4-10" stroke="${c}" stroke-width="3"/><circle cx="20" cy="6" r="3" fill="${c}"/><circle cx="44" cy="6" r="3" fill="${c}"/>`,
+                 `<path d="M14 22l-6-12 14 6zM50 22l6-12-14 6z" fill="${c}"/>`, '',
+                 `<path d="M22 14q10-12 20 0" stroke="${c}" stroke-width="4" fill="none"/>`][b(8)];
+    const mouth = [`<path d="M24 48q8 7 16 0" stroke="#0d1117" stroke-width="2.5" fill="none"/>`,
+                   `<ellipse cx="32" cy="49" rx="5" ry="4" fill="#0d1117"/>`,
+                   `<path d="M23 48h18" stroke="#0d1117" stroke-width="2.5"/><path d="M28 48v4h4v-4" fill="#fff"/>`,
+                   `<path d="M24 50q4-5 8 0t8 0" stroke="#0d1117" stroke-width="2.5" fill="none"/>`][b(10)];
+    const look = (b(12) - 1.5) * 1.2;
+    svg = top + body + eyes.map(x => `<circle cx="${x}" cy="${ey}" r="${big}" fill="#fff"/><circle cx="${x + look}" cy="${ey + 1}" r="${big * .45}" fill="#0d1117"/>`).join('') + mouth;
+  }
+  const u = 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">${svg}</svg>`);
+  avCache[n] = {c, u};
+  return u;
+}
+const who = (n, big) => `<img class="av${big ? ' big' : ''}" src="${avatar(n)}" alt=""><b style="color:${colorOf(n)}">${esc(n)}</b>`;
+
+// ---------- tabs ----------
+function showTab(t) {
+  ['tasks', 'chat', 'terms'].forEach(x => { $(`pane-${x}`).classList.toggle('on', x === t); $(`tab-${x}`).classList.toggle('on', x === t); });
+  history.replaceState(null, '', '#' + t);
+  if (t === 'terms') setTimeout(() => Object.keys(terms).forEach(sendSize), 50);  // xterm can't measure while hidden
+  else if (t === 'chat') { feedKey = ''; if (last) render(last); $('chatin').focus(); }
+}
+
+// ---------- chat & tasks ----------
+let selTask = null, last = null, feedKey = '', agentNames = [], filter = 'all';
+const FILTERS = {all: () => true, active: t => ['RUNNING', 'PAUSED'].includes(t.status), finished: t => !['RUNNING', 'PAUSED'].includes(t.status)};
+const fmtDur = s => s < 60 ? `${Math.round(s)}s` : s < 3600 ? `${Math.floor(s/60)}m ${Math.round(s%60)}s` : `${Math.floor(s/3600)}h ${Math.floor(s%3600/60)}m`;
+const SUB_IC = {queued:'○', running:'◐', done:'✓', blocked:'✗', cancelled:'–'};
+const SUB_COL = {queued:'#8b949e', running:'#d29922', done:'#3fb950', blocked:'#f85149', cancelled:'#6e7681'};
+
+async function newTask() {
+  const t = v('taskin'); if (!t) return;
+  const d = await api('/api/tasks', {goal:t, lead_agent:v('lead') || null}, 'Task started');
+  if (d) { $('taskin').value = ''; openTask(d.task_id); }
+}
+async function newDemo() { const d = await api('/api/tasks/demo', {topic:v('taskin')}, 'Demo task started'); if (d) { $('taskin').value = ''; openTask(d.task_id); } }
+async function newChat() { const d = await api('/api/tasks/chat', {topic:v('taskin')}, 'Conversation started'); if (d) { $('taskin').value = ''; openTask(d.task_id); } }
+function openTask(tid) { selTask = tid; history.replaceState(null, '', '#chat'); showTab('chat'); }
+async function chatSend() {
+  const el = $('chatin'), t = el.value.trim(); if (!t) return;
+  const dmm = t.match(/^@([A-Za-z]+)[\s:,]+([\s\S]+)$/);
+  el.value = '';
+  if (dmm && agentNames.includes(dmm[1].toUpperCase()))
+    return api('/api/message', {agent_name:dmm[1].toUpperCase(), message:dmm[2]}, `Sent to ${dmm[1].toUpperCase()}`);
+  if (selTask) return api(`/api/tasks/${selTask}/message`, {text:t}, 'Sent');
+  const d = await api('/api/tasks', {goal:t, lead_agent:null}, 'Task started');
+  if (d) openTask(d.task_id);
+}
+function togglePower() { if (last) api('/api/swarm', {on: !last.enabled}, last.enabled ? 'Swarm OFF: everything stopped' : 'Swarm ON'); }
+function toggleTask(tid, ev) { ev.stopPropagation(); api(`/api/tasks/${tid}/toggle`, {}); }
+function setFilter(f) { filter = f; if (last) renderTasks(last); }
+function cancelTask(tid, ev) { ev.stopPropagation(); api(`/api/tasks/${tid}/cancel`, {}, 'Task cancelled'); }
+
+function taskCard(t, d, full) {
+  const now = Date.now() / 1000;
+  const run = t.status === 'RUNNING', chat = t.kind === 'chat', live = run || t.status === 'PAUSED';
+  const pct = t.status === 'DONE' ? 100 : Math.min(100, Math.round(100 * t.steps / d.max_steps));
+  const dur = fmtDur(((t.finished_at || now) - (t.created_at || now)));
+  const subs = t.subtasks || [], nd = subs.filter(s => s.status === 'done').length;
+  const act = t.active || [];
+  return `<div class="tk ${t.status}" ${full ? '' : `onclick="openTask('${t.id}')"`}>
+    <div class="top">
+      ${full ? `<button class="back" onclick="showTab('tasks')" title="All tasks">←</button>` : ''}
+      <span class="st st-${t.status}">${t.status}</span>
+      <span class="goal" title="${esc(t.goal)}" ${full ? 'style="white-space:normal"' : ''}>${esc(full ? t.goal : t.goal.split('\n')[0])}</span>
+      ${t.kind !== 'work' ? `<span class="kind">${chat ? '🗣 chat' : '🎨 demo'}</span>` : ''}
+      <span class="meta">${chat ? `${(t.participants || []).map(x => who(x)).join(' ')} · ${t.steps} messages` : `lead ${who(t.lead)} · ${t.steps} turns${subs.length ? ` · ${nd}/${subs.length} subtasks` : ''}`} · ${dur}</span>
+      ${t.view ? `<a class="view" href="/view/${t.view}" target="_blank" onclick="event.stopPropagation()" title="Open what the swarm built">▶ Open</a>` : ''}
+      <span class="acts">
+        ${live || chat ? `<button class="mini ${run ? 'warn' : ''}" onclick="toggleTask('${t.id}', event)" title="Task on/off">${run ? '⏸ Off' : '▶ On'}</button>` : ''}
+        ${live ? `<button class="mini bad" onclick="cancelTask('${t.id}', event)">Cancel</button>` : ''}
+      </span>
+    </div>
+    <div class="prog"><div style="width:${chat ? (run ? 100 : 0) : (run ? Math.max(pct, 4) : pct)}%"></div></div>
+    ${run && act.length ? `<div class="meta working">${act.map(x => who(x)).join(' ')} ${act.length > 1 ? 'are' : 'is'} working${!d.enabled ? ' (swarm is OFF)' : '…'}</div>` : ''}
+    ${(live || full) && subs.length ? `<div class="subs">${subs.map(s => `<div class="sb">
+        <span class="ic" style="color:${SUB_COL[s.status]}" title="${s.status}">${SUB_IC[s.status] || '?'}</span>
+        <span class="who">${who(s.from)} → ${who(s.to)}</span>
+        <span class="txt" title="${esc(s.msg)}${s.result ? '\n\n→ ' + esc(s.result) : ''}">${esc(s.msg)}${s.result ? ' <i>→ ' + esc(s.result) + '</i>' : ''}</span>
+      </div>`).join('')}</div>` : ''}
+    ${!run && t.result ? `<div class="result">${esc(full ? t.result : t.result.slice(0, 240))}</div>` : ''}
+  </div>`;
+}
+
+function renderTasks(d) {
+  const all = d.tasks.slice().reverse(), running = all.filter(FILTERS.active).length;
+  $('runc').style.display = running ? '' : 'none'; $('runc').textContent = running;
+  $('filters').innerHTML = Object.keys(FILTERS).map(f =>
+    `<button class="mini ${f === filter ? 'on' : ''}" onclick="setFilter('${f}')">${f} (${all.filter(FILTERS[f]).length})</button>`).join('');
+  const tasks = all.filter(FILTERS[filter]);
+  $('taskbox').innerHTML = tasks.length ? tasks.map(t => taskCard(t, d, false)).join('')
+    : '<div class="empty">No tasks here yet. Describe some work above, or try a 🎨 demo task.</div>';
+}
+
+function bubble(m) {
+  const time = new Date(m.ts * 1000).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit', second:'2-digit'});
+  const k = m.kind;
+  if (['WRITE', 'READ', 'GIT', 'REROUTE', 'SYSTEM', 'TALENT'].includes(k)) {
+    const ic = {WRITE:'📝', READ:'📖', GIT:'🌿', REROUTE:'↪', SYSTEM:'⚙', TALENT:'✨'}[k];
+    return `<div class="cm sys">${ic} ${who(m.sender)} ${k.toLowerCase()} ${esc(m.body.length > 160 ? m.body.slice(0, 160) + '…' : m.body)} · ${time}</div>`;
+  }
+  const user = m.sender === 'USER' || m.sender === 'MCP_CLIENT';
+  const cls = user ? 'user' : (k === 'DONE' ? 'ok' : (['BLOCKED', 'FAILED', 'STALLED', 'ERROR', 'MAX_STEPS'].includes(k) ? 'bad' : ''));
+  if (k === 'CHAT' && !user) return `<div class="cm chat" style="border-left-color:${colorOf(m.sender)}"><div class="hd">${who(m.sender, 1)} · ${time}</div>${esc(m.body)}</div>`;
+  const label = {TASK:'new task', CHAT:'says', PAUSED:'paused', RESUMED:'resumed', FOLLOWUP:'follow-up', DIRECT:'direct', DELEGATE:'delegates', DONE:'done', BLOCKED:'blocked', REPLY:'reply'}[k] || k.toLowerCase();
+  const body = m.body.length > 700
+    ? `${esc(m.body.slice(0, 400))}<details><summary>show all (${m.body.length} chars)</summary>${esc(m.body.slice(400))}</details>`
+    : esc(m.body);
+  return `<div class="cm ${cls}" style="border-left-color:${colorOf(m.sender)}"><div class="hd">${who(m.sender, 1)} → ${who(m.target)} · ${label} · ${time}</div>${body}</div>`;
+}
+
+function renderChat(d) {
+  const t = selTask && d.tasks.find(x => x.id === selTask);
+  const msgs = d.feed.filter(m => t ? m.task_id === t.id : true);
+  $('taskhead').innerHTML = t ? taskCard(t, d, true)
+    : `<div class="tk" style="cursor:default"><button class="back" onclick="showTab('tasks')">← Tasks</button>
+       &nbsp;All swarm activity. Open a task from <b>Tasks</b> to see its own conversation.</div>`;
+  $('tab-chat').textContent = t ? '💬 ' + (t.goal.split('\n')[0].slice(0, 28) + (t.goal.length > 28 ? '…' : '')) : '💬 Chat';
+  $('chatin').placeholder = t
+    ? (t.kind === 'chat' ? 'Join the conversation…' : `Message ${t.lead} (the lead)${t.status !== 'RUNNING' ? ' — reopens the task' : ''}… · @NAME message = one Goober`)
+    : 'Start a new task… · @NAME message = talk to one Goober';
+  const key = `${selTask}|${msgs.length}|${msgs.length ? msgs[msgs.length - 1].ts : 0}`;
+  if (key === feedKey) return;
+  feedKey = key;
+  const box = $('chatlog'), atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+  box.innerHTML = msgs.length ? msgs.map(bubble).join('') : '<div class="empty">No messages yet.</div>';
+  if (atBottom || box.dataset.sel !== String(selTask)) { box.scrollTop = box.scrollHeight; box.dataset.sel = String(selTask); }
+}
+
+function render(d) { renderTasks(d); renderChat(d); }
+
+// ---------- status polling ----------
 async function tick() {
-  try {
-    const d = await (await fetch('/api/status')).json();
-    document.getElementById('repo').textContent = `Repo: ${d.active_repo}`;
-    d.agents.forEach(a => {
-      if (!document.getElementById(`c-${a.name}`)) {
-        const el = document.createElement('div'); el.className = 'card'; el.id = `c-${a.name}`;
-        el.innerHTML = `<div class="head"><b style="color:#bc8cff">${a.name} <span id="au-${a.name}"></span></b><span><span id="st-${a.name}"></span> <button class="warn" style="padding:1px 5px;font-size:10px" onclick="post('/api/agents/${a.name}/auth',{})">Auth</button> <button class="sec" style="padding:1px 5px;font-size:10px" onclick="post('/api/agents/${a.name}/reset',{})">Reset</button></span></div><div class="sub" id="tl-${a.name}"></div><pre id="b-${a.name}"></pre><div class="abar" id="ab-${a.name}"><input id="in-${a.name}" type="password" placeholder="Code/API Key..." onkeydown="if(event.key==='Enter')post('/api/agents/${a.name}/stdin',{text:v('in-${a.name}')},'in-${a.name}')" /><button style="padding:3px 7px" onclick="post('/api/agents/${a.name}/stdin',{text:v('in-${a.name}')},'in-${a.name}')">Send</button></div>`;
-        document.getElementById('terms').appendChild(el);
-        document.getElementById('lead').add(new Option(a.name, a.name));
-        document.getElementById('dma').add(new Option(a.name, a.name));
-        sub(a.name);
-      }
-      document.getElementById(`au-${a.name}`).textContent = `[${a.auth_status}]`;
-      document.getElementById(`st-${a.name}`).textContent = `${a.status} [${a.turns_used}/${a.max_turns}]`;
-      document.getElementById(`tl-${a.name}`).textContent = `${a.provider} | ${a.talents}`;
-      document.getElementById(`ab-${a.name}`).className = a.interactive_auth ? 'abar on' : 'abar';
-    });
-    document.getElementById('feed').innerHTML = d.feed.slice().reverse().map(m => `<div class="msg"><b style="color:#58a6ff">${m.sender} &rarr; ${m.target} [${m.kind}]</b><div>${m.body.replace(/</g,'&lt;')}</div></div>`).join('');
-  } catch (e) {}
+  let d; try { d = await (await fetch('/api/status')).json(); } catch (e) { return; }
+  last = d; agentNames = d.agents.map(a => a.name);
+  const ready = d.agents.filter(a => a.auth_status === 'READY').length;
+  $('readyc').textContent = `${ready}/${d.agents.length} Goobers ready`;
+  $('power').className = d.enabled ? 'on' : 'off';
+  $('power').textContent = d.enabled ? '⏻ SWARM ON' : '⏻ SWARM OFF';
+  render(d);
+  $('repo').textContent = `Repo: ${d.active_repo}`;
+  d.agents.forEach(a => {
+    if (!$(`c-${a.name}`)) makeCard(a);
+    const n = a.name;
+    if (!$(`nm-${n}`).innerHTML) $(`nm-${n}`).innerHTML = who(n, 1);
+    $(`c-${n}`).style.borderTopColor = colorOf(n);
+    $(`au-${n}`).textContent = `[${a.auth_status}]`; $(`au-${n}`).className = `A-${a.auth_status}`;
+    const cd = a.cooldown_remaining_sec ? ` ${a.cooldown_remaining_sec}s` : '';
+    $(`st-${n}`).textContent = `${a.status}${cd} · ${a.turns_used}/${a.max_turns}${a.pty_open ? ' · ⌨ live' : ''}${a.session_live ? ' · ● session' : (a.conversation_id ? ' · ○ session' : '')}`;
+    $(`tl-${n}`).innerHTML = `${esc(a.provider)}${a.model ? ' · ' + esc(a.model) : ''} | ${esc(a.talents)}` +
+      (a.last_error ? ` <span class="err">| ${esc(a.last_error)}</span>` : '');
+    $(`tl-${n}`).title = (a.auth_hint ? 'Auth: ' + a.auth_hint + '\n' : '') + (a.last_error || '');
+    $(`c-${n}`).classList.toggle('live', a.interactive);
+    $(`c-${n}`).style.opacity = a.installed ? '' : '0.45';
+    const u = $(`url-${n}`);
+    if (a.last_url && u.href !== a.last_url) { u.href = a.last_url; u.textContent = '🔗 ' + a.last_url; u.title = a.last_url; }
+    const cb = $(`code-${n}`);
+    cb.style.display = a.last_code ? '' : 'none';
+    if (a.last_code && cb.dataset.code !== a.last_code) { cb.dataset.code = a.last_code; cb.textContent = '📋 ' + a.last_code; }
+  });
+  $('envlist').textContent = Object.entries(d.env || {}).map(([k, val]) => `${k}=${val}`).join('  ·  ') || 'No keys saved.';
 }
-tick(); setInterval(tick, 2000);
+showTab(['#chat', '#terms'].includes(location.hash) ? location.hash.slice(1) : 'tasks');
+tick(); setInterval(tick, 1500);
 </script>
 </body>
 </html>

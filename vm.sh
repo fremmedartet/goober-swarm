@@ -6,6 +6,7 @@ BASE_IMG="$ROOT_DIR/images/base/base-ai.qcow2"
 STATE_IMG="$ROOT_DIR/images/session-overlay.qcow2"
 ORCH_DIR="$ROOT_DIR/orchestrator"
 PID_FILE="/tmp/ai-orchestrator-vm.pid"
+QMP_SOCK="/tmp/ai-orchestrator-qmp.sock"
 
 mkdir -p "$ROOT_DIR/images" "$ORCH_DIR"
 
@@ -36,7 +37,7 @@ cmd_up() {
 
   cmd_init_state
   echo "[*] Starting AI Orchestrator VM (Non-Headless GTK)..."
-  qemu-system-x86_64     -name "ai-orchestrator"     -enable-kvm     -cpu host     -smp 4     -m 8192     -drive file="$STATE_IMG",format=qcow2,if=virtio     -vga virtio     -display gtk,gl=on     -netdev user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:5700-:5700,hostfwd=tcp:127.0.0.1:5762-:5762,hostfwd=tcp:127.0.0.1:9222-:9223     -device virtio-net-pci,netdev=net0     -virtfs local,path="$ORCH_DIR",mount_tag=orchestrator,security_model=mapped-xattr     -daemonize     -pidfile "$PID_FILE"
+  qemu-system-x86_64     -name "ai-orchestrator"     -enable-kvm     -cpu host     -smp 4     -m 8192     -drive file="$STATE_IMG",format=qcow2,if=virtio     -vga virtio     -display gtk,gl=on     -netdev user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:5700-:5700,hostfwd=tcp:127.0.0.1:5762-:5762,hostfwd=tcp:127.0.0.1:9222-:9223     -device virtio-net-pci,netdev=net0     -virtfs local,path="$ORCH_DIR",mount_tag=orchestrator,security_model=mapped-xattr     -daemonize     -qmp unix:"$QMP_SOCK",server=on,wait=off     -pidfile "$PID_FILE"
 
   # Move and maximize VM window on Host Virtual Desktop 2 (index 1)
   if command -v wmctrl >/dev/null 2>&1; then
@@ -58,16 +59,36 @@ cmd_up() {
   echo "    SSH into VM       : ssh -p 2222 aiuser@127.0.0.1"
 }
 
+# Send a QMP command over the monitor socket (no SSH / password needed).
+qmp() {
+  python3 - "$QMP_SOCK" "$1" <<'PY'
+import json, socket, sys
+s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect(sys.argv[1])
+f = s.makefile("rw")
+f.readline()  # greeting
+for cmd in ("qmp_capabilities", sys.argv[2]):
+    f.write(json.dumps({"execute": cmd}) + "\n"); f.flush(); f.readline()
+PY
+}
+
 cmd_down() {
   if [[ -f "$PID_FILE" ]] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
-    echo "[*] Shutting down VM gracefully..."
-    ssh -p 2222 -o StrictHostKeyChecking=no -o ConnectTimeout=5 aiuser@127.0.0.1 "sudo shutdown -h now" 2>/dev/null || kill "$(cat "$PID_FILE")"
-    sleep 3
-    rm -f "$PID_FILE"
+    local pid; pid="$(cat "$PID_FILE")"
+    echo "[*] Shutting down VM gracefully (ACPI power button)..."
+    if [[ -S "$QMP_SOCK" ]] && qmp system_powerdown 2>/dev/null; then :; else
+      echo "[!] No QMP socket (VM started by an older vm.sh); sending SIGTERM."
+      kill "$pid" 2>/dev/null || true
+    fi
+    for _ in {1..60}; do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+    if kill -0 "$pid" 2>/dev/null; then
+      echo "[!] Guest did not power off in 60s; terminating QEMU."
+      kill "$pid" 2>/dev/null || true; sleep 3; kill -9 "$pid" 2>/dev/null || true
+    fi
+    rm -f "$PID_FILE" "$QMP_SOCK"
     echo "[+] VM stopped. All CLI logins & workspace repos saved in $STATE_IMG."
   else
     echo "[*] VM is not running."
-    rm -f "$PID_FILE"
+    rm -f "$PID_FILE" "$QMP_SOCK"
   fi
 }
 

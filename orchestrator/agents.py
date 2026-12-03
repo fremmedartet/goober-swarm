@@ -1,54 +1,168 @@
-import asyncio, os, pty, re, time
+"""Goober agents: each CLI runs in a real Linux PTY whose raw bytes are streamed to xterm.js."""
+import asyncio, fcntl, json, os, pty, re, shutil, signal, struct, termios, time, urllib.parse, urllib.request
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Deque, Dict, List, Optional
+from pathlib import Path
+from typing import Deque, Dict, List, Optional, Tuple
 from db import SwarmDB
 
-ANSI_RE = re.compile(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")
+# CSI / OSC / single-char escape sequences
+ANSI_RE = re.compile(r"\x1B\][^\x07\x1B]*(?:\x07|\x1B\\)|\x1B\[[0-?]*[ -/]*[@-~]|\x1B[@-Z\\-_]")
+URL_RE = re.compile(r"https?://[^\s<>\"']+")
+DEVICE_CODE_RE = re.compile(r"(?i)(?:code|kode)[^A-Za-z0-9\n]{1,20}([A-Z0-9]{4}-[A-Z0-9]{4,5})\b")
+
+# Secrets live OUTSIDE the agents' workspace so no Goober can @READ them.
+ENV_FILE = Path.home() / ".config" / "goober" / ".env"
+SESSIONS_FILE = Path.home() / ".config" / "goober" / "sessions.json"  # persistent conversation ids per agent
+ENV_KEY_RE = re.compile(r"^[A-Z][A-Z0-9_]{1,63}$")
+
+AUTH_PATTERNS = ["not logged in", "please log in", "please login", "login required", "unauthorized", "401",
+                 "invalid api key", "no api key", "api key not", "set an auth method", "auth method",
+                 "authenticate", "credentials", "llm not set", "no provider", "sign in", "run /auth",
+                 "no model configured", "/login", "no longer supported", "upgrade your plan"]
+RATE_PATTERNS = ["rate limit", "rate-limit", "quota exceeded", "429", "too many requests", "resource_exhausted"]
+CTX_PATTERNS = ["context length", "maximum context", "conversation is too long", "context window"]
+
 
 @dataclass
 class AgentConfig:
     name: str
     provider: str
-    cmd: List[str]
+    cmd: List[str]           # "{prompt}" and "{model}" are substituted
     auth_cmd: List[str]
     talents: str
+    model: str = ""          # default model; override per agent with <NAME>_MODEL in .env
+    auth_hint: str = ""
     max_turns: int = 16
+    # Long-lived stream-json process: one conversation across all swarm turns (resumed with `resume_flag <id>`)
+    session_cmd: Optional[List[str]] = None
+    tui_cmd: Optional[List[str]] = None      # interactive UI on the same conversation
+    resume_flag: str = "-r"
+    auth_group: str = ""                     # agents sharing one login: verifying after auth covers the whole group
+    oc_session: bool = False                 # opencode: keep one session per agent (`run --format json -s <id>`)
+    requires_env: str = ""                   # e.g. OPENROUTER_API_KEY: not routable until that key is saved
+    logs_prompts: bool = False               # stealth/eval model: provider logs prompts; don't send secrets
+    # (prompt text, reply) pairs answered automatically in interactive sessions, e.g. keychain fallbacks
+    auto_answers: List[Tuple[str, str]] = field(default_factory=list)
 
+
+OC = ["opencode", "run", "-m", "{model}", "{prompt}"]   # one-shot form (health pings, talent probes)
+OC_AUTH = ["opencode"]
+OC_TUI = ["opencode", "-m", "{model}"]
+OC_HINT = ("Optional: in the opencode TUI run /connect, choose OpenCode and approve the sign-in in your browser "
+           "(one login covers every OpenCode Goober). Free models work without it.")
+OR_HINT = "Needs OPENROUTER_API_KEY: paste your sk-or-... key in this box or the keys panel (free OpenRouter models)."
+LOGS = " 🔍 logs prompts"
+# Fallbacks if a model rotates out of OpenCode's free pool (best first; zero-retention models preferred)
+OC_FALLBACK = ["opencode/deepseek-v4.1-flash-free", "opencode/hy4-flash-free", "opencode/mimo-v2.6-flash-free",
+               "opencode/nemotron-3.5-lightning-free", "opencode/nemotron-3.5-super-vl-free", "opencode/big-pickle"]
+
+
+def oc(name, provider, talents, model, **kw):
+    return AgentConfig(name, provider, OC, OC_AUTH, talents, model=model, tui_cmd=OC_TUI, resume_flag="-s",
+                       oc_session=True, auth_group="opencode", max_turns=40,
+                       auth_hint=OR_HINT if model.startswith("openrouter/") else OC_HINT,
+                       requires_env="OPENROUTER_API_KEY" if model.startswith("openrouter/") else "", **kw)
+
+
+AGY_STREAM = ["agy", "--input-format", "stream-json", "--output-format", "stream-json", "--print="]
 ROSTER = [
-    AgentConfig("DERP", "Gemini CLI", ["gemini", "-p", "{prompt}"], ["gemini"], "Whole-repo reasoning & architecture"),
-    AgentConfig("BLEP", "Qwen Code CLI", ["qwen", "-p", "{prompt}"], ["qwen"], "Fast code synthesis & refactoring"),
-    AgentConfig("BONK", "Kimi CLI", ["kimi", "-p", "{prompt}"], ["kimi", "-c", "/login"], "Debugging & test generation"),
-    AgentConfig("CHONK", "Codex CLI", ["codex", "exec", "{prompt}"], ["codex", "login"], "Algorithmic design & verification"),
-    AgentConfig("SPLAT", "DeepSeek (OR)", ["opencode", "run", "-m", "openrouter/deepseek/deepseek-r1:free", "{prompt}"], ["opencode", "auth", "login"], "Deep reasoning & security audit"),
-    AgentConfig("GOOBER", "Z.ai GLM (OR)", ["opencode", "run", "-m", "openrouter/z-ai/glm-4.5-air:free", "{prompt}"], ["opencode", "auth", "login"], "Fast boilerplate & API endpoints"),
-    AgentConfig("SNORT", "Venice (OR)", ["opencode", "run", "-m", "openrouter/venice/uncensored:free", "{prompt}"], ["opencode", "auth", "login"], "Adversarial edge-case testing"),
-    AgentConfig("DOOFUS", "Devstral (OR)", ["opencode", "run", "-m", "openrouter/mistralai/devstral-small:free", "{prompt}"], ["opencode", "auth", "login"], "Repo exploration & file mapping"),
-    AgentConfig("WOBBLE", "Gemma (OR)", ["opencode", "run", "-m", "openrouter/google/gemma-3-27b-it:free", "{prompt}"], ["opencode", "auth", "login"], "Docs & spec validation"),
+    AgentConfig("DERP", "Antigravity CLI", ["agy", "-p", "{prompt}"], ["agy"], "Whole-repo reasoning & architecture",
+                session_cmd=AGY_STREAM, tui_cmd=["agy"], max_turns=60,
+                auth_hint="Sign in with Google in the agy TUI: open the shown URL in your host browser; if it redirects "
+                          "to http://localhost:..., paste that URL here to relay it."),
+    AgentConfig("CHONK", "Codex CLI", ["codex", "exec", "--skip-git-repo-check", "{prompt}"], ["codex", "login", "--device-auth"],
+                "Algorithmic design & verification", auth_hint="Device-code flow: open the URL, enter the code."),
+    # --- OpenCode Console free pool (no key) ---
+    oc("SPLAT", "OpenCode · DeepSeek V4.1 Flash", "Deep reasoning & security audit", "opencode/deepseek-v4.1-flash-free"),
+    oc("GOOBER", "OpenCode · Nemotron 3.5 Lightning", "Fast boilerplate & API endpoints", "opencode/nemotron-3.5-lightning-free"),
+    oc("SNORT", "OpenCode · MiMo V2.6 Flash", "Adversarial edge-case testing", "opencode/mimo-v2.6-flash-free"),
+    oc("DOOFUS", "OpenCode · HY4 Flash", "Repo exploration & file mapping", "opencode/hy4-flash-free"),
+    oc("WOBBLE", "OpenCode · Nemotron 3.5 Super VL", "Docs, specs & screenshots", "opencode/nemotron-3.5-super-vl-free"),
+    oc("PICKLE", "OpenCode · Big Pickle" + LOGS, "Refactoring & bug investigation", "opencode/big-pickle", logs_prompts=True),
+    oc("SQUONK", "OpenCode · Flint 40B" + LOGS, "SWE-style multi-file fixes", "opencode/flint-40b-free", logs_prompts=True),
+    oc("BLOOP", "OpenCode · Iceman" + LOGS, "Second opinions & reviews", "opencode/iceman-free", logs_prompts=True),
+    oc("FIZZ", "OpenCode · Seaglass Alpha" + LOGS, "Experimental ideas", "opencode/seaglass-alpha-free", logs_prompts=True),
+    # --- OpenRouter free models (need OPENROUTER_API_KEY) ---
+    oc("GLORP", "OpenCode · OpenRouter Nemotron 3 Ultra", "Heavy reasoning & architecture",
+       "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"),
+    oc("WIBBLE", "OpenCode · OpenRouter Gemma 4 31B", "Clear explanations & docs", "openrouter/google/gemma-4-31b-it:free"),
+    oc("PLONK", "OpenCode · OpenRouter ERNIE 5.5 Flash", "Fast drafts & translations",
+       "openrouter/baidu/ernie-5.5-flash-preview:free"),
+    AgentConfig("HONK", "GitHub Copilot CLI", ["copilot", "-p", "{prompt}", "-s"], ["copilot", "login", "--device-code"],
+                "GitHub-native coding, PRs & issue context",
+                # The VM has no system keychain: let Copilot keep its token in ~/.copilot/ (inside the VM)
+                auto_answers=[("Store token in plaintext config file? (y/N)", "y\r")],
+                auth_hint="Device-code flow: open github.com/login/device, enter the code shown here "
+                          "(a free GitHub Copilot plan works)."),
+    AgentConfig("ZONK", "Kilo CLI", ["kilo", "run", "-m", "{model}", "{prompt}"], ["kilo", "auth", "login"],
+                "Multi-model coding & refactoring", model="kilo/kilo-auto/free",
+                auth_hint="Kilo free models need no login. Sign in (kilo auth login) for your Kilo account's models."),
+    AgentConfig("BLORP", "Mistral Vibe", ["vibe", "-p", "{prompt}", "--max-turns", "8"], ["vibe", "--setup"],
+                "Fast Mistral/Devstral coding",
+                auth_hint="Save MISTRAL_API_KEY in the keys panel (free 'Experiment' plan at console.mistral.ai)."),
+    AgentConfig("GRONK", "Grok Build (xAI)", ["grok", "-p", "{prompt}"], ["grok", "login", "--device-code"], "Grok reasoning & code generation",
+                auth_hint="Sign in with your xAI/Grok account (free tier works), or save XAI_API_KEY."),
+    AgentConfig("SNOOT", "Atlassian Rovo Dev", ["acli", "rovodev", "run", "{prompt}"], ["acli", "rovodev", "auth", "login"],
+                "Jira/Confluence-aware development",
+                auth_hint="Create a Rovo Dev scoped API token at https://go.atlassian.com/rovo-dev-api-token, then "
+                          "click Auth and enter your Atlassian email + that token. Your site needs Rovo Dev activated."),
+    AgentConfig("KLONK", "Kiro CLI (ex Amazon Q Developer)", ["kiro-cli", "chat", "--no-interactive", "{prompt}"],
+                ["kiro-cli", "login", "--use-device-flow"], "AWS & spec-driven development",
+                auth_hint="Device-code flow with AWS Builder ID (free)."),
 ]
+
 
 @dataclass
 class AgentState:
     config: AgentConfig
-    status: str = "IDLE"
-    auth_status: str = "UNKNOWN"
+    status: str = "IDLE"          # IDLE | RUNNING | INTERACTIVE | COOLDOWN | ERROR
+    auth_status: str = "UNKNOWN"  # UNKNOWN | READY | NEEDS_AUTH
     talents: str = ""
     turns_used: int = 0
     cooldown_until: float = 0.0
     session_summary: str = ""
-    interactive_auth: bool = False
+    interactive: bool = False
+    last_error: str = ""
+    last_url: str = ""
+    last_code: str = ""            # device-login code (e.g. 3F0E-BA56) for the one-click copy button
     master_fd: Optional[int] = None
-    buf: Deque[str] = field(default_factory=lambda: deque(maxlen=600))
+    rows: int = 32
+    cols: int = 110
+    buf: Deque[bytes] = field(default_factory=lambda: deque(maxlen=500))
     subs: List[asyncio.Queue] = field(default_factory=list)
     proc: Optional[asyncio.subprocess.Process] = None
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    session: Optional["StreamSession"] = None
+    conversation_id: str = ""
+    _url_tail: str = ""
+    _answer_tail: str = ""
+    _answered: set = field(default_factory=set)  # auto-answers fire once per interactive session
 
-    def push_log(self, chunk: str):
-        clean = ANSI_RE.sub("", chunk)
-        if not clean: return
-        self.buf.append(clean)
+    def push_bytes(self, data: bytes):
+        if not data: return
+        self.buf.append(data)
+        # Track the last URL printed (OAuth links often wrap across lines in narrow panes)
+        txt = self._url_tail + ANSI_RE.sub("", data.decode("utf-8", errors="replace"))
+        if found := URL_RE.findall(txt): self.last_url = found[-1].rstrip(".,)")
+        if codes := DEVICE_CODE_RE.findall(txt): self.last_code = codes[-1]
+        self._url_tail = txt[-300:]
+        if self.config.auto_answers and self.interactive and self.master_fd is not None:
+            self._answer_tail = (self._answer_tail + txt)[-500:]
+            for prompt_text, reply in self.config.auto_answers:
+                if prompt_text in self._answer_tail and prompt_text not in self._answered:
+                    self._answered.add(prompt_text)
+                    self._answer_tail = ""
+                    try: os.write(self.master_fd, reply.encode())
+                    except OSError: pass
+                    # (the note must not echo prompt_text, or it would match itself again)
+                    self.note(f"[auto-answered {reply.strip()!r} to the prompt above]", "90")
         for q in list(self.subs):
-            try: q.put_nowait(clean)
+            try: q.put_nowait(data)
             except asyncio.QueueFull: pass
+
+    def note(self, text: str, color: str = "36"):
+        self.push_bytes(f"\r\n\x1b[1;{color}m{text}\x1b[0m\r\n".encode())
 
     def is_available(self) -> bool:
         if self.status == "COOLDOWN" and time.time() >= self.cooldown_until:
@@ -59,141 +173,593 @@ class AgentState:
         rem = max(0, int(self.cooldown_until - time.time())) if self.status == "COOLDOWN" else 0
         return {
             "name": self.config.name, "provider": self.config.provider, "status": self.status,
-            "auth_status": self.auth_status, "interactive_auth": self.interactive_auth,
+            "auth_status": self.auth_status, "interactive": self.interactive, "pty_open": self.master_fd is not None,
             "talents": self.talents or self.config.talents, "turns_used": self.turns_used,
-            "max_turns": self.config.max_turns, "cooldown_remaining_sec": rem,
+            "max_turns": self.config.max_turns, "cooldown_remaining_sec": rem, "last_error": self.last_error,
+            "last_url": self.last_url, "last_code": self.last_code, "auth_hint": self.config.auth_hint,
+            "has_tui": bool(self.config.tui_cmd), "conversation_id": self.conversation_id,
+            "session_live": bool(self.session and self.session.alive), "logs_prompts": self.config.logs_prompts,
         }
+
+
+def clean_output(raw: bytes, prompt: str = "") -> str:
+    s = ANSI_RE.sub("", raw.decode("utf-8", errors="replace"))
+    s = s.replace("\r\n", "\n").replace("\r", "\n")
+    if prompt:
+        s = s.replace(prompt.replace("\r\n", "\n"), "")  # some CLIs (codex) echo the prompt back
+    return s.strip()
+
+
+def classify(code: Optional[int], out: str) -> str:
+    """Return OK | AUTH | RATE | CONTEXT | ERROR for a finished CLI run."""
+    low = out.lower()
+    tail = low[-2000:]
+    suspicious = code != 0 or len(out) < 400  # don't misread long model answers that mention "login"
+    if suspicious and any(k in tail for k in RATE_PATTERNS): return "RATE"
+    if suspicious and any(k in tail for k in AUTH_PATTERNS): return "AUTH"
+    if suspicious and any(k in tail for k in CTX_PATTERNS): return "CONTEXT"
+    return "OK" if code == 0 else "ERROR"
+
+
+def _crlf(text: str) -> bytes:
+    return text.replace("\r\n", "\n").replace("\n", "\r\n").encode()
+
+
+class StreamSession:
+    """A long-lived `agy ... --input-format stream-json` process. One NDJSON user message in = one turn;
+    events are rendered into the agent's browser pane as a readable transcript."""
+
+    def __init__(self, a: AgentState, proc: asyncio.subprocess.Process, cwd: str, on_conversation):
+        self.a, self.proc, self.cwd, self.on_conversation = a, proc, cwd, on_conversation
+        self.waiter: Optional[asyncio.Future] = None
+        self._readers = [asyncio.create_task(self._read_stdout()), asyncio.create_task(self._read_stderr())]
+
+    @property
+    def alive(self) -> bool: return self.proc.returncode is None
+
+    def _resolve(self, result: dict):
+        if self.waiter and not self.waiter.done(): self.waiter.set_result(result)
+
+    async def _read_stdout(self):
+        try:
+            while line := await self.proc.stdout.readline():
+                try:
+                    ev = json.loads(line)
+                except ValueError:
+                    self.a.push_bytes(_crlf(line.decode("utf-8", "replace"))); continue
+                self._on_event(ev)
+        finally:
+            await self.proc.wait()
+            self.a.note(f"[SESSION PROCESS EXITED: {self.proc.returncode}]", "90")
+            self._resolve({"status": "ERROR", "error": f"session exited ({self.proc.returncode})", "response": ""})
+
+    async def _read_stderr(self):
+        while line := await self.proc.stderr.readline():
+            self.a.push_bytes(b"\x1b[31m" + _crlf(line.decode("utf-8", "replace")) + b"\x1b[0m")
+
+    def _on_event(self, ev: dict):
+        kind = ev.get("event")
+        if kind == "init":
+            cid = ev.get("conversation_id", "")
+            self.on_conversation(cid)
+            self.a.note(f"[agy session {cid[:8]} · cwd {ev.get('init', {}).get('cwd', '')}]", "90")
+        elif kind == "step_update":
+            su = ev.get("step_update", {})
+            st = su.get("step_type", "")
+            if st == "agent_response":
+                if d := su.get("text_delta"): self.a.push_bytes(_crlf(d))
+            elif st != "user_input" and su.get("state") == "DONE":
+                self.a.push_bytes(f"\x1b[90m· {st}\x1b[0m\r\n".encode())
+        elif kind == "result":
+            self._resolve(ev.get("result", {}))
+
+    async def turn(self, text: str, timeout: int) -> dict:
+        self.waiter = asyncio.get_running_loop().create_future()
+        msg = json.dumps({"event": "user", "message": {"role": "user", "content": text}}) + "\n"
+        self.proc.stdin.write(msg.encode())
+        await self.proc.stdin.drain()
+        return await asyncio.wait_for(self.waiter, timeout)
+
+    def close(self):
+        AgentManager._kill(self.proc)
+        for t in self._readers: t.cancel()
+
 
 class AgentManager:
     def __init__(self, ws_dir: str, db: SwarmDB):
         self.ws_dir, self.db = ws_dir, db
+        self.live_models: set = set()
+        self._models_at = 0.0
+        self._migrate_env()
         saved = db.load_agents()
         self.agents: Dict[str, AgentState] = {}
         for c in ROSTER:
             st = AgentState(config=c, talents=c.talents)
             if c.name in saved:
                 r = saved[c.name]
-                st.talents, st.turns_used, st.session_summary, st.auth_status = r["talents"] or c.talents, r["turns_used"], r["session_summary"], r["auth_status"]
+                st.talents, st.turns_used, st.session_summary, st.auth_status = (
+                    r["talents"] or c.talents, r["turns_used"], r["session_summary"], r["auth_status"] or "UNKNOWN")
             self.agents[c.name] = st
+        for n, cid in self._load_sessions().items():
+            if n in self.agents: self.agents[n].conversation_id = cid
+
+    # ---------- persistent sessions ----------
+    @staticmethod
+    def _load_sessions() -> Dict[str, str]:
+        try: return json.loads(SESSIONS_FILE.read_text())
+        except (OSError, ValueError): return {}
+
+    def _save_conversation(self, a: AgentState, cid: str):
+        a.conversation_id = cid
+        data = self._load_sessions()
+        if cid: data[a.config.name] = cid
+        else: data.pop(a.config.name, None)
+        SESSIONS_FILE.parent.mkdir(parents=True, exist_ok=True)
+        SESSIONS_FILE.write_text(json.dumps(data, indent=2))
+
+    def close_session(self, a: AgentState):
+        if a.session:
+            a.session.close()
+            a.session = None
+
+    async def _ensure_session(self, a: AgentState, cwd: str) -> "StreamSession":
+        if a.session and a.session.alive and a.session.cwd == cwd:
+            return a.session
+        self.close_session(a)  # dead, or the active repo changed: resume the same conversation in the new cwd
+        cmd = list(a.config.session_cmd)
+        if a.conversation_id: cmd[1:1] = [a.config.resume_flag, a.conversation_id]
+        p = await asyncio.create_subprocess_exec(*cmd, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+                                                 stderr=asyncio.subprocess.PIPE, cwd=cwd, env=self._load_env(),
+                                                 start_new_session=True, limit=64 * 1024 * 1024)
+        a.session = StreamSession(a, p, cwd, lambda cid: self._save_conversation(a, cid))
+        return a.session
+
+    async def _session_turn(self, a: AgentState, prompt: str, timeout: int, cwd: str) -> Tuple[str, str]:
+        self._show_prompt(a, prompt)
+        try:
+            sess = await self._ensure_session(a, cwd)
+            r = await sess.turn(prompt, timeout)
+        except asyncio.TimeoutError:
+            self.close_session(a)
+            return "TIMEOUT", ""
+        except Exception as e:
+            self.close_session(a)
+            return "ERROR", str(e)
+        out = (r.get("response") or "").strip()
+        usage = r.get("usage") or {}
+        a.push_bytes("\r\n\x1b[90m[{} · {:.1f}s · {} tok in / {} out]\x1b[0m\r\n".format(
+            r.get("status"), r.get("duration_seconds") or 0, usage.get("input_tokens", "?"), usage.get("output_tokens", "?")).encode())
+        if r.get("status") == "SUCCESS" and out:
+            return "OK", out
+        err = r.get("error") or out or "empty response"
+        verdict = classify(1, err)
+        return verdict, err
+
+    def _show_prompt(self, a: AgentState, prompt: str):
+        shown = prompt[prompt.find("GOAL:"):] if "GOAL:" in prompt else prompt
+        a.push_bytes(b"\x1b[1;34m\xe2\x96\xb6 prompt\x1b[0m\r\n\x1b[34m" + _crlf(shown[:1200]) + b"\x1b[0m\r\n")
+        a.push_bytes("\x1b[1;32m\u25c0 {}\x1b[0m\r\n".format(a.config.name).encode())
+
+    async def _opencode_turn(self, a: AgentState, prompt: str, timeout: int, cwd: str) -> Tuple[str, str]:
+        """One turn on this agent's own opencode session (`run --format json -s <id>`), rendered as a transcript."""
+        self._show_prompt(a, prompt)
+        model = self.model_for(a)
+        cmd = ["opencode", "run", "--format", "json", "-m", model]
+        if a.conversation_id: cmd += ["-s", a.conversation_id]
+        cmd.append(prompt)
+        p = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+                                                 cwd=cwd, env=self._load_env(), start_new_session=True,
+                                                 limit=64 * 1024 * 1024)
+        a.proc = p
+        texts: List[str] = []
+        errs: List[str] = []
+        stats: dict = {}
+
+        async def _stdout():
+            while line := await p.stdout.readline():
+                try:
+                    ev = json.loads(line)
+                except ValueError:
+                    a.push_bytes(_crlf(line.decode("utf-8", "replace"))); continue
+                if (sid := ev.get("sessionID")) and sid != a.conversation_id:
+                    self._save_conversation(a, sid)
+                kind, part = ev.get("type"), ev.get("part") or {}
+                if kind == "text":
+                    texts.append(part.get("text", ""))
+                    a.push_bytes(_crlf(part.get("text", "")) + b"\r\n")
+                elif kind == "step_finish":
+                    stats.update(tokens=part.get("tokens") or {}, cost=part.get("cost"))
+                elif kind == "error":
+                    errs.append(json.dumps(ev.get("error", ev))[:600])
+                elif kind != "step_start":
+                    a.push_bytes(f"\x1b[90m· {kind} {part.get('tool', '')}\x1b[0m\r\n".encode())
+
+        async def _stderr():
+            while line := await p.stderr.readline():
+                txt = line.decode("utf-8", "replace")
+                errs.append(txt)
+                a.push_bytes(b"\x1b[31m" + _crlf(txt) + b"\x1b[0m")
+        try:
+            await asyncio.wait_for(asyncio.gather(_stdout(), _stderr(), p.wait()), timeout)
+        except asyncio.TimeoutError:
+            self._kill(p)
+            return "TIMEOUT", ""
+        finally:
+            a.proc = None
+        tok = stats.get("tokens") or {}
+        a.push_bytes("\x1b[90m[{} · exit {} · {} tok in / {} out · cost {}]\x1b[0m\r\n".format(
+            model, p.returncode, tok.get("input", "?"), tok.get("output", "?"), stats.get("cost", "?")).encode())
+        out = "".join(texts).strip()
+        if p.returncode == 0 and out and not errs:
+            return "OK", out
+        err = "\n".join(errs) or out or "empty response"
+        if a.conversation_id and "session" in err.lower():  # stale/deleted session: start fresh next turn
+            self._save_conversation(a, "")
+        return classify(1, err), err
+
+    # ---------- env / secrets ----------
+    def _migrate_env(self):
+        old = Path(self.ws_dir) / ".env"
+        if old.exists() and not ENV_FILE.exists():
+            ENV_FILE.parent.mkdir(parents=True, exist_ok=True)
+            ENV_FILE.write_text(old.read_text())
+            old.unlink()
+        if ENV_FILE.exists(): ENV_FILE.chmod(0o600)
+
+    def read_env_file(self) -> Dict[str, str]:
+        env: Dict[str, str] = {}
+        if ENV_FILE.exists():
+            for line in ENV_FILE.read_text().splitlines():
+                if "=" in line and not line.strip().startswith("#"):
+                    k, v = line.split("=", 1)
+                    env[k.strip()] = v.strip()
+        return env
+
+    def _load_env(self, interactive: bool = False) -> dict:
+        local_bin = str(Path.home() / ".local" / "bin")
+        path = os.environ.get("PATH", "")
+        env = {**os.environ, **self.read_env_file(),
+               "PATH": path if local_bin in path.split(":") else f"{path}:{local_bin}", "TERM": "xterm-256color", "COLORTERM": "truecolor", "PYTHONUNBUFFERED": "1"}
+        if interactive:
+            env.update({"NO_BROWSER": "true", "BROWSER": "echo"})  # print OAuth URLs instead of trying to open a browser
+        return env
+
+    def env_summary(self) -> Dict[str, str]:
+        """Key names with masked values (never return secrets to the UI)."""
+        return {k: (v[:6] + "…" + v[-4:] if len(v) > 14 else "set") for k, v in self.read_env_file().items()}
+
+    def save_env_key(self, key: str, val: str):
+        key, val = key.strip().upper(), val.strip()
+        if not ENV_KEY_RE.match(key): raise ValueError(f"Bad env key: {key}")
+        if "\n" in val or "\r" in val: raise ValueError("Value must be a single line")
+        ENV_FILE.parent.mkdir(parents=True, exist_ok=True)
+        lines = [ln for ln in (ENV_FILE.read_text().splitlines() if ENV_FILE.exists() else []) if not ln.startswith(key + "=")]
+        if val: lines.append(f"{key}={val}")
+        ENV_FILE.write_text("\n".join(lines) + "\n")
+        ENV_FILE.chmod(0o600)
+        prefix = {"OPENROUTER_API_KEY": "openrouter/", "GROQ_API_KEY": "groq/"}.get(key)
+        affected = [a.config.name for a in self.agents.values() if prefix and self.model_for(a).startswith(prefix)]
+        if prefix: asyncio.create_task(self.refresh_models(force=True))  # new provider -> new models in the list
+        if key.endswith("_MODEL") and self.get(key[:-6]): affected = [key[:-6]]
+        async def _reverify():
+            await self.refresh_models(force=True)  # new provider keys change `opencode models`
+            await asyncio.gather(*[self.verify(n) for n in affected], return_exceptions=True)
+        for n in affected:
+            self.get(n).note(f"[ENV] {key} {'saved' if val else 'cleared'} -> verifying…", "33")
+        if affected: asyncio.create_task(_reverify())
+
+    def model_for(self, a: AgentState) -> str:
+        m = self.read_env_file().get(f"{a.config.name}_MODEL") or a.config.model
+        live = self.live_models
+        if live and m.startswith("opencode/") and m not in live:  # rotated out of the free pool
+            return next((f for f in OC_FALLBACK if f in live), m)
+        return m
+
+    async def refresh_models(self, force: bool = False) -> set:
+        """Live `opencode models` list (the free pool rotates). Cached for 10 minutes."""
+        if not force and time.time() - self._models_at < 600: return self.live_models
+        try:
+            p = await asyncio.create_subprocess_exec("opencode", "models", stdout=asyncio.subprocess.PIPE,
+                                                     stderr=asyncio.subprocess.DEVNULL, cwd=self.ws_dir, env=self._load_env())
+            out, _ = await asyncio.wait_for(p.communicate(), 90)
+            models = {ln.strip() for ln in out.decode(errors="replace").splitlines() if "/" in ln and " " not in ln.strip()}
+            if models: self.live_models, self._models_at = models, time.time()
+        except Exception:
+            pass
+        return self.live_models
+
+    def command_for(self, a: AgentState, prompt: str) -> Tuple[List[str], dict]:
+        env = self._load_env()
+        template = a.config.cmd
+        model = self.model_for(a)
+        return [part.replace("{prompt}", prompt).replace("{model}", model) for part in template], env
+
+    # ---------- PTY plumbing ----------
+    def get(self, name: str) -> Optional[AgentState]: return self.agents.get(name.upper())
+
+    def installed(self, a: AgentState) -> bool:
+        exe = a.config.cmd[0]
+        return shutil.which(exe, path=self._load_env()["PATH"]) is not None
+
+    def routable(self, a: AgentState) -> bool:
+        """Can the swarm send this agent headless turns right now?"""
+        return self.installed(a) and self.has_required_env(a)
+
+    def has_required_env(self, a: AgentState) -> bool:
+        return not a.config.requires_env or bool(self.read_env_file().get(a.config.requires_env))
+
+    def all_states(self) -> List[dict]:
+        for a in self.agents.values(): a.is_available()
+        out = []
+        for a in self.agents.values():
+            d = a.to_dict()
+            d["installed"] = self.installed(a)
+            if not d["installed"]: d["status"] = "NOT_INSTALLED"
+            elif not self.has_required_env(a): d["status"] = "NEEDS_KEY"
+            if a.config.model:
+                d["model"] = self.model_for(a)
+            out.append(d)
+        return out
 
     def persist(self, a: AgentState):
         self.db.save_agent(a.config.name, a.talents or a.config.talents, a.turns_used, a.session_summary, a.auth_status)
-
-    def get(self, name: str) -> Optional[AgentState]: return self.agents.get(name.upper())
-    def all_states(self) -> List[dict]:
-        for a in self.agents.values(): a.is_available()
-        return [a.to_dict() for a in self.agents.values()]
 
     def reset_context(self, name: str, summary: str = ""):
         if a := self.get(name):
             a.turns_used, a.session_summary = 0, summary
             self.persist(a)
-            a.push_log(f"\n[WATCHDOG] Context rolled over for {a.config.name}.\n")
+            if a.config.session_cmd or a.config.oc_session:  # start a fresh conversation next turn
+                self.close_session(a)
+                self._save_conversation(a, "")
+            a.note(f"[WATCHDOG] Context rolled over for {a.config.name}.", "33")
 
-    def send_stdin(self, name: str, text: str) -> bool:
+    async def _spawn(self, a: AgentState, cmd: List[str], env: dict, cwd: str) -> Tuple[asyncio.subprocess.Process, int]:
+        mfd, sfd = pty.openpty()
+        fcntl.ioctl(sfd, termios.TIOCSWINSZ, struct.pack("HHHH", a.rows, a.cols, 0, 0))
+        os.set_blocking(mfd, False)
+
+        def _child_setup():  # new session + controlling TTY, so Ctrl-C / job control / TUIs behave
+            try:
+                os.setsid()
+                fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+            except OSError as e:  # never block the spawn over it; just say so in the terminal
+                os.write(2, f"[warn: no controlling tty: {e}]\r\n".encode())
+        try:
+            p = await asyncio.create_subprocess_exec(*cmd, stdin=sfd, stdout=sfd, stderr=sfd, cwd=cwd, env=env,
+                                                     preexec_fn=_child_setup)
+        except Exception:
+            os.close(mfd)
+            raise
+        finally:
+            os.close(sfd)
+        a.proc, a.master_fd = p, mfd
+        return p, mfd
+
+    def _pump(self, a: AgentState, mfd: int, sink: Optional[List[bytes]] = None) -> asyncio.Future:
+        """Non-blocking PTY reader on the event loop (no executor threads)."""
+        loop = asyncio.get_running_loop()
+        done = loop.create_future()
+
+        def _on_readable():
+            try:
+                data = os.read(mfd, 65536)
+            except BlockingIOError:
+                return
+            except OSError:  # EIO once the child side is closed
+                data = b""
+            if not data:
+                loop.remove_reader(mfd)
+                if not done.done(): done.set_result(None)
+                return
+            a.push_bytes(data)
+            if sink is not None: sink.append(data)
+        loop.add_reader(mfd, _on_readable)
+        return done
+
+    async def _finish(self, mfd: int, pump: asyncio.Future):
+        try: await asyncio.wait_for(asyncio.shield(pump), 2)
+        except asyncio.TimeoutError: pass
+        try: asyncio.get_running_loop().remove_reader(mfd)
+        except Exception: pass
+        try: os.close(mfd)
+        except OSError: pass
+
+    @staticmethod
+    def _kill(p: Optional[asyncio.subprocess.Process]):
+        if p and p.returncode is None:
+            try: os.killpg(p.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                try: p.kill()
+                except ProcessLookupError: pass
+
+    def write_pty(self, name: str, data: bytes) -> bool:
         a = self.get(name)
         if not a or a.master_fd is None: return False
         try:
-            os.write(a.master_fd, (text + "\r\n").encode())
-            a.push_log("\n[STDIN SENT] ********\n")
+            os.write(a.master_fd, data)
             return True
-        except OSError: return False
+        except OSError:
+            return False
 
-    async def start_interactive_auth(self, name: str, custom_cmd: Optional[List[str]] = None):
+    def resize_pty(self, name: str, rows: int, cols: int):
         a = self.get(name)
-        if not a: return
-        if a.proc:
-            try: a.proc.kill()
-            except Exception: pass
-        cmd = custom_cmd or a.config.auth_cmd
-        a.status, a.interactive_auth = "RUNNING", True
-        a.push_log(f"\n=== [AUTH: {' '.join(cmd)}] ===\n")
-        mfd, sfd = pty.openpty()
-        a.master_fd = mfd
-        env = {**os.environ, "PYTHONUNBUFFERED": "1", "TERM": "xterm-256color"}
+        if not a or rows < 2 or cols < 10: return
+        a.rows, a.cols = min(rows, 500), min(cols, 1000)
+        if a.master_fd is not None:
+            try: fcntl.ioctl(a.master_fd, termios.TIOCSWINSZ, struct.pack("HHHH", a.rows, a.cols, 0, 0))
+            except OSError: pass
+
+    def kill(self, name: str) -> bool:
+        a = self.get(name)
+        if not a or not (a.proc or a.session): return False
+        self._kill(a.proc)
+        self.close_session(a)
+        a.note("[KILLED]", "31")
+        return True
+
+    async def relay_localhost_url(self, name: str, url: str) -> str:
+        """Replay an OAuth redirect (http://localhost:PORT/...) inside the VM, where the CLI's callback server listens."""
+        u = urllib.parse.urlparse(url.strip())
+        if u.scheme != "http" or u.hostname not in ("localhost", "127.0.0.1"):
+            return "Refused: only http://localhost or http://127.0.0.1 callback URLs can be relayed."
+        a = self.get(name)
+
+        def _go():
+            with urllib.request.urlopen(url.strip(), timeout=15) as r:
+                return r.status
+        try:
+            status = await asyncio.get_running_loop().run_in_executor(None, _go)
+            msg = f"[OAUTH CALLBACK RELAYED -> HTTP {status}]"
+        except Exception as e:
+            msg = f"[OAUTH CALLBACK ERROR] {e}"
+        if a: a.note(msg, "33")
+        return msg
+
+    async def submit_input(self, name: str, text: str) -> str:
+        """Smart paste box: API keys go to .env, localhost callbacks get relayed, anything else is typed + Enter."""
+        a = self.get(name)
+        if not a: raise KeyError(name)
+        t = text.strip()
+        for prefix, key in (("sk-or-", "OPENROUTER_API_KEY"), ("gsk_", "GROQ_API_KEY"), ("xai-", "XAI_API_KEY")):
+            if t.startswith(prefix):
+                self.save_env_key(key, t); return f"Saved {key}"
+        if re.match(r"^http://(localhost|127\.0\.0\.1)(:\d+)?/", t):
+            return await self.relay_localhost_url(name, t)
+        if a.master_fd is None and (a.config.session_cmd or a.config.oc_session):
+            if a.lock.locked(): raise RuntimeError(f"{a.config.name} is mid-turn; wait until it is IDLE.")
+            asyncio.create_task(self.run_raw(name, t))
+            return f"Sent to {a.config.name}'s session"
+        if a.master_fd is None:
+            raise RuntimeError("No terminal session is running. Click Auth or Shell first.")
+        self.write_pty(name, t.encode() + b"\r")
+        return f"Typed {len(t)} chars + Enter"
+
+    # ---------- interactive sessions ----------
+    async def start_interactive(self, name: str, mode: str = "auth", custom_cmd: Optional[List[str]] = None):
+        a = self.get(name)
+        if not a: raise KeyError(name)
+        if mode not in ("auth", "shell", "tui"): raise ValueError("mode must be auth, shell or tui")
+        if mode == "tui" and not a.config.tui_cmd: raise ValueError(f"{a.config.name} has no TUI session mode")
+        if a.lock.locked() and not a.interactive:
+            raise RuntimeError(f"{a.config.name} is busy running a prompt; try again when it is IDLE.")
+        if a.proc: self._kill(a.proc)
+        if mode in ("auth", "tui"): self.close_session(a)  # the TUI takes over the conversation; resumed next turn
+        if custom_cmd: cmd = custom_cmd
+        elif mode == "shell": cmd = ["bash", "-l"]
+        elif mode == "tui":
+            cmd = [x.replace("{model}", self.model_for(a)) for x in a.config.tui_cmd]
+            cmd += [a.config.resume_flag, a.conversation_id] if a.conversation_id else []
+        else: cmd = a.config.auth_cmd
+        a.status, a.interactive = "INTERACTIVE", True
+        a.last_code, a._answered, a._answer_tail = "", set(), ""
+        a.note(f"=== [INTERACTIVE {mode.upper()}: {' '.join(cmd)}] ===")
+        if mode == "auth" and a.config.auth_hint: a.note(f"Hint: {a.config.auth_hint}", "90")
+        try:
+            p, mfd = await self._spawn(a, cmd, self._load_env(interactive=True), self.ws_dir)
+        except Exception as e:
+            a.status, a.interactive = "ERROR", False
+            a.note(f"[ERR] {e}", "31")
+            return
 
         async def _run():
-            try:
-                p = await asyncio.create_subprocess_exec(*cmd, stdin=sfd, stdout=sfd, stderr=sfd, cwd=self.ws_dir, env=env, close_fds=True)
-                os.close(sfd)
-                a.proc = p
-                loop = asyncio.get_running_loop()
-                while data := await loop.run_in_executor(None, os.read, mfd, 4096):
-                    a.push_log(data.decode("utf-8", errors="replace"))
-                code = await p.wait()
-                a.auth_status = "READY" if code == 0 else "NEEDS_AUTH"
-                a.status = "IDLE"
-                self.persist(a)
-                a.push_log(f"\n[AUTH EXIT {code} -> {a.auth_status}]\n")
-            except Exception as e:
-                a.status = "ERROR"
-                a.push_log(f"\n[AUTH ERR] {e}\n")
-            finally:
-                a.interactive_auth, a.proc, a.master_fd = False, None, None
-                try: os.close(mfd)
-                except OSError: pass
+            pump = self._pump(a, mfd)
+            code = await p.wait()
+            await self._finish(mfd, pump)
+            if a.proc is p:  # not superseded by a newer session
+                a.interactive, a.proc, a.master_fd, a.status = False, None, None, "IDLE"
+            a.note(f"[SESSION EXITED: {code}]", "33")
+            if mode == "auth" and custom_cmd is None:
+                group = [x.config.name for x in self.agents.values()
+                         if a.config.auth_group and x.config.auth_group == a.config.auth_group] or [a.config.name]
+                await asyncio.gather(*[self.verify(n) for n in group], return_exceptions=True)
         asyncio.create_task(_run())
 
-    async def health_check_all(self):
-        async def _ping(a: AgentState):
-            out = await self.run_prompt(a.config.name, "Reply with ONLY: OK", timeout=30)
-            a.auth_status = "READY" if ("ok" in out.lower() and not out.startswith("@BLOCKED")) else "NEEDS_AUTH"
-            self.persist(a)
-        await asyncio.gather(*[_ping(a) for a in self.agents.values()])
-
-    async def run_prompt(self, name: str, prompt: str, timeout: int = 180) -> str:
+    # ---------- headless prompts ----------
+    async def run_raw(self, name: str, prompt: str, timeout: int = 180, cwd: Optional[str] = None,
+                      oneshot: bool = False) -> Tuple[str, str]:
+        """Run one prompt. Returns (verdict, cleaned_output); verdict is OK|AUTH|RATE|CONTEXT|ERROR|BUSY|TIMEOUT.
+        Agents with a session_cmd use their persistent conversation unless oneshot=True (health pings, probes)."""
         a = self.get(name)
         if not a: raise ValueError(f"Unknown Goober: {name}")
-        if a.turns_used >= a.config.max_turns: self.reset_context(name, "Max turns reached; continuing.")
-        a.status = "RUNNING"
-        a.turns_used += 1
-        self.persist(a)
-        a.push_log(f"\n=== [{a.config.name} TURN {a.turns_used}] ===\n")
-        cmd = [p.format(prompt=prompt) for p in a.config.cmd]
-        mfd, sfd = pty.openpty()
-        a.master_fd = mfd
-        env = {**os.environ, "PYTHONUNBUFFERED": "1", "TERM": "xterm-256color"}
-        chunks: List[str] = []
-        try:
-            p = await asyncio.create_subprocess_exec(*cmd, stdin=sfd, stdout=sfd, stderr=sfd, cwd=self.ws_dir, env=env, close_fds=True)
-            os.close(sfd)
-            a.proc = p
-            loop = asyncio.get_running_loop()
-            async def _reader():
-                while True:
-                    try:
-                        data = await loop.run_in_executor(None, os.read, mfd, 4096)
-                        if not data: break
-                        txt = data.decode("utf-8", errors="replace")
-                        chunks.append(txt)
-                        a.push_log(txt)
-                    except OSError: break
-            rt = asyncio.create_task(_reader())
-            await asyncio.wait_for(p.wait(), timeout=timeout)
-            await rt
-            out = ANSI_RE.sub("", "".join(chunks)).strip()
-            low = out.lower()
-            if any(k in low for k in ["login", "authenticate", "api key", "unauthorized", "not logged in"]):
-                a.auth_status, a.status = "NEEDS_AUTH", "ERROR"
-                self.persist(a)
-                return f"@BLOCKED:Auth required on {a.config.name}"
-            if any(k in low for k in ["rate limit", "quota exceeded", "429", "too many requests"]):
-                a.status, a.cooldown_until = "COOLDOWN", time.time() + 900
-                self.persist(a)
-                return f"@BLOCKED:Rate limit on {a.config.name}"
-            if any(k in low for k in ["context length", "maximum context", "conversation is too long"]):
-                self.reset_context(name, "Context exhausted; rolled over.")
-                a.status = "IDLE"
-                return f"@BLOCKED:Context rolled over on {a.config.name}"
+        if a.interactive: return "BUSY", f"{a.config.name} has an interactive session open"
+        if not self.installed(a): return "ERROR", f"{a.config.cmd[0]} is not installed in the VM"
+        if not self.has_required_env(a): return "AUTH", f"{a.config.requires_env} is not set"
+        async with a.lock:
+            if a.turns_used >= a.config.max_turns: self.reset_context(name, "Max turns reached; continuing.")
+            a.status = "RUNNING"
+            a.turns_used += 1
+            self.persist(a)
+            sessioned = (a.config.session_cmd or a.config.oc_session) and not oneshot
+            a.note(f"=== [{a.config.name} TURN {a.turns_used}{' · session' if sessioned else ''}] ===", "35")
+            if sessioned:
+                turn = self._session_turn if a.config.session_cmd else self._opencode_turn
+                verdict, out = await turn(a, prompt, timeout, cwd or self.ws_dir)
+                return self._settle(a, name, verdict, out, 0 if verdict == "OK" else 1)
+            cmd, env = self.command_for(a, prompt)
+            chunks: List[bytes] = []
+            code: Optional[int] = None
+            try:
+                p, mfd = await self._spawn(a, cmd, env, cwd or self.ws_dir)
+            except Exception as e:
+                a.status, a.last_error = "ERROR", str(e)
+                a.note(f"[SPAWN ERROR] {e}", "31")
+                return "ERROR", str(e)
+            pump = self._pump(a, mfd, chunks)
+            try:
+                code = await asyncio.wait_for(p.wait(), timeout=timeout)
+            except asyncio.TimeoutError:
+                self._kill(p)
+                await p.wait()
+            finally:
+                await self._finish(mfd, pump)
+                a.proc, a.master_fd = None, None
+            out = clean_output(b"".join(chunks), prompt)
+            verdict = "TIMEOUT" if code is None else classify(code, out)
+            a.note(f"[EXIT {code} -> {verdict}]", "32" if verdict == "OK" else "31")
+            return self._settle(a, name, verdict, out, code)
+
+    def _settle(self, a: AgentState, name: str, verdict: str, out: str, code: Optional[int]) -> Tuple[str, str]:
+        """Shared bookkeeping after a turn: status, auth, cooldown, persistence."""
+        a.last_error = "" if verdict == "OK" else f"{verdict} (exit {code}): {out[-200:]}"
+        if verdict == "OK":
             a.auth_status, a.status = "READY", "IDLE"
-            self.persist(a)
-            return out
-        except Exception as e:
-            if a.proc: a.proc.kill()
+        elif verdict == "AUTH":
+            a.auth_status, a.status = "NEEDS_AUTH", "ERROR"
+        elif verdict == "RATE":
+            a.status, a.cooldown_until = "COOLDOWN", time.time() + 900
+        elif verdict == "CONTEXT":
+            self.reset_context(name, "Context exhausted; rolled over.")
+            a.status = "IDLE"
+        else:
             a.status = "ERROR"
-            self.persist(a)
-            return f"@BLOCKED:{e}"
-        finally:
-            a.proc, a.master_fd = None, None
-            try: os.close(mfd)
-            except OSError: pass
+        self.persist(a)
+        return verdict, out
+
+    async def run_prompt(self, name: str, prompt: str, timeout: int = 180, cwd: Optional[str] = None) -> str:
+        verdict, out = await self.run_raw(name, prompt, timeout, cwd)
+        if verdict == "OK": return out
+        return f"@BLOCKED:{verdict} on {name.upper()}: {out[-300:]}"
+
+    async def verify(self, name: str) -> str:
+        """Health ping one agent; flips auth_status to READY / NEEDS_AUTH."""
+        a = self.get(name)
+        if not a or a.interactive or not self.routable(a): return "SKIPPED"
+        verdict, out = await self.run_raw(name, "Reply with ONLY the word: OK", timeout=90, oneshot=True)
+        a.turns_used = max(0, a.turns_used - 1)  # health pings don't count against context
+        if verdict == "OK" and "ok" not in out.lower():
+            verdict = "ERROR"
+        if verdict in ("OK", "AUTH"):
+            a.auth_status = "READY" if verdict == "OK" else "NEEDS_AUTH"
+        elif verdict == "ERROR" and a.auth_status == "UNKNOWN":
+            a.auth_status = "NEEDS_AUTH"
+        self.persist(a)
+        a.note(f"[HEALTH] {verdict} -> {a.auth_status}", "32" if verdict == "OK" else "31")
+        return verdict
+
+    async def health_check_all(self):
+        await self.refresh_models(force=True)
+        sem = asyncio.Semaphore(3)  # don't stampede the VM / providers
+
+        async def _one(n):
+            async with sem: await self.verify(n)
+        await asyncio.gather(*[_one(n) for n in self.agents], return_exceptions=True)

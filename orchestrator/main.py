@@ -1,39 +1,51 @@
-import asyncio, json
+import asyncio, json, logging, socket
 from pathlib import Path
 from typing import Optional
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import HTMLResponse, PlainTextResponse
-from mcp.server.fastmcp import FastMCP
+import uvicorn
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
+from mcp.server.mcpserver import MCPServer
+from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel
-from sse_starlette.sse import EventSourceResponse
 from agents import AgentManager
 from db import SwarmDB
 from git_fs import WorkspaceManager
-from protocol import SwarmOrchestrator
+from protocol import MAX_STEPS, SwarmOrchestrator
 
+log = logging.getLogger("goober")
+WS_ROOT = "/home/aiuser/workspace"
 STATIC_DIR = Path(__file__).parent / "static"
-db = SwarmDB("/home/aiuser/workspace/.goober_swarm.db")
-ws_mgr = WorkspaceManager("/home/aiuser/workspace")
-agent_mgr = AgentManager("/home/aiuser/workspace", db)
+MCP_PORT = 5762
+
+db = SwarmDB(f"{WS_ROOT}/.goober_swarm.db")
+ws_mgr = WorkspaceManager(WS_ROOT)
+agent_mgr = AgentManager(WS_ROOT, db)
 swarm = SwarmOrchestrator(agent_mgr, ws_mgr, db)
 
 app = FastAPI(title="Goober Swarm Orchestrator")
-mcp = FastMCP("GooberSwarm", host="0.0.0.0", port=5762)
+
+# ---------------- MCP (SDK v2) ----------------
+mcp = MCPServer("GooberSwarm", instructions="Drive a swarm of CLI coding agents ('Goobers') inside an isolated VM.")
+
 
 @mcp.tool()
 async def submit_task(goal: str, lead_agent: str = "") -> str:
-    """Submit a coding or research goal to the Goober AI swarm."""
+    """Submit a coding or research goal to the Goober AI swarm. Returns a task id; poll get_swarm_status."""
     return f"Submitted task {await swarm.submit_task(goal, lead_agent or None)}"
+
 
 @mcp.tool()
 def get_swarm_status() -> str:
     """Return status, talents, and tasks for all Goober AI agents."""
-    return json.dumps({"active_repo": str(ws_mgr.active_repo), "agents": agent_mgr.all_states(), "tasks": swarm.tasks}, indent=2)
+    return json.dumps({"active_repo": str(ws_mgr.active_repo), "agents": agent_mgr.all_states(),
+                       "tasks": list(swarm.tasks.values())[-20:]}, indent=2)
+
 
 @mcp.tool()
 def get_conversation_log(limit: int = 30) -> str:
     """Return recent UCP-1 messages between agents."""
     return json.dumps([m.to_dict() for m in list(swarm.feed)[-limit:]], indent=2)
+
 
 @mcp.tool()
 async def message_agent(agent_name: str, message: str) -> str:
@@ -41,110 +53,271 @@ async def message_agent(agent_name: str, message: str) -> str:
     await swarm.send_direct(agent_name, message, sender="MCP_CLIENT")
     return f"Queued message to {agent_name.upper()}"
 
+
 @mcp.tool()
 def git_clone_repo(repo_url: str, branch: str = "") -> str:
-    """Clone a GitHub repository into the VM workspace."""
+    """Clone a GitHub repository into the VM workspace and make it the active repo."""
     return ws_mgr.clone_repo(repo_url, branch)
+
 
 @mcp.tool()
 def git_push_changes(commit_message: str, branch: str = "ai-goober-swarm") -> str:
     """Commit and push workspace changes to GitHub."""
     return ws_mgr.git_commit_and_push(commit_message, branch)
 
-@mcp.tool()
-async def browse_url(url: str, mode: str = "text") -> str:
-    """Render a URL in the VM's shared headless Chrome (isolated context) and return 'text' or 'html'."""
-    proc = await asyncio.create_subprocess_exec(
-        "/usr/local/bin/shared-browser", mode, url,
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
-    )
-    out, err = await asyncio.wait_for(proc.communicate(), timeout=45)
-    if proc.returncode != 0:
-        return f"Browser error: {err.decode(errors='replace').strip()}"
-    return out.decode(errors="replace")[:30000]
 
-@mcp.tool()
-async def browser_eval(url: str, js_expr: str) -> str:
-    """Open URL in the shared headless Chrome (isolated context), evaluate a JS expression, and return JSON/text."""
-    proc = await asyncio.create_subprocess_exec(
-        "/usr/local/bin/shared-browser", "eval", url, js_expr,
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+def build_mcp_app():
+    """One Starlette app serving BOTH transports: legacy SSE (/sse + /messages/) and Streamable HTTP (/mcp)."""
+    # Requests arrive through QEMU's hostfwd on 127.0.0.1, so Host is always 127.0.0.1/localhost: keep
+    # DNS-rebinding protection on instead of the host="0.0.0.0" default, which disables it.
+    sec = TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=["127.0.0.1:*", "localhost:*", "[::1]:*"],
+        allowed_origins=["http://127.0.0.1:*", "http://localhost:*", "http://[::1]:*"],
     )
-    out, err = await asyncio.wait_for(proc.communicate(), timeout=45)
-    if proc.returncode != 0:
-        return f"Browser eval error: {err.decode(errors='replace').strip()}"
-    return out.decode(errors="replace")[:30000]
+    http_app = mcp.streamable_http_app(transport_security=sec)
+    http_app.router.routes.extend(mcp.sse_app(transport_security=sec).routes)
+    return http_app
+
+
+_mcp_server: Optional[uvicorn.Server] = None
+
+
+async def serve_mcp():
+    """Run the MCP server. Bind the port ourselves (with retries) BEFORE starting uvicorn: `--reload` can briefly
+    leave the old worker on the port, and the streamable-HTTP session manager's lifespan may only start once."""
+    global _mcp_server
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    for attempt in range(60):
+        try:
+            sock.bind(("0.0.0.0", MCP_PORT)); break
+        except OSError as e:
+            if attempt == 59:
+                log.error("MCP port %d still busy, giving up: %s", MCP_PORT, e); return
+            await asyncio.sleep(1)
+    _mcp_server = uvicorn.Server(uvicorn.Config(build_mcp_app(), log_level="warning", lifespan="on"))
+    _mcp_server.install_signal_handlers = lambda: None  # the main uvicorn owns signals
+    try:
+        await _mcp_server.serve(sockets=[sock])
+    except (SystemExit, Exception):
+        log.exception("MCP server crashed")
 
 
 @app.on_event("startup")
 async def startup_event():
-    asyncio.create_task(mcp.run_sse_async())
+    asyncio.create_task(serve_mcp())
+    asyncio.create_task(agent_mgr.refresh_models(force=True))
 
+
+@app.on_event("shutdown")
+async def shutdown_event():
+    if _mcp_server: _mcp_server.should_exit = True
+    for a in agent_mgr.agents.values():
+        agent_mgr._kill(a.proc)
+        agent_mgr.close_session(a)
+
+
+# ---------------- HTTP API ----------------
 class TaskReq(BaseModel): goal: str; lead_agent: Optional[str] = None
 class DirectMsgReq(BaseModel): agent_name: str; message: str
-class StdinReq(BaseModel): text: str
+class TextReq(BaseModel): text: str
+class EnvKeyReq(BaseModel): key: str; value: str
+class RelayReq(BaseModel): agent_name: str; url: str
 class GitCloneReq(BaseModel): repo_url: str; branch: str = ""
 class GitPushReq(BaseModel): commit_message: str; branch: str = "ai-goober-swarm"
+
+
+def _agent_or_404(name: str):
+    a = agent_mgr.get(name)
+    if not a: raise HTTPException(404, f"Unknown Goober: {name}")
+    return a
+
 
 @app.get("/", response_class=HTMLResponse)
 async def index(): return (STATIC_DIR / "index.html").read_text(encoding="utf-8")
 
+
 @app.get("/llms.txt", response_class=PlainTextResponse)
 async def llms_txt():
-    u = "http" + "://127.0.0.1"
-    return f"# Goober Swarm\nMCP SSE: {u}:5762/sse\nHTTP API: {u}:5700\nTools: submit_task, get_swarm_status, get_conversation_log, message_agent, git_clone_repo, git_push_changes\n"
+    u = "http://127.0.0.1"
+    return (f"# Goober Swarm\nMCP Streamable HTTP: {u}:{MCP_PORT}/mcp\nMCP SSE: {u}:{MCP_PORT}/sse\nHTTP API: {u}:5700\n"
+            "Tools: submit_task, get_swarm_status, get_conversation_log, message_agent, git_clone_repo, git_push_changes\n")
+
 
 @app.get("/api/status")
 async def api_status():
-    return {"active_repo": str(ws_mgr.active_repo), "git_status": ws_mgr.git_status(), "agents": agent_mgr.all_states(), "tasks": list(swarm.tasks.values()), "feed": [m.to_dict() for m in list(swarm.feed)[-100:]]}
+    return {"active_repo": str(ws_mgr.active_repo), "git_status": ws_mgr.git_status(), "agents": agent_mgr.all_states(),
+            "tasks": list(swarm.tasks.values())[-30:], "feed": [m.to_dict() for m in list(swarm.feed)[-300:]],
+            "max_steps": MAX_STEPS, "enabled": swarm.enabled,
+            "env": agent_mgr.env_summary()}
+
 
 @app.post("/api/tasks")
-async def api_submit_task(req: TaskReq): return {"task_id": await swarm.submit_task(req.goal, req.lead_agent)}
+async def api_submit_task(req: TaskReq):
+    try: return {"task_id": await swarm.submit_task(req.goal, req.lead_agent)}
+    except ValueError as e: raise HTTPException(400, str(e))
+
+
+@app.post("/api/tasks/{tid}/message")
+async def api_task_message(tid: str, req: TextReq):
+    try: return {"task_id": await swarm.continue_task(tid, req.text)}
+    except ValueError as e: raise HTTPException(404, str(e))
+
+
+class TopicReq(BaseModel): topic: str = ""
+class OnReq(BaseModel): on: bool
+
+
+@app.post("/api/tasks/demo")
+async def api_task_demo(req: TopicReq): return {"task_id": await swarm.submit_demo(req.topic.strip())}
+
+
+@app.post("/api/tasks/chat")
+async def api_task_chat(req: TopicReq):
+    try: return {"task_id": await swarm.submit_chat(req.topic.strip())}
+    except ValueError as e: raise HTTPException(409, str(e))
+
+
+@app.post("/api/swarm")
+async def api_swarm_toggle(req: OnReq): swarm.set_enabled(req.on); return {"enabled": swarm.enabled}
+
+
+@app.post("/api/tasks/{tid}/toggle")
+async def api_task_toggle(tid: str):
+    try: return {"status": await swarm.toggle_task(tid)}
+    except ValueError as e: raise HTTPException(404, str(e))
+
+
+@app.get("/view/{path:path}")
+async def view_file(path: str):
+    """Serve workspace files (e.g. demo pages the swarm built) for viewing in the browser."""
+    try: target = ws_mgr._safe_path(path)
+    except Exception: raise HTTPException(404)
+    if ".git" in target.parts: raise HTTPException(404)  # remotes/credentials live there
+    if target.is_dir(): target = target / "index.html"
+    if not target.is_file(): raise HTTPException(404)
+    return FileResponse(target, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/tasks/{tid}/cancel")
+async def api_task_cancel(tid: str):
+    if tid not in swarm.tasks: raise HTTPException(404, f"Unknown task: {tid}")
+    return {"ok": swarm.cancel_task(tid)}
+
 
 @app.post("/api/message")
-async def api_direct_message(req: DirectMsgReq): await swarm.send_direct(req.agent_name, req.message); return {"ok": True}
+async def api_direct_message(req: DirectMsgReq):
+    try: await swarm.send_direct(req.agent_name, req.message)
+    except ValueError as e: raise HTTPException(400, str(e))
+    return {"ok": True}
+
 
 @app.post("/api/probe")
 async def api_probe(): asyncio.create_task(swarm.probe_talents()); return {"ok": True}
 
+
 @app.post("/api/health-check")
 async def api_hc(): asyncio.create_task(agent_mgr.health_check_all()); return {"ok": True}
 
-@app.post("/api/agents/{name}/auth")
-async def api_auth(name: str):
-    if not agent_mgr.get(name): raise HTTPException(404)
-    await agent_mgr.start_interactive_auth(name); return {"ok": True}
 
-@app.post("/api/git/auth")
-async def api_git_auth():
-    await agent_mgr.start_interactive_auth("DERP", custom_cmd=["gh", "auth", "login", "-p", "https", "-w"]); return {"ok": True}
+@app.post("/api/agents/{name}/health")
+async def api_agent_health(name: str):
+    _agent_or_404(name); asyncio.create_task(agent_mgr.verify(name)); return {"ok": True}
 
-@app.post("/api/agents/{name}/stdin")
-async def api_stdin(name: str, req: StdinReq):
-    if not agent_mgr.send_stdin(name, req.text): raise HTTPException(400)
+
+@app.post("/api/env")
+async def api_save_env(req: EnvKeyReq):
+    try: agent_mgr.save_env_key(req.key, req.value)
+    except ValueError as e: raise HTTPException(400, str(e))
     return {"ok": True}
+
+
+@app.post("/api/oauth-relay")
+async def api_oauth_relay(req: RelayReq):
+    _agent_or_404(req.agent_name)
+    return {"output": await agent_mgr.relay_localhost_url(req.agent_name, req.url)}
+
+
+@app.post("/api/agents/{name}/interactive/{mode}")
+async def api_interactive(name: str, mode: str):
+    _agent_or_404(name)
+    try: await agent_mgr.start_interactive(name, mode=mode)
+    except (ValueError, RuntimeError) as e: raise HTTPException(409, str(e))
+    return {"ok": True}
+
+
+@app.post("/api/agents/{name}/input")
+async def api_input(name: str, req: TextReq):
+    """Smart paste: API keys -> .env, http://localhost callbacks -> relayed in-VM, anything else typed + Enter."""
+    _agent_or_404(name)
+    try: return {"output": await agent_mgr.submit_input(name, req.text)}
+    except (ValueError, RuntimeError) as e: raise HTTPException(409, str(e))
+
+
+@app.post("/api/agents/{name}/kill")
+async def api_kill(name: str): _agent_or_404(name); return {"ok": agent_mgr.kill(name)}
+
 
 @app.post("/api/agents/{name}/reset")
 async def api_reset(name: str):
-    agent_mgr.reset_context(name, "Manual reset."); return {"ok": True}
+    _agent_or_404(name); agent_mgr.reset_context(name, "Manual reset."); return {"ok": True}
+
+
+@app.post("/api/git/auth")
+async def api_git_auth():
+    try: await agent_mgr.start_interactive("DERP", mode="auth", custom_cmd=["gh", "auth", "login", "-h", "github.com", "-p", "https", "-w"])
+    except RuntimeError as e: raise HTTPException(409, str(e))
+    return {"ok": True, "terminal": "DERP"}
+
 
 @app.post("/api/git/clone")
-async def api_clone(req: GitCloneReq): return {"output": ws_mgr.clone_repo(req.repo_url, req.branch)}
+async def api_clone(req: GitCloneReq): return {"output": await asyncio.to_thread(ws_mgr.clone_repo, req.repo_url, req.branch)}
+
 
 @app.post("/api/git/push")
-async def api_push(req: GitPushReq): return {"output": ws_mgr.git_commit_and_push(req.commit_message, req.branch)}
+async def api_push(req: GitPushReq):
+    return {"output": await asyncio.to_thread(ws_mgr.git_commit_and_push, req.commit_message, req.branch)}
 
-@app.get("/api/logs/{name}/stream")
-async def stream_logs(name: str):
+
+# ---------------- Bidirectional terminal ----------------
+@app.websocket("/ws/terminal/{name}")
+async def ws_terminal(ws: WebSocket, name: str):
     a = agent_mgr.get(name)
-    if not a: raise HTTPException(404)
-    q: asyncio.Queue = asyncio.Queue(maxsize=200)
+    if not a:
+        await ws.close(code=1008); return
+    await ws.accept()
+    q: asyncio.Queue = asyncio.Queue(maxsize=1000)
+    backlog = b"".join(a.buf)  # snapshot + subscribe with no await in between: no chunk lost or duplicated
     a.subs.append(q)
-    async def gen():
+
+    async def sender():
         try:
-            if a.buf: yield {"data": json.dumps({"chunk": "".join(a.buf)})}
-            while True: yield {"data": json.dumps({"chunk": await q.get()})}
-        except asyncio.CancelledError: pass
-        finally:
-            if q in a.subs: a.subs.remove(q)
-    return EventSourceResponse(gen())
+            if backlog: await ws.send_bytes(backlog)
+            while True: await ws.send_bytes(await q.get())
+        except Exception:
+            pass
+
+    send_task = asyncio.create_task(sender())
+    try:
+        while True:
+            msg = await ws.receive()
+            if msg["type"] == "websocket.disconnect": break
+            if msg.get("bytes"):
+                agent_mgr.write_pty(name, msg["bytes"])
+            elif msg.get("text"):
+                txt = msg["text"]
+                if txt.startswith("{"):
+                    try:
+                        ctl = json.loads(txt)
+                        if "resize" in ctl:
+                            agent_mgr.resize_pty(name, int(ctl["resize"]["rows"]), int(ctl["resize"]["cols"]))
+                        continue
+                    except (ValueError, KeyError, TypeError):
+                        pass
+                agent_mgr.write_pty(name, txt.encode("utf-8"))
+    except WebSocketDisconnect:
+        pass
+    finally:
+        send_task.cancel()
+        if q in a.subs: a.subs.remove(q)

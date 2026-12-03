@@ -85,12 +85,33 @@ sudo systemctl enable chrome-cdp-proxy.service
 echo "==> [STEP 5/9] Installing Python uv & Orchestrator Python Dependencies"
 UV_HOST="astral.sh"
 curl -LsSf "https://${UV_HOST}/uv/install.sh" | sudo env UV_INSTALL_DIR="/usr/local/bin" sh
-sudo pip3 install --break-system-packages fastapi "uvicorn[standard]" mcp sse-starlette pydantic python-dotenv
+sudo pip3 install --break-system-packages --ignore-installed fastapi "uvicorn[standard]" mcp sse-starlette pydantic python-dotenv
 
 echo "==> [STEP 6/9] Installing Free AI CLIs Globally"
-sudo npm install -g @google/gemini-cli @qwen-code/qwen-code @openai/codex opencode-ai || true
-sudo uv tool install --python 3.12 kimi-cli || true
-sudo ln -sf /root/.local/bin/kimi /usr/local/bin/kimi || true
+# One package per npm call so a single failure doesn't skip the rest.
+# opencode-ai provides the `opencode` launcher; @xai-official/grok is xAI's Grok Build (published by xai-security).
+for pkg in @openai/codex opencode-ai @github/copilot @kilocode/cli @xai-official/grok; do
+  sudo npm install -g "$pkg" || echo "[!] npm install $pkg failed"
+done
+# Mistral Vibe (Python): shared, world-readable tool dir so aiuser can run it (not root's ~/.local)
+sudo env UV_TOOL_DIR=/opt/uv-tools UV_TOOL_BIN_DIR=/usr/local/bin UV_PYTHON_INSTALL_DIR=/opt/uv-python \
+  uv tool install --python 3.12 mistral-vibe || echo "[!] mistral-vibe install failed"
+sudo chmod -R a+rX /opt/uv-tools; [ -d /opt/uv-python ] && sudo chmod -R a+rX /opt/uv-python
+# Atlassian CLI (Rovo Dev lives under `acli rovodev`): official static Linux binary
+curl -fsSLo /tmp/acli "https://acli.atlassian.com/linux/latest/acli_linux_amd64/acli" \
+  && sudo install -o root -g root -m 0755 /tmp/acli /usr/local/bin/acli && rm -f /tmp/acli \
+  || echo "[!] acli install failed"
+for bin in codex opencode copilot kilo grok vibe acli; do
+  command -v "$bin" >/dev/null || echo "[!] MISSING CLI: $bin"
+done
+
+# Antigravity CLI (agy), Google's successor to the deprecated Gemini CLI. Installed as aiuser into
+# ~/.local/bin (already on the orchestrator's PATH) so its background self-updater can write to it.
+# The installer verifies the binary's sha512 against Google's manifest. agy keeps its state in ~/.gemini/.
+sudo -u aiuser -H bash -c 'curl -fsSL https://antigravity.google/cli/install.sh | bash' || echo "[!] agy install failed"
+# Kiro CLI (ex Amazon Q Developer): self-updating, installs per-user into ~/.local/bin
+sudo -u aiuser -H bash -c 'curl -fsSL https://cli.kiro.dev/install | bash' || echo "[!] kiro-cli install failed"
+for bin in agy kiro-cli; do sudo -u aiuser -H test -x "/home/aiuser/.local/bin/$bin" || echo "[!] MISSING CLI: $bin"; done
 
 echo "==> [STEP 7/9] Preparing Workspace & Mounting Host Orchestrator via VirtFS 9p"
 mkdir -p /home/aiuser/workspace /home/aiuser/.chrome-shared
@@ -133,21 +154,11 @@ INNER_EOF
 sudo chmod +x /usr/local/bin/shared-browser
 
 # Pre-register chrome-devtools-mcp (connected to shared 127.0.0.1:9222 Chrome) for all AI CLIs
-mkdir -p /home/aiuser/.gemini /home/aiuser/.qwen /home/aiuser/.codex /home/aiuser/.config/opencode /home/aiuser/.kimi
+mkdir -p /home/aiuser/.codex /home/aiuser/.config/opencode
 
-cat << 'INNER_EOF' > /home/aiuser/.gemini/settings.json
-{
-  "mcpServers": {
-    "chrome": {
-      "command": "chrome-devtools-mcp",
-      "args": ["--browserUrl", "http://127.0.0.1:9222"]
-    }
-  }
-}
-INNER_EOF
-
-cp /home/aiuser/.gemini/settings.json /home/aiuser/.qwen/settings.json
-cp /home/aiuser/.gemini/settings.json /home/aiuser/.kimi/mcp.json
+# agy (DERP) manages its own MCP config (~/.gemini/config/mcp_config.json)
+sudo -u aiuser -H /home/aiuser/.local/bin/agy mcp add chrome -- chrome-devtools-mcp --browserUrl http://127.0.0.1:9222 \
+  || echo "[!] agy mcp add chrome failed"
 
 cat << 'INNER_EOF' > /home/aiuser/.codex/config.toml
 [mcp_servers.chrome]
@@ -157,7 +168,7 @@ INNER_EOF
 
 cat << 'INNER_EOF' > /home/aiuser/.config/opencode/opencode.json
 {
-  "$schema": "https://opencode.ai",
+  "$schema": "https://opencode.ai/config.json",
   "mcp": {
     "chrome": {
       "type": "local",
@@ -188,7 +199,9 @@ Environment="HOME=/home/aiuser"
 Environment="PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true"
 Environment="PUPPETEER_EXECUTABLE_PATH=/usr/bin/google-chrome-stable"
 Environment="CHROME_DEBUG_URL=http://127.0.0.1:9222"
-ExecStart=/usr/bin/python3 -m uvicorn main:app --host 0.0.0.0 --port 5700 --reload
+# 9p mounts don't deliver inotify events for host-side edits: poll so --reload sees them.
+Environment="WATCHFILES_FORCE_POLLING=true"
+ExecStart=/usr/bin/python3 -m uvicorn main:app --host 0.0.0.0 --port 5700 --reload --timeout-graceful-shutdown 1
 Restart=always
 RestartSec=3
 
