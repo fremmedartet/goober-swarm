@@ -111,6 +111,10 @@
     .sb { flex-wrap:wrap; } .sb .txt { flex-basis:100%; white-space:normal; padding-left:20px; }
     .row { flex-wrap:wrap; }
   }
+  a.q { display:inline-grid; place-items:center; width:16px; height:16px; border-radius:50%; border:1px solid #484f58;
+        color:#8b949e; font:bold 10px system-ui, sans-serif; text-decoration:none; vertical-align:middle; flex-shrink:0; }
+  a.q:hover { color:#e6edf3; border-color:#58a6ff; background:#1f6feb33; }
+  a.docs { color:#58a6ff; text-decoration:none; font-size:12px; }
   #toast { position:fixed; bottom:14px; left:50%; transform:translateX(-50%); background:#1f6feb; padding:6px 12px; border-radius:6px; display:none; z-index:9; }
 </style>
 </head>
@@ -118,11 +122,13 @@
 <header>
   <strong style="color:#58a6ff">GOOBER SWARM // UCP-1</strong>
   <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
-    <span class="badge hide-sm">MCP :5762/mcp + /sse</span>
+    <a class="docs" href="https://sloev.github.io/goober-swarm/docs/" target="_blank" title="Documentation">📖 Docs</a>
+    <span class="badge hide-sm">MCP :5762/mcp + /sse <a class="q" data-doc="mcp.html"></a></span>
     <button class="sec hide-sm" onclick="copyCfg()">Copy MCP JSON</button>
     <button class="sec hide-sm" onclick="copyPrm()">Copy AI Prompt</button>
     <span class="badge hide-sm" id="repo">Repo: …</span>
     <span class="badge" id="readyc"></span>
+    <a class="q" data-doc="concepts.html#swarm-switch"></a>
     <button id="power" class="on" onclick="togglePower()" title="Global on/off: OFF stops every running turn and holds all queued work">⏻ SWARM ON</button>
   </div>
 </header>
@@ -138,13 +144,14 @@
       onkeydown="if(event.key==='Enter'&&(event.ctrlKey||event.metaKey)){event.preventDefault();newTask();}"></textarea>
     <div class="r">
       <select id="lead" title="Lead Goober (does the work, delegates independent parts)"><option value="">Auto lead</option></select>
-      <button onclick="newTask()">🚀 Start task</button>
+      <button onclick="newTask()">🚀 Start task</button> <a class="q" data-doc="webapp.html#new-task"></a>
       <span class="grow"></span>
       <button class="sec" onclick="newDemo()" title="The swarm builds an animated web page in parallel (text in the box = theme)">🎨 Demo task</button>
       <button class="sec" onclick="newChat()" title="Goobers from different providers chat endlessly (text in the box = topic)">🗣 Conversation</button>
+      <a class="q" data-doc="webapp.html#demo-conversation"></a>
     </div>
   </div>
-  <div class="filters" id="filters"></div>
+  <div style="display:flex;gap:6px;align-items:center"><div class="filters" id="filters"></div><a class="q" data-doc="webapp.html#task-cards"></a></div>
   <div id="taskbox"></div>
 </div></div>
 
@@ -154,13 +161,14 @@
   <div class="chatbar">
     <textarea id="chatin" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();chatSend();}"></textarea>
     <button onclick="chatSend()">Send</button>
+    <a class="q" data-doc="webapp.html#messaging" style="align-self:center"></a>
   </div>
 </div>
 
 <div class="pane" id="pane-terms">
 
 <div class="controls">
-  <div class="box"><h4>Swarm</h4>
+  <div class="box"><h4>Swarm <a class="q" data-doc="webapp.html#swarm-buttons"></a></h4>
     <div class="row">
       <select id="dma"></select><input id="dmi" placeholder="Direct message…" onkeydown="if(event.key==='Enter')dm()" />
       <button class="sec" onclick="dm()">DM</button>
@@ -168,7 +176,7 @@
       <button class="sec" onclick="api('/api/probe',{}, 'Probing talents')">Probe Talents</button>
     </div>
   </div>
-  <div class="box"><h4>Keys &amp; models (stored in VM ~/.config/goober/.env)</h4>
+  <div class="box"><h4>Keys &amp; models (stored in VM ~/.config/goober/.env) <a class="q" data-doc="configuration.html#keys"></a></h4>
     <div class="row">
       <select id="envk">
         <option>OPENROUTER_API_KEY</option><option>GROQ_API_KEY</option><option>MISTRAL_API_KEY</option><option>XAI_API_KEY</option><option>OPENAI_API_KEY</option>
@@ -178,7 +186,7 @@
     </div>
     <div id="envlist" style="color:#8b949e;font-size:10px;word-break:break-all"></div>
   </div>
-  <div class="box"><h4>Git</h4>
+  <div class="box"><h4>Git <a class="q" data-doc="webapp.html#git"></a></h4>
     <div class="row">
       <input id="gurl" placeholder="Repo URL…" /><button class="sec" onclick="git('/api/git/clone',{repo_url:v('gurl')})">Clone</button>
       <button class="warn" onclick="api('/api/git/auth',{}, 'gh login running in DERP terminal')">GitHub Login</button>
@@ -199,6 +207,11 @@ const $ = id => document.getElementById(id);
 const v = id => $(id).value.trim();
 const esc = s => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 const terms = {};
+const DOCS = 'https://sloev.github.io/goober-swarm/docs/';
+const q = (doc, title) => `<a class="q" href="${DOCS}${doc}" target="_blank" rel="noopener" title="${title || 'Open the docs'}" onclick="event.stopPropagation()">?</a>`;
+document.querySelectorAll('a.q[data-doc]').forEach(a => {
+  a.href = DOCS + a.dataset.doc; a.target = '_blank'; a.rel = 'noopener'; a.textContent = '?'; a.title = 'Open the docs';
+});
 const MCP_URL = 'http://127.0.0.1:5762';
 
 async function copyText(text, msg) {
@@ -266,7 +279,9 @@ function makeCard(a) {
         <button class="mini sec" title="Interactive bash in the workspace" onclick="api('/api/agents/${n}/interactive/shell',{})">Shell</button>
         <button class="mini" title="Send 'Reply OK' and update READY/NEEDS_AUTH" onclick="api('/api/agents/${n}/health',{},'Health ping ${n}')">Ping</button>
         <button class="mini bad" title="Kill the running process" onclick="api('/api/agents/${n}/kill',{})">Kill</button>
-        <button class="mini sec" title="Reset context counter" onclick="api('/api/agents/${n}/reset',{})">Reset</button>
+        <button class="mini sec" title="Forget its conversation and reset the turn counter" onclick="api('/api/agents/${n}/reset',{})">Reset</button>
+        ${q('webapp.html#terminal-buttons', 'What these buttons do')}
+        ${q('goobers.html#' + n.toLowerCase(), 'About ' + n + ' and how to sign it in')}
       </span>
     </div>
     <div class="sub" id="tl-${n}"></div>
@@ -398,13 +413,14 @@ function taskCard(t, d, full) {
       <span class="meta">${chat ? `${(t.participants || []).map(x => who(x)).join(' ')} · ${t.steps} messages` : `lead ${who(t.lead)} · ${t.steps} turns${subs.length ? ` · ${nd}/${subs.length} subtasks` : ''}`} · ${dur}</span>
       ${t.view ? `<a class="view" href="/view/${t.view}" target="_blank" onclick="event.stopPropagation()" title="Open what the swarm built">▶ Open</a>` : ''}
       <span class="acts">
+        ${full ? q('webapp.html#task-controls', 'Task controls') : ''}
         ${live || chat ? `<button class="mini ${run ? 'warn' : ''}" onclick="toggleTask('${t.id}', event)" title="Task on/off">${run ? '⏸ Off' : '▶ On'}</button>` : ''}
         ${live ? `<button class="mini bad" onclick="cancelTask('${t.id}', event)">Cancel</button>` : ''}
       </span>
     </div>
     <div class="prog"><div style="width:${chat ? (run ? 100 : 0) : (run ? Math.max(pct, 4) : pct)}%"></div></div>
     ${run && act.length ? `<div class="meta working">${act.map(x => who(x)).join(' ')} ${act.length > 1 ? 'are' : 'is'} working${!d.enabled ? ' (swarm is OFF)' : '…'}</div>` : ''}
-    ${(live || full) && subs.length ? `<div class="subs">${subs.map(s => `<div class="sb">
+    ${(live || full) && subs.length ? `<div class="subs">${full ? `<div class="meta">Subtasks ${q('concepts.html#subtasks')}</div>` : ''}${subs.map(s => `<div class="sb">
         <span class="ic" style="color:${SUB_COL[s.status]}" title="${s.status}">${SUB_IC[s.status] || '?'}</span>
         <span class="who">${who(s.from)} → ${who(s.to)}</span>
         <span class="txt" title="${esc(s.msg)}${s.result ? '\n\n→ ' + esc(s.result) : ''}">${esc(s.msg)}${s.result ? ' <i>→ ' + esc(s.result) + '</i>' : ''}</span>

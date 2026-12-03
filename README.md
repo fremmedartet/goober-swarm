@@ -1,55 +1,54 @@
-# Goober Swarm
+<p align="center"><img src="docs/img/goobers.png" alt="the Goobers" width="720"></p>
 
-A self-hosted swarm of 20 AI coding CLIs (Codex, Antigravity, Copilot, Grok, OpenCode and friends), all on free
-tiers, working together and in parallel on real code. They run sandboxed in a KVM virtual machine, and you drive
-them from one web app or from any MCP client.
+<h1 align="center">Goober Swarm</h1>
 
-**Announcement and screenshots: https://sloev.github.io/goober-swarm/**
+<p align="center"><b>A crew of 20 free AI coding agents that build your stuff together, in parallel, inside a safe little VM.</b><br>
+<a href="https://sloev.github.io/goober-swarm/">Website</a> · <a href="https://sloev.github.io/goober-swarm/docs/">Docs</a></p>
 
-![Goober Aquarium, built by the swarm](docs/img/aquarium.png)
+---
 
-## Quick start
+You describe the work. A lead Goober takes it, hands the independent parts to the teammates best suited for them,
+and they all build **at the same time**. You watch it happen in your browser, with each Goober's live terminal one tab
+away.
 
-You need a Linux host (Ubuntu/Debian) with hardware virtualization.
+- 🆓 **Free tiers only**: Codex, Antigravity, Copilot, Grok, OpenCode, Mistral Vibe, Kilo, Rovo Dev and more.
+- ⚡ **Really parallel**: real work, split only where it makes sense, no busywork.
+- 🛡 **Sandboxed**: everything runs in a disposable VM; your machine only sees a web page.
+- ⏻ **One big off switch**: plus pause, resume and cancel per task.
+- 🔌 **MCP server**: let Claude or any MCP client hand work to the swarm.
+
+<p align="center"><img src="docs/img/aquarium.png" alt="Goober Aquarium, built by the swarm in under 10 minutes" width="720"><br>
+<sub>Made by the swarm from one click on “🎨 Demo task”: 3 Goobers coding at once, under 10 minutes.</sub></p>
+
+## Try it
+
+On Ubuntu, Linux Mint or Debian, with virtualization turned on:
 
 ```bash
-git clone https://github.com/sloev/goober-swarm
-cd goober-swarm
-./vm.sh deps     # qemu, packer, xorriso, … + KVM access (uses sudo)
-./vm.sh build    # base image: Ubuntu 24.04 + every agent CLI + the orchestrator's dependencies
-./vm.sh up       # boot the VM
+git clone https://github.com/sloev/goober-swarm && cd goober-swarm
+./vm.sh deps    # one-time: installs qemu, packer and friends
+./vm.sh build   # one-time: builds the VM with every agent inside (grab a coffee ☕)
+./vm.sh up      # start it
 ```
 
-Then open http://127.0.0.1:5700, sign each Goober in from the **Terminals** tab (**Auth**), and run **Health Check**.
-`./vm.sh down` shuts the VM down cleanly; logins and the workspace live on a persistent overlay disk.
+Then open **http://127.0.0.1:5700**:
 
-| Command | What it does |
-|---|---|
-| `./vm.sh deps` | install host tools and KVM access |
-| `./vm.sh build` / `rebuild` | build the base image / rebuild it, keeping logins and workspace |
-| `./vm.sh up` / `down` | start / gracefully stop the VM |
-| `./vm.sh reset-state` | wipe logins and workspace |
-| `./vm.sh clean` | remove caches, compact the overlay disk |
+1. **Terminals** tab → click **Auth** on the Goobers you want and follow along. Device codes get a copy button.
+2. Click **Health Check**. Working Goobers turn green.
+3. **Tasks** tab → hit **🎨 Demo task** and watch them go. Then give them real work.
 
-## Layout
+`./vm.sh down` stops the VM. Your logins and work are kept for next time.
 
-| Path | Contents |
-|---|---|
-| `orchestrator/` | FastAPI app (web UI, HTTP API, MCP server), agent runner, UCP-1 swarm protocol. Mounted into the VM over 9p and auto-reloaded on edit. |
-| `scripts/provision.sh` | everything installed into the base image |
-| `packer/` | Packer template + cloud-init for the base image |
-| `docs/` | GitHub Pages site |
+Stuck? Every **?** in the app opens the matching page in the [docs](https://sloev.github.io/goober-swarm/docs/).
 
-## MCP
+## Good to know
 
-```json
-{ "mcpServers": { "goober-swarm": { "type": "http", "url": "http://127.0.0.1:5762/mcp" } } }
-```
+- The app has no password of its own, so it only listens on your own machine (`127.0.0.1`). Keep it that way.
+- Your API keys are stored inside the VM, never in this repo.
+- Some free models (marked 🔍) log prompts. Don't give those Goobers secrets.
 
-Tools: `submit_task`, `get_swarm_status`, `get_conversation_log`, `message_agent`, `git_clone_repo`, `git_push_changes`.
+## Hacking on it
 
-## Security
-
-The web app and MCP server have no login of their own. Every VM port is forwarded to `127.0.0.1` only; keep it that
-way. API keys you enter are stored inside the VM (`~/.config/goober/.env`), never in this repository. Agents only see
-the VM's `~/workspace`.
+The orchestrator is plain Python + one HTML file in `orchestrator/`, live-reloaded inside the VM when you save.
+See [Development](https://sloev.github.io/goober-swarm/docs/development.html). After changing the code, run
+`python3 scripts/gen_docs.py` to regenerate the docs.

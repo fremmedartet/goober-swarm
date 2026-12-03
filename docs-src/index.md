@@ -1,0 +1,43 @@
+Goober Swarm runs {{n_goobers}} AI coding command-line tools ("Goobers") side by side in a disposable KVM virtual
+machine. You give it real work; a lead Goober does it, handing genuinely independent parts to teammates whose talents
+fit, and those parts are built **in parallel**. Everything is free-tier: providers without a free tier aren't included.
+
+> Looking for the friendly tour? See the [project page](../index.html). These docs are the manual.
+
+## Install {#install}
+
+You need a Linux host (Ubuntu/Debian) with hardware virtualization.
+
+```bash
+git clone https://github.com/sloev/goober-swarm
+cd goober-swarm
+./vm.sh deps     # host tools + KVM access (sudo)
+./vm.sh build    # base image with every CLI (takes a while)
+./vm.sh up       # boot the VM
+```
+
+Open **http://127.0.0.1:5700**. Then:
+
+1. Go to the **Terminals** tab and click **Auth** on the Goobers you want ([details](webapp.html#auth)).
+2. Click **Health Check**: working Goobers turn `[READY]`.
+3. On the **Tasks** tab, try a **🎨 Demo task**, then give the swarm real work.
+
+## vm.sh commands {#vm-commands}
+
+{{vm_commands}}
+
+Logins, keys and the workspace live on a persistent overlay disk (`images/session-overlay.qcow2`), so they survive
+`down`/`up` and `rebuild`.
+
+## What the base image contains {#base-image}
+
+Built by `scripts/provision.sh`:
+
+{{build_steps}}
+
+## Where to go next {#next}
+
+- [How the swarm works](concepts.html): leads, parallel parts, subtasks, on/off.
+- [The web app](webapp.html): every button explained.
+- [The Goobers](goobers.html): who's who, and how to sign each one in.
+- [MCP server](mcp.html): drive the swarm from Claude or any MCP client.

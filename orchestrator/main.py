@@ -135,11 +135,14 @@ def _agent_or_404(name: str):
 
 
 @app.get("/", response_class=HTMLResponse)
-async def index(): return (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+async def index():
+    """The web app (single page)."""
+    return (STATIC_DIR / "index.html").read_text(encoding="utf-8")
 
 
 @app.get("/llms.txt", response_class=PlainTextResponse)
 async def llms_txt():
+    """Plain-text pointers for AI clients: MCP and HTTP endpoints."""
     u = "http://127.0.0.1"
     return (f"# Goober Swarm\nMCP Streamable HTTP: {u}:{MCP_PORT}/mcp\nMCP SSE: {u}:{MCP_PORT}/sse\nHTTP API: {u}:5700\n"
             "Tools: submit_task, get_swarm_status, get_conversation_log, message_agent, git_clone_repo, git_push_changes\n")
@@ -147,6 +150,7 @@ async def llms_txt():
 
 @app.get("/api/status")
 async def api_status():
+    """Everything the web app shows: agents, tasks, recent feed, saved keys (masked), swarm on/off, git status."""
     return {"active_repo": str(ws_mgr.active_repo), "git_status": ws_mgr.git_status(), "agents": agent_mgr.all_states(),
             "tasks": list(swarm.tasks.values())[-30:], "feed": [m.to_dict() for m in list(swarm.feed)[-300:]],
             "max_steps": MAX_STEPS, "enabled": swarm.enabled,
@@ -155,12 +159,14 @@ async def api_status():
 
 @app.post("/api/tasks")
 async def api_submit_task(req: TaskReq):
+    """Start a work task. The lead is `lead_agent`, or the best ready Goober when empty. Returns the task id."""
     try: return {"task_id": await swarm.submit_task(req.goal, req.lead_agent)}
     except ValueError as e: raise HTTPException(400, str(e))
 
 
 @app.post("/api/tasks/{tid}/message")
 async def api_task_message(tid: str, req: TextReq):
+    """Send a follow-up into a task's thread. Goes to the lead (or into a conversation); reopens a finished task."""
     try: return {"task_id": await swarm.continue_task(tid, req.text)}
     except ValueError as e: raise HTTPException(404, str(e))
 
@@ -170,21 +176,28 @@ class OnReq(BaseModel): on: bool
 
 
 @app.post("/api/tasks/demo")
-async def api_task_demo(req: TopicReq): return {"task_id": await swarm.submit_demo(req.topic.strip())}
+async def api_task_demo(req: TopicReq):
+    """Start a demo task: the swarm builds an animated web page in parallel. `topic` sets the theme."""
+    return {"task_id": await swarm.submit_demo(req.topic.strip())}
 
 
 @app.post("/api/tasks/chat")
 async def api_task_chat(req: TopicReq):
+    """Start an endless conversation between Goobers from different providers. `topic` is optional."""
     try: return {"task_id": await swarm.submit_chat(req.topic.strip())}
     except ValueError as e: raise HTTPException(409, str(e))
 
 
 @app.post("/api/swarm")
-async def api_swarm_toggle(req: OnReq): swarm.set_enabled(req.on); return {"enabled": swarm.enabled}
+async def api_swarm_toggle(req: OnReq):
+    """Global on/off. Off stops every running turn and holds all queued work; on resumes it."""
+    swarm.set_enabled(req.on)
+    return {"enabled": swarm.enabled}
 
 
 @app.post("/api/tasks/{tid}/toggle")
 async def api_task_toggle(tid: str):
+    """Per-task on/off: pause (stops its running turns, parks its messages) or resume. Returns the new status."""
     try: return {"status": await swarm.toggle_task(tid)}
     except ValueError as e: raise HTTPException(404, str(e))
 
@@ -202,32 +215,42 @@ async def view_file(path: str):
 
 @app.post("/api/tasks/{tid}/cancel")
 async def api_task_cancel(tid: str):
+    """Cancel a running or paused task and stop its in-flight turns."""
     if tid not in swarm.tasks: raise HTTPException(404, f"Unknown task: {tid}")
     return {"ok": swarm.cancel_task(tid)}
 
 
 @app.post("/api/message")
 async def api_direct_message(req: DirectMsgReq):
+    """Send a message straight to one Goober, outside any task."""
     try: await swarm.send_direct(req.agent_name, req.message)
     except ValueError as e: raise HTTPException(400, str(e))
     return {"ok": True}
 
 
 @app.post("/api/probe")
-async def api_probe(): asyncio.create_task(swarm.probe_talents()); return {"ok": True}
+async def api_probe():
+    """Ask every ready Goober for its strengths and store them as its talents (used for delegation)."""
+    asyncio.create_task(swarm.probe_talents())
+    return {"ok": True}
 
 
 @app.post("/api/health-check")
-async def api_hc(): asyncio.create_task(agent_mgr.health_check_all()); return {"ok": True}
+async def api_hc():
+    """Health-ping every installed Goober; flips each to READY or NEEDS_AUTH."""
+    asyncio.create_task(agent_mgr.health_check_all())
+    return {"ok": True}
 
 
 @app.post("/api/agents/{name}/health")
 async def api_agent_health(name: str):
+    """Health-ping one Goober."""
     _agent_or_404(name); asyncio.create_task(agent_mgr.verify(name)); return {"ok": True}
 
 
 @app.post("/api/env")
 async def api_save_env(req: EnvKeyReq):
+    """Save (or, with an empty value, delete) a key in the VM's ~/.config/goober/.env."""
     try: agent_mgr.save_env_key(req.key, req.value)
     except ValueError as e: raise HTTPException(400, str(e))
     return {"ok": True}
@@ -235,12 +258,14 @@ async def api_save_env(req: EnvKeyReq):
 
 @app.post("/api/oauth-relay")
 async def api_oauth_relay(req: RelayReq):
+    """Replay an OAuth redirect to http://localhost:PORT/... inside the VM, where the CLI's callback server listens."""
     _agent_or_404(req.agent_name)
     return {"output": await agent_mgr.relay_localhost_url(req.agent_name, req.url)}
 
 
 @app.post("/api/agents/{name}/interactive/{mode}")
 async def api_interactive(name: str, mode: str):
+    """Open an interactive terminal session: `auth` (the CLI's login), `tui` (its own UI on the swarm conversation) or `shell`."""
     _agent_or_404(name)
     try: await agent_mgr.start_interactive(name, mode=mode)
     except (ValueError, RuntimeError) as e: raise HTTPException(409, str(e))
@@ -256,33 +281,42 @@ async def api_input(name: str, req: TextReq):
 
 
 @app.post("/api/agents/{name}/kill")
-async def api_kill(name: str): _agent_or_404(name); return {"ok": agent_mgr.kill(name)}
+async def api_kill(name: str):
+    """Kill the Goober's running process or session."""
+    _agent_or_404(name)
+    return {"ok": agent_mgr.kill(name)}
 
 
 @app.post("/api/agents/{name}/reset")
 async def api_reset(name: str):
+    """Reset the Goober's context: turn counter and persistent conversation."""
     _agent_or_404(name); agent_mgr.reset_context(name, "Manual reset."); return {"ok": True}
 
 
 @app.post("/api/git/auth")
 async def api_git_auth():
+    """Run `gh auth login` in DERP's terminal so the swarm can push to GitHub."""
     try: await agent_mgr.start_interactive("DERP", mode="auth", custom_cmd=["gh", "auth", "login", "-h", "github.com", "-p", "https", "-w"])
     except RuntimeError as e: raise HTTPException(409, str(e))
     return {"ok": True, "terminal": "DERP"}
 
 
 @app.post("/api/git/clone")
-async def api_clone(req: GitCloneReq): return {"output": await asyncio.to_thread(ws_mgr.clone_repo, req.repo_url, req.branch)}
+async def api_clone(req: GitCloneReq):
+    """Clone a repository into the workspace and make it the active repo."""
+    return {"output": await asyncio.to_thread(ws_mgr.clone_repo, req.repo_url, req.branch)}
 
 
 @app.post("/api/git/push")
 async def api_push(req: GitPushReq):
+    """Commit all workspace changes and push them to `branch`."""
     return {"output": await asyncio.to_thread(ws_mgr.git_commit_and_push, req.commit_message, req.branch)}
 
 
 # ---------------- Bidirectional terminal ----------------
 @app.websocket("/ws/terminal/{name}")
 async def ws_terminal(ws: WebSocket, name: str):
+    """Bidirectional terminal: receives the backlog then live PTY bytes; send keystrokes as bytes/text, or {"resize":{"rows","cols"}}."""
     a = agent_mgr.get(name)
     if not a:
         await ws.close(code=1008); return

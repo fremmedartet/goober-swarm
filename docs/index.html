@@ -60,7 +60,7 @@
 
 <nav><div class="wrap">
   <b>GOOBER SWARM</b>
-  <a href="#demo">Demo</a><a href="#how">How it works</a><a href="#features">Features</a><a href="#goobers">The Goobers</a><a href="#start">Get started</a><a href="#mcp">MCP</a>
+  <a href="#demo">Demo</a><a href="#how">How it works</a><a href="#features">Features</a><a href="#goobers">The Goobers</a><a href="#start">Get started</a><a href="#mcp">MCP</a><a href="docs/" style="color:var(--fg)">📖 Docs</a>
   <a class="gh" href="https://github.com/sloev/goober-swarm">★ GitHub</a>
 </div></nav>
 
@@ -72,6 +72,7 @@
     from one web app or from any MCP client.</p>
   <div class="cta">
     <a class="btn p" href="#start">Get started</a>
+    <a class="btn s" href="docs/">Read the docs</a>
     <a class="btn s" href="https://github.com/sloev/goober-swarm">View the source</a>
   </div>
   <img class="goobers" src="img/goobers.png" alt="The 20 Goobers, each with its own colour and creature avatar" />
@@ -192,6 +193,19 @@ xdg-open http://127.0.0.1:5700
   <p class="note">⚠ <b>Local only.</b> The web app and MCP server have no login of their own. QEMU forwards every port to
     <code>127.0.0.1</code> only, so keep it that way. The VM's default user is <code>aiuser</code>/<code>aiuser</code>,
     reachable only from your own machine on port 2222. Agents can only see the VM's <code>~/workspace</code>.</p>
+</div></section>
+
+<section id="docs"><div class="wrap">
+  <h2>Documentation</h2>
+  <p class="sub">A full manual, generated from the code so it never drifts: every button in the app, how the swarm decides
+    who does what, each Goober's sign-in steps, the HTTP API and the MCP tools. Inside the app, every <b>?</b> opens
+    the right page.</p>
+  <div class="grid">
+    <a class="card" href="docs/concepts.html" style="text-decoration:none;color:inherit"><h3>How the swarm works →</h3><p>Leads, parallel parts, subtasks, on/off, restarts.</p></a>
+    <a class="card" href="docs/webapp.html" style="text-decoration:none;color:inherit"><h3>The web app →</h3><p>Every tab and button, signing in, keys, git.</p></a>
+    <a class="card" href="docs/goobers.html" style="text-decoration:none;color:inherit"><h3>The Goobers →</h3><p>Who's who, their models, and how to sign each in.</p></a>
+    <a class="card" href="docs/api.html" style="text-decoration:none;color:inherit"><h3>API & MCP →</h3><p>Every HTTP endpoint and MCP tool.</p></a>
+  </div>
 </div></section>
 
 <section id="mcp"><div class="wrap">
