@@ -16,6 +16,21 @@
   code, pre, .mono { font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
   a { color:var(--blue); }
   .wrap { max-width:1100px; margin:0 auto; padding:0 20px; }
+  .dexrow { display:flex; gap:14px; overflow-x:auto; scroll-snap-type:x mandatory; padding:8px max(20px, calc((100vw - 1060px) / 2)) 18px;
+            scrollbar-color:#30363d transparent; }
+  .dexcard { flex:0 0 250px; scroll-snap-align:start; position:relative; background:#161b22; border:1px solid #30363d;
+             border-top:5px solid var(--c); border-radius:14px; padding:12px 14px; color:#c9d1d9; text-decoration:none;
+             transition:transform .15s; }
+  .dexcard:hover { transform:translateY(-4px); border-color:var(--c); }
+  .dexcard .no { position:absolute; top:8px; left:12px; font:bold 12px ui-monospace,monospace; color:#8b949e; }
+  .dexcard .pic { height:112px; display:grid; place-items:center; border-radius:10px; margin:6px 0 8px;
+                  background:radial-gradient(circle at 50% 40%, var(--c), transparent 72%); }
+  .dexcard svg { width:84px; height:84px; filter:drop-shadow(0 4px 6px #0008); }
+  .dexcard .nm { font:bold 19px ui-monospace,monospace; color:var(--c); letter-spacing:.04em; }
+  .dexcard .tys { display:flex; gap:4px; flex-wrap:wrap; margin:6px 0; }
+  .dexcard .ty { font-size:10.5px; padding:1px 8px; border-radius:10px; color:#0d1117; background:#c9d1d9; font-weight:bold; }
+  .dexcard p { font-size:13px; font-style:italic; margin:6px 0; color:#c9d1d9; }
+  .dexcard small { color:#8b949e; font-size:11.5px; }
   nav { position:sticky; top:0; z-index:5; background:rgba(13,17,23,.85); backdrop-filter:blur(8px); border-bottom:1px solid var(--line); }
   nav .wrap { display:flex; gap:18px; align-items:center; height:54px; overflow-x:auto; white-space:nowrap; }
   nav b { color:var(--blue); font-family:ui-monospace, monospace; }
@@ -207,7 +222,7 @@
     <div class="card"><div class="ic">🌐</div><h3>Research built in</h3><p><code>@FETCH</code> renders web pages in a real browser, so JavaScript-heavy docs work too. <code>@SEARCH</code> ripgreps the repo, and <code>@ASK</code> puts a question to you.</p></div>
     <div class="card"><div class="ic">⏻</div><h3>Global & per-task on/off</h3><p>One big switch stops every running turn and holds queued work. Each task can be paused, resumed, retried or deleted, and work carries on by itself after a restart.</p></div>
     <div class="card"><div class="ic">💬</div><h3>Tasks → chat threads</h3><p>Pick a task and you're in its conversation. Follow-ups go to the lead, <code>+ text</code> adds a subtask, and you can paste a screenshot to show what you mean.</p></div>
-    <div class="card"><div class="ic">🖥</div><h3>Real terminals in the browser</h3><p>Every CLI's terminal runs in xterm.js. Sign in, open its interactive UI or a shell, with copy/paste and one-click device-code copy.</p></div>
+    <div class="card"><div class="ic">📟</div><h3>A Goober-dex with real terminals</h3><p>Every Goober's mood, talents, stats, fuel and recent work, Pokédex style. Every CLI's terminal runs in xterm.js. Sign in, open its interactive UI or a shell, with copy/paste and one-click device-code copy.</p></div>
     <div class="card"><div class="ic">🔐</div><h3>Sign-in that works in a VM</h3><p>Device codes, pasted API keys and OAuth <code>localhost</code> callbacks are relayed into the VM. Logins survive restarts, and keys stay in the VM's own config.</p></div>
     <div class="card"><div class="ic">🧠</div><h3>Persistent sessions</h3><p>Antigravity and OpenCode Goobers keep their own long-running conversations, so context carries across turns and restarts.</p></div>
     <div class="card"><div class="ic">🗣</div><h3>Conversation mode</h3><p>Start an endless group chat between Goobers from different providers on any topic. Fun, and a good way to compare the models.</p></div>
@@ -215,28 +230,105 @@
 
   </div>
   <figure style="margin-top:28px"><img class="shot" src="img/tasks.png" alt="Tasks tab with running, paused and finished tasks" />
-  <figcaption>The Tasks tab: start work, launch a demo or a conversation, and watch progress.</figcaption></figure>
+  <figcaption>The Tasks tab: start work, launch a demo or a conversation, and follow every task at a glance.</figcaption></figure>
 </div></section>
 
 <section id="goobers"><div class="wrap">
-  <h2>The Goobers</h2>
-  <p class="sub">Every CLI here has a usable free tier. Providers without one were dropped. The roster is a plain list in
-    <code>orchestrator/agents.py</code>, so adding or swapping a Goober takes a few lines.</p>
-  <div class="tablewrap"><table>
-    <tr><th>Goober</th><th>CLI</th><th>Model / tier</th><th>Sign-in</th></tr>
-    <tr><td class="n" style="color:#f0a070">DERP</td><td>Google Antigravity (agy)</td><td>Antigravity free quota · persistent session</td><td>Google account</td></tr>
-    <tr><td class="n" style="color:#5fe0b0">CHONK</td><td>OpenAI Codex CLI</td><td>ChatGPT account</td><td>device code</td></tr>
-    <tr><td class="n" style="color:#e070e0">SPLAT · GOOBER · SNORT · DOOFUS · WOBBLE</td><td>OpenCode</td><td>OpenCode free model pool (DeepSeek, Nemotron, MiMo, Hy …) · persistent sessions</td><td><code>/connect</code> in the TUI</td></tr>
-    <tr><td class="n" style="color:#a070f0">PICKLE · SQUONK · BLOOP · FIZZ</td><td>OpenCode</td><td>free stealth/alpha models (they log prompts; marked 🔍)</td><td>same as above</td></tr>
-    <tr><td class="n" style="color:#a0e060">GLORP · WIBBLE · PLONK</td><td>OpenCode via OpenRouter</td><td>OpenRouter <code>:free</code> models</td><td>OpenRouter API key</td></tr>
-    <tr><td class="n" style="color:#60e0a0">HONK</td><td>GitHub Copilot CLI</td><td>Copilot Free</td><td>device code</td></tr>
-    <tr><td class="n" style="color:#c070f0">ZONK</td><td>Kilo CLI</td><td><code>kilo-auto/free</code></td><td>Kilo login</td></tr>
-    <tr><td class="n" style="color:#f0e060">BLORP</td><td>Mistral Vibe</td><td>Mistral free API tier</td><td>Mistral API key</td></tr>
-    <tr><td class="n" style="color:#60b0f0">GRONK</td><td>xAI Grok Build</td><td>Grok free tier</td><td>device code</td></tr>
-    <tr><td class="n" style="color:#f06090">SNOOT</td><td>Atlassian Rovo Dev (acli)</td><td>Rovo Dev credits</td><td>scoped API token</td></tr>
-    <tr><td class="n" style="color:#70e060">KLONK</td><td>Kiro CLI (ex Amazon Q Developer)</td><td>Kiro free tier (not yet tested)</td><td>device flow</td></tr>
-  </table></div>
-  <p class="sub" style="margin-top:14px;font-size:14px">Free tiers and model line-ups change often. Each Goober has a <b>Ping</b> button that shows whether it works right now.</p>
+  <h2>The Goober-dex</h2>
+  <p class="sub">Gotta sign 'em all. Every CLI here has a usable free tier; providers without one were dropped. In the app,
+    the <b>Goobers</b> tab is a live dex: each Goober's mood, talents in its own words, reliability, speed, fuel left on
+    its free tier, tokens used, what it worked on recently, and its terminal one click away. Scroll sideways →</p>
+</div>
+<div class="dexrow">
+<!-- GALLERY:START (generated by scripts/gen_docs.py) -->
+  <a class="dexcard" href="docs/goobers.html#derp" style="--c:hsl(20,75%,64%)">
+    <span class="no">#001</span><div class="pic"><svg viewBox="0 0 64 64" aria-hidden="true"><path d="M22 14q10-12 20 0" stroke="hsl(20,75%,64%)" stroke-width="4" fill="none"/><ellipse cx="32" cy="38" rx="24" ry="21" fill="hsl(20,75%,64%)"/><circle cx="20" cy="32" r="7" fill="#fff"/><circle cx="19.4" cy="33" r="3.15" fill="#0d1117"/><circle cx="32" cy="32" r="7" fill="#fff"/><circle cx="31.4" cy="33" r="3.15" fill="#0d1117"/><circle cx="44" cy="32" r="7" fill="#fff"/><circle cx="43.4" cy="33" r="3.15" fill="#0d1117"/><path d="M23 48h18" stroke="#0d1117" stroke-width="2.5"/><path d="M28 48v4h4v-4" fill="#fff"/></svg></div>
+    <b class="nm">DERP</b><div class="tys"><span class="ty" style="background:hsl(20,75%,64%)">Antigravity CLI</span><span class="ty" style="background:#8ac926">● session</span></div>
+    <p>“Whole-repo reasoning &amp; architecture”</p><small>🔑 account login · context 60 turns</small></a>
+  <a class="dexcard" href="docs/goobers.html#chonk" style="--c:hsl(158,75%,64%)">
+    <span class="no">#002</span><div class="pic"><svg viewBox="0 0 64 64" aria-hidden="true"><path d="M24 16l-4-10M40 16l4-10" stroke="hsl(158,75%,64%)" stroke-width="3"/><circle cx="20" cy="6" r="3" fill="hsl(158,75%,64%)"/><circle cx="44" cy="6" r="3" fill="hsl(158,75%,64%)"/><ellipse cx="32" cy="38" rx="24" ry="21" fill="hsl(158,75%,64%)"/><circle cx="32" cy="30" r="5.5" fill="#fff"/><circle cx="30.2" cy="31" r="2.475" fill="#0d1117"/><path d="M24 48q8 7 16 0" stroke="#0d1117" stroke-width="2.5" fill="none"/></svg></div>
+    <b class="nm">CHONK</b><div class="tys"><span class="ty" style="background:hsl(158,75%,64%)">Codex CLI</span><span class="ty" style="background:#bde0fe">🖼 takes images</span></div>
+    <p>“Algorithmic design &amp; verification”</p><small>🔑 account login · context 16 turns</small></a>
+  <a class="dexcard" href="docs/goobers.html#splat" style="--c:hsl(295,75%,64%)">
+    <span class="no">#003</span><div class="pic"><svg viewBox="0 0 64 64" aria-hidden="true"><path d="M8 58c0-30 10-46 24-46s24 16 24 46z" fill="hsl(295,75%,64%)"/><circle cx="26" cy="34" r="5.5" fill="#fff"/><circle cx="24.2" cy="35" r="2.475" fill="#0d1117"/><circle cx="38" cy="34" r="5.5" fill="#fff"/><circle cx="36.2" cy="35" r="2.475" fill="#0d1117"/><path d="M24 50q4-5 8 0t8 0" stroke="#0d1117" stroke-width="2.5" fill="none"/></svg></div>
+    <b class="nm">SPLAT</b><div class="tys"><span class="ty" style="background:hsl(295,75%,64%)">OpenCode</span><span class="ty">DeepSeek V4.1 Flash</span><span class="ty" style="background:#8ac926">● session</span><span class="ty" style="background:#bde0fe">🖼 takes images</span></div>
+    <p>“Deep reasoning &amp; security audit”</p><small>🔑 account login · context 40 turns</small></a>
+  <a class="dexcard" href="docs/goobers.html#goober" style="--c:hsl(73,75%,64%)">
+    <span class="no">#004</span><div class="pic"><svg viewBox="0 0 64 64" aria-hidden="true"><path d="M14 22l-6-12 14 6zM50 22l6-12-14 6z" fill="hsl(73,75%,64%)"/><path d="M8 58c0-30 10-46 24-46s24 16 24 46z" fill="hsl(73,75%,64%)"/><circle cx="26" cy="36" r="5.5" fill="#fff"/><circle cx="25.4" cy="37" r="2.475" fill="#0d1117"/><circle cx="38" cy="36" r="5.5" fill="#fff"/><circle cx="37.4" cy="37" r="2.475" fill="#0d1117"/><path d="M24 50q4-5 8 0t8 0" stroke="#0d1117" stroke-width="2.5" fill="none"/></svg></div>
+    <b class="nm">GOOBER</b><div class="tys"><span class="ty" style="background:hsl(73,75%,64%)">OpenCode</span><span class="ty">Nemotron 3.5 Lightning</span><span class="ty" style="background:#8ac926">● session</span><span class="ty" style="background:#bde0fe">🖼 takes images</span></div>
+    <p>“Fast boilerplate &amp; API endpoints”</p><small>🔑 account login · context 40 turns</small></a>
+  <a class="dexcard" href="docs/goobers.html#snort" style="--c:hsl(210,75%,64%)">
+    <span class="no">#005</span><div class="pic"><svg viewBox="0 0 64 64" aria-hidden="true"><path d="M32 10c14 0 24 12 24 26 0 16-10 24-24 24S8 52 8 36c0-14 10-26 24-26z" fill="hsl(210,75%,64%)"/><circle cx="26" cy="36" r="5.5" fill="#fff"/><circle cx="27.8" cy="37" r="2.475" fill="#0d1117"/><circle cx="38" cy="36" r="5.5" fill="#fff"/><circle cx="39.8" cy="37" r="2.475" fill="#0d1117"/><path d="M24 48q8 7 16 0" stroke="#0d1117" stroke-width="2.5" fill="none"/></svg></div>
+    <b class="nm">SNORT</b><div class="tys"><span class="ty" style="background:hsl(210,75%,64%)">OpenCode</span><span class="ty">MiMo V2.6 Flash</span><span class="ty" style="background:#8ac926">● session</span><span class="ty" style="background:#bde0fe">🖼 takes images</span></div>
+    <p>“Adversarial edge-case testing”</p><small>🔑 account login · context 40 turns</small></a>
+  <a class="dexcard" href="docs/goobers.html#doofus" style="--c:hsl(348,75%,64%)">
+    <span class="no">#006</span><div class="pic"><svg viewBox="0 0 64 64" aria-hidden="true"><path d="M24 16l-4-10M40 16l4-10" stroke="hsl(348,75%,64%)" stroke-width="3"/><circle cx="20" cy="6" r="3" fill="hsl(348,75%,64%)"/><circle cx="44" cy="6" r="3" fill="hsl(348,75%,64%)"/><rect x="9" y="16" width="46" height="42" rx="16" fill="hsl(348,75%,64%)"/><circle cx="26" cy="32" r="7" fill="#fff"/><circle cx="26.6" cy="33" r="3.15" fill="#0d1117"/><circle cx="38" cy="32" r="7" fill="#fff"/><circle cx="38.6" cy="33" r="3.15" fill="#0d1117"/><ellipse cx="32" cy="49" rx="5" ry="4" fill="#0d1117"/></svg></div>
+    <b class="nm">DOOFUS</b><div class="tys"><span class="ty" style="background:hsl(348,75%,64%)">OpenCode</span><span class="ty">HY4 Flash</span><span class="ty" style="background:#8ac926">● session</span><span class="ty" style="background:#bde0fe">🖼 takes images</span></div>
+    <p>“Repo exploration &amp; file mapping”</p><small>🔑 account login · context 40 turns</small></a>
+  <a class="dexcard" href="docs/goobers.html#wobble" style="--c:hsl(125,75%,64%)">
+    <span class="no">#007</span><div class="pic"><svg viewBox="0 0 64 64" aria-hidden="true"><path d="M22 14q10-12 20 0" stroke="hsl(125,75%,64%)" stroke-width="4" fill="none"/><path d="M8 58c0-30 10-46 24-46s24 16 24 46z" fill="hsl(125,75%,64%)"/><circle cx="32" cy="34" r="5.5" fill="#fff"/><circle cx="33.8" cy="35" r="2.475" fill="#0d1117"/><path d="M24 50q4-5 8 0t8 0" stroke="#0d1117" stroke-width="2.5" fill="none"/></svg></div>
+    <b class="nm">WOBBLE</b><div class="tys"><span class="ty" style="background:hsl(125,75%,64%)">OpenCode</span><span class="ty">Nemotron 3.5 Super VL</span><span class="ty" style="background:#8ac926">● session</span><span class="ty" style="background:#bde0fe">🖼 takes images</span></div>
+    <p>“Docs, specs &amp; screenshots”</p><small>🔑 account login · context 40 turns</small></a>
+  <a class="dexcard" href="docs/goobers.html#pickle" style="--c:hsl(263,75%,64%)">
+    <span class="no">#008</span><div class="pic"><svg viewBox="0 0 64 64" aria-hidden="true"><path d="M24 16l-4-10M40 16l4-10" stroke="hsl(263,75%,64%)" stroke-width="3"/><circle cx="20" cy="6" r="3" fill="hsl(263,75%,64%)"/><circle cx="44" cy="6" r="3" fill="hsl(263,75%,64%)"/><ellipse cx="32" cy="38" rx="24" ry="21" fill="hsl(263,75%,64%)"/><circle cx="24" cy="30" r="5.5" fill="#fff"/><circle cx="23.4" cy="31" r="2.475" fill="#0d1117"/><circle cx="40" cy="30" r="5.5" fill="#fff"/><circle cx="39.4" cy="31" r="2.475" fill="#0d1117"/><path d="M24 50q4-5 8 0t8 0" stroke="#0d1117" stroke-width="2.5" fill="none"/></svg></div>
+    <b class="nm">PICKLE</b><div class="tys"><span class="ty" style="background:hsl(263,75%,64%)">OpenCode</span><span class="ty">Big Pickle</span><span class="ty" style="background:#8ac926">● session</span><span class="ty" style="background:#ffca3a">🔍 logs prompts</span><span class="ty" style="background:#bde0fe">🖼 takes images</span></div>
+    <p>“Refactoring &amp; bug investigation”</p><small>🔑 account login · context 40 turns</small></a>
+  <a class="dexcard" href="docs/goobers.html#squonk" style="--c:hsl(40,75%,64%)">
+    <span class="no">#009</span><div class="pic"><svg viewBox="0 0 64 64" aria-hidden="true"><path d="M22 14q10-12 20 0" stroke="hsl(40,75%,64%)" stroke-width="4" fill="none"/><path d="M32 10c14 0 24 12 24 26 0 16-10 24-24 24S8 52 8 36c0-14 10-26 24-26z" fill="hsl(40,75%,64%)"/><circle cx="32" cy="36" r="5.5" fill="#fff"/><circle cx="31.4" cy="37" r="2.475" fill="#0d1117"/><path d="M24 50q4-5 8 0t8 0" stroke="#0d1117" stroke-width="2.5" fill="none"/></svg></div>
+    <b class="nm">SQUONK</b><div class="tys"><span class="ty" style="background:hsl(40,75%,64%)">OpenCode</span><span class="ty">Flint 40B</span><span class="ty" style="background:#8ac926">● session</span><span class="ty" style="background:#ffca3a">🔍 logs prompts</span><span class="ty" style="background:#bde0fe">🖼 takes images</span></div>
+    <p>“SWE-style multi-file fixes”</p><small>🔑 account login · context 40 turns</small></a>
+  <a class="dexcard" href="docs/goobers.html#bloop" style="--c:hsl(178,75%,64%)">
+    <span class="no">#010</span><div class="pic"><svg viewBox="0 0 64 64" aria-hidden="true"><ellipse cx="32" cy="38" rx="24" ry="21" fill="hsl(178,75%,64%)"/><circle cx="26" cy="36" r="5.5" fill="#fff"/><circle cx="27.8" cy="37" r="2.475" fill="#0d1117"/><circle cx="38" cy="36" r="5.5" fill="#fff"/><circle cx="39.8" cy="37" r="2.475" fill="#0d1117"/><path d="M23 48h18" stroke="#0d1117" stroke-width="2.5"/><path d="M28 48v4h4v-4" fill="#fff"/></svg></div>
+    <b class="nm">BLOOP</b><div class="tys"><span class="ty" style="background:hsl(178,75%,64%)">OpenCode</span><span class="ty">Iceman</span><span class="ty" style="background:#8ac926">● session</span><span class="ty" style="background:#ffca3a">🔍 logs prompts</span><span class="ty" style="background:#bde0fe">🖼 takes images</span></div>
+    <p>“Second opinions &amp; reviews”</p><small>🔑 account login · context 40 turns</small></a>
+  <a class="dexcard" href="docs/goobers.html#fizz" style="--c:hsl(315,75%,64%)">
+    <span class="no">#011</span><div class="pic"><svg viewBox="0 0 64 64" aria-hidden="true"><path d="M22 14q10-12 20 0" stroke="hsl(315,75%,64%)" stroke-width="4" fill="none"/><path d="M32 10c14 0 24 12 24 26 0 16-10 24-24 24S8 52 8 36c0-14 10-26 24-26z" fill="hsl(315,75%,64%)"/><circle cx="20" cy="34" r="7" fill="#fff"/><circle cx="19.4" cy="35" r="3.15" fill="#0d1117"/><circle cx="32" cy="34" r="7" fill="#fff"/><circle cx="31.4" cy="35" r="3.15" fill="#0d1117"/><circle cx="44" cy="34" r="7" fill="#fff"/><circle cx="43.4" cy="35" r="3.15" fill="#0d1117"/><path d="M24 48q8 7 16 0" stroke="#0d1117" stroke-width="2.5" fill="none"/></svg></div>
+    <b class="nm">FIZZ</b><div class="tys"><span class="ty" style="background:hsl(315,75%,64%)">OpenCode</span><span class="ty">Seaglass Alpha</span><span class="ty" style="background:#8ac926">● session</span><span class="ty" style="background:#ffca3a">🔍 logs prompts</span><span class="ty" style="background:#bde0fe">🖼 takes images</span></div>
+    <p>“Experimental ideas”</p><small>🔑 account login · context 40 turns</small></a>
+  <a class="dexcard" href="docs/goobers.html#glorp" style="--c:hsl(93,75%,64%)">
+    <span class="no">#012</span><div class="pic"><svg viewBox="0 0 64 64" aria-hidden="true"><path d="M24 16l-4-10M40 16l4-10" stroke="hsl(93,75%,64%)" stroke-width="3"/><circle cx="20" cy="6" r="3" fill="hsl(93,75%,64%)"/><circle cx="44" cy="6" r="3" fill="hsl(93,75%,64%)"/><ellipse cx="32" cy="38" rx="24" ry="21" fill="hsl(93,75%,64%)"/><circle cx="24" cy="30" r="5.5" fill="#fff"/><circle cx="25.8" cy="31" r="2.475" fill="#0d1117"/><circle cx="40" cy="30" r="5.5" fill="#fff"/><circle cx="41.8" cy="31" r="2.475" fill="#0d1117"/><path d="M24 48q8 7 16 0" stroke="#0d1117" stroke-width="2.5" fill="none"/></svg></div>
+    <b class="nm">GLORP</b><div class="tys"><span class="ty" style="background:hsl(93,75%,64%)">OpenCode</span><span class="ty">OpenRouter Nemotron 3 Ultra</span><span class="ty" style="background:#8ac926">● session</span><span class="ty" style="background:#bde0fe">🖼 takes images</span></div>
+    <p>“Heavy reasoning &amp; architecture”</p><small>🔑 needs OPENROUTER_API_KEY · context 40 turns</small></a>
+  <a class="dexcard" href="docs/goobers.html#wibble" style="--c:hsl(230,75%,64%)">
+    <span class="no">#013</span><div class="pic"><svg viewBox="0 0 64 64" aria-hidden="true"><path d="M8 58c0-30 10-46 24-46s24 16 24 46z" fill="hsl(230,75%,64%)"/><circle cx="20" cy="30" r="5.5" fill="#fff"/><circle cx="21.8" cy="31" r="2.475" fill="#0d1117"/><circle cx="32" cy="30" r="5.5" fill="#fff"/><circle cx="33.8" cy="31" r="2.475" fill="#0d1117"/><circle cx="44" cy="30" r="5.5" fill="#fff"/><circle cx="45.8" cy="31" r="2.475" fill="#0d1117"/><path d="M24 48q8 7 16 0" stroke="#0d1117" stroke-width="2.5" fill="none"/></svg></div>
+    <b class="nm">WIBBLE</b><div class="tys"><span class="ty" style="background:hsl(230,75%,64%)">OpenCode</span><span class="ty">OpenRouter Gemma 4 31B</span><span class="ty" style="background:#8ac926">● session</span><span class="ty" style="background:#bde0fe">🖼 takes images</span></div>
+    <p>“Clear explanations &amp; docs”</p><small>🔑 needs OPENROUTER_API_KEY · context 40 turns</small></a>
+  <a class="dexcard" href="docs/goobers.html#plonk" style="--c:hsl(8,75%,64%)">
+    <span class="no">#014</span><div class="pic"><svg viewBox="0 0 64 64" aria-hidden="true"><path d="M22 14q10-12 20 0" stroke="hsl(8,75%,64%)" stroke-width="4" fill="none"/><ellipse cx="32" cy="38" rx="24" ry="21" fill="hsl(8,75%,64%)"/><circle cx="24" cy="34" r="5.5" fill="#fff"/><circle cx="22.2" cy="35" r="2.475" fill="#0d1117"/><circle cx="40" cy="34" r="5.5" fill="#fff"/><circle cx="38.2" cy="35" r="2.475" fill="#0d1117"/><path d="M24 48q8 7 16 0" stroke="#0d1117" stroke-width="2.5" fill="none"/></svg></div>
+    <b class="nm">PLONK</b><div class="tys"><span class="ty" style="background:hsl(8,75%,64%)">OpenCode</span><span class="ty">OpenRouter ERNIE 5.5 Flash</span><span class="ty" style="background:#8ac926">● session</span><span class="ty" style="background:#bde0fe">🖼 takes images</span></div>
+    <p>“Fast drafts &amp; translations”</p><small>🔑 needs OPENROUTER_API_KEY · context 40 turns</small></a>
+  <a class="dexcard" href="docs/goobers.html#honk" style="--c:hsl(145,75%,64%)">
+    <span class="no">#015</span><div class="pic"><svg viewBox="0 0 64 64" aria-hidden="true"><path d="M14 22l-6-12 14 6zM50 22l6-12-14 6z" fill="hsl(145,75%,64%)"/><rect x="9" y="16" width="46" height="42" rx="16" fill="hsl(145,75%,64%)"/><circle cx="26" cy="34" r="7" fill="#fff"/><circle cx="25.4" cy="35" r="3.15" fill="#0d1117"/><circle cx="38" cy="34" r="7" fill="#fff"/><circle cx="37.4" cy="35" r="3.15" fill="#0d1117"/><path d="M24 48q8 7 16 0" stroke="#0d1117" stroke-width="2.5" fill="none"/></svg></div>
+    <b class="nm">HONK</b><div class="tys"><span class="ty" style="background:hsl(145,75%,64%)">GitHub Copilot CLI</span><span class="ty" style="background:#bde0fe">🖼 takes images</span></div>
+    <p>“GitHub-native coding, PRs &amp; issue context”</p><small>🔑 account login · context 16 turns</small></a>
+  <a class="dexcard" href="docs/goobers.html#zonk" style="--c:hsl(283,75%,64%)">
+    <span class="no">#016</span><div class="pic"><svg viewBox="0 0 64 64" aria-hidden="true"><path d="M24 16l-4-10M40 16l4-10" stroke="hsl(283,75%,64%)" stroke-width="3"/><circle cx="20" cy="6" r="3" fill="hsl(283,75%,64%)"/><circle cx="44" cy="6" r="3" fill="hsl(283,75%,64%)"/><ellipse cx="32" cy="38" rx="24" ry="21" fill="hsl(283,75%,64%)"/><circle cx="24" cy="34" r="5.5" fill="#fff"/><circle cx="22.2" cy="35" r="2.475" fill="#0d1117"/><circle cx="40" cy="34" r="5.5" fill="#fff"/><circle cx="38.2" cy="35" r="2.475" fill="#0d1117"/><path d="M24 48q8 7 16 0" stroke="#0d1117" stroke-width="2.5" fill="none"/></svg></div>
+    <b class="nm">ZONK</b><div class="tys"><span class="ty" style="background:hsl(283,75%,64%)">Kilo CLI</span><span class="ty">kilo/kilo-auto/free</span><span class="ty" style="background:#bde0fe">🖼 takes images</span></div>
+    <p>“Multi-model coding &amp; refactoring”</p><small>🔑 account login · context 16 turns</small></a>
+  <a class="dexcard" href="docs/goobers.html#blorp" style="--c:hsl(60,75%,64%)">
+    <span class="no">#017</span><div class="pic"><svg viewBox="0 0 64 64" aria-hidden="true"><rect x="9" y="16" width="46" height="42" rx="16" fill="hsl(60,75%,64%)"/><circle cx="32" cy="36" r="5.5" fill="#fff"/><circle cx="33.8" cy="37" r="2.475" fill="#0d1117"/><path d="M23 48h18" stroke="#0d1117" stroke-width="2.5"/><path d="M28 48v4h4v-4" fill="#fff"/></svg></div>
+    <b class="nm">BLORP</b><div class="tys"><span class="ty" style="background:hsl(60,75%,64%)">Mistral Vibe</span></div>
+    <p>“Fast Mistral/Devstral coding”</p><small>🔑 account login · context 16 turns</small></a>
+  <a class="dexcard" href="docs/goobers.html#gronk" style="--c:hsl(198,75%,64%)">
+    <span class="no">#018</span><div class="pic"><svg viewBox="0 0 64 64" aria-hidden="true"><path d="M14 22l-6-12 14 6zM50 22l6-12-14 6z" fill="hsl(198,75%,64%)"/><path d="M32 10c14 0 24 12 24 26 0 16-10 24-24 24S8 52 8 36c0-14 10-26 24-26z" fill="hsl(198,75%,64%)"/><circle cx="20" cy="34" r="5.5" fill="#fff"/><circle cx="20.6" cy="35" r="2.475" fill="#0d1117"/><circle cx="32" cy="34" r="5.5" fill="#fff"/><circle cx="32.6" cy="35" r="2.475" fill="#0d1117"/><circle cx="44" cy="34" r="5.5" fill="#fff"/><circle cx="44.6" cy="35" r="2.475" fill="#0d1117"/><path d="M23 48h18" stroke="#0d1117" stroke-width="2.5"/><path d="M28 48v4h4v-4" fill="#fff"/></svg></div>
+    <b class="nm">GRONK</b><div class="tys"><span class="ty" style="background:hsl(198,75%,64%)">Grok Build (xAI)</span></div>
+    <p>“Grok reasoning &amp; code generation”</p><small>🔑 account login · context 16 turns</small></a>
+  <a class="dexcard" href="docs/goobers.html#snoot" style="--c:hsl(335,75%,64%)">
+    <span class="no">#019</span><div class="pic"><svg viewBox="0 0 64 64" aria-hidden="true"><rect x="9" y="16" width="46" height="42" rx="16" fill="hsl(335,75%,64%)"/><circle cx="20" cy="30" r="5.5" fill="#fff"/><circle cx="21.8" cy="31" r="2.475" fill="#0d1117"/><circle cx="32" cy="30" r="5.5" fill="#fff"/><circle cx="33.8" cy="31" r="2.475" fill="#0d1117"/><circle cx="44" cy="30" r="5.5" fill="#fff"/><circle cx="45.8" cy="31" r="2.475" fill="#0d1117"/><path d="M24 48q8 7 16 0" stroke="#0d1117" stroke-width="2.5" fill="none"/></svg></div>
+    <b class="nm">SNOOT</b><div class="tys"><span class="ty" style="background:hsl(335,75%,64%)">Atlassian Rovo Dev</span></div>
+    <p>“Jira/Confluence-aware development”</p><small>🔑 account login · context 16 turns</small></a>
+  <a class="dexcard" href="docs/goobers.html#klonk" style="--c:hsl(113,75%,64%)">
+    <span class="no">#020</span><div class="pic"><svg viewBox="0 0 64 64" aria-hidden="true"><path d="M14 22l-6-12 14 6zM50 22l6-12-14 6z" fill="hsl(113,75%,64%)"/><rect x="9" y="16" width="46" height="42" rx="16" fill="hsl(113,75%,64%)"/><circle cx="32" cy="32" r="5.5" fill="#fff"/><circle cx="30.2" cy="33" r="2.475" fill="#0d1117"/><path d="M24 50q4-5 8 0t8 0" stroke="#0d1117" stroke-width="2.5" fill="none"/></svg></div>
+    <b class="nm">KLONK</b><div class="tys"><span class="ty" style="background:hsl(113,75%,64%)">Kiro CLI (ex Amazon Q Developer)</span></div>
+    <p>“AWS &amp; spec-driven development”</p><small>🔑 account login · context 16 turns</small></a>
+<!-- GALLERY:END -->
+</div>
+<div class="wrap">
+  <figure style="margin:18px 0 0"><img class="shot" src="img/dex.webp" alt="The Goobers tab: a dex entry per Goober with mood, talents, recent work, stats and usage" loading="lazy" />
+    <figcaption>The Goobers tab in the app: mood, talents, recent work, reliability, speed, fuel and usage, with the terminal one click away.</figcaption></figure>
+  <p class="sub" style="margin-top:14px;font-size:14px">The roster is a plain list in <code>orchestrator/agents.py</code>,
+    so adding or swapping a Goober takes a few lines. Free tiers and line-ups change often: each Goober has a
+    <b>Ping</b> button that shows whether it works right now. <a href="docs/goobers.html">All Goobers and how to sign them in →</a></p>
 </div></section>
 
 <section id="start"><div class="wrap">
@@ -266,7 +358,7 @@ xdg-open http://127.0.0.1:5700
 ./vm.sh down</pre>
     </div>
     <ol class="steps">
-      <li><b>Open the Terminals tab.</b> Every Goober has a card with its live terminal.</li>
+      <li><b>Open the Goobers tab.</b> Every Goober has a dex entry with its live terminal one click away.</li>
       <li><b>Sign in to the ones you want.</b> Click <b>Auth</b>, then follow the device code, paste a key, or paste the
         <code>localhost</code> callback URL. Logins are kept across restarts.</li>
       <li><b>Health Check.</b> Ready Goobers turn <span style="color:var(--green)">[READY]</span>.</li>

@@ -133,26 +133,44 @@ Type `/` or `+` to see them:
 | `/settings` | open the settings |
 | `/help` | list the commands |
 
-## Terminals tab {#terminals-tab}
+## Goobers tab (the Goober-dex) {#terminals-tab}
 
-One card per Goober with its **live terminal** (a real Linux terminal, streamed into the page). Greyed-out cards are
-CLIs that aren't installed in the VM.
+A dex entry per Goober, Pokédex style. The red header shows how many are ready and has a search box (name, talent,
+model), filters (ready, working, needs sign-in, sees) and sorting (reliability, speed, fuel, experience). The tab
+itself shows ready/total. Each entry has:
 
-### Card buttons {#terminal-buttons}
+- **number, avatar and colour**: the same everywhere in the app;
+- **types**: its CLI and model, **👁 sees** if it passed the [vision check](concepts.html#talents), 🔍 if the
+  provider logs prompts, **● session** if it keeps one conversation across turns;
+- **mood**: 😄 happy, 🤩 thriving, 🏃 busy, ⌨️ chatting in its terminal, 😟 struggling (recent failures),
+  🤕 benched, 😵 exhausted (rate-limited, with the time until it's back), 🔒 locked out (needs signing in),
+  🥚 not hatched (CLI not installed) or untested;
+- **talents** in its own words (from the talent probe), and what it worked on recently (👑 led, 🔧 helped,
+  🔍 reviewed, 🗣 chatted in); click one to open that task;
+- **stats**: reliability (parts done vs. blocked and failed), speed (average seconds per turn), stamina (free-tier
+  fuel left, see the [fuel gauge](#fuel-gauge)) and experience (turns taken);
+- **used resources**: requests today and this hour, tokens used (when the CLI reports them, like OpenCode and Codex),
+  model time, context turns used before it rolls over, and its last 10 results (✓ ⌛ ⛽ 🔑 ✗).
+
+**▶ Terminal** unfolds its **live terminal** (a real Linux terminal, streamed into the page); it opens by itself when
+you press Auth, TUI or Shell, or when a Goober starts an interactive session.
+
+### Buttons {#terminal-buttons}
 
 | Button | What it does |
 |---|---|
+| **▶ Terminal** | show or hide its live terminal |
 | **Auth** | runs the CLI's own login in this terminal ([signing in](#auth)) |
 | **TUI** | opens the CLI's interactive UI on the *same* conversation the swarm uses (Antigravity & OpenCode Goobers) |
 | **Shell** | a bash shell in the workspace |
 | **Ping** | health check this Goober: `[READY]` or `[NEEDS_AUTH]` |
 | **Kill** | stop whatever it's running |
 | **Reset** | forget its conversation and reset its turn counter |
+| **✨ Probe** | re-learn its talents and re-run the vision check |
+| **💬 DM** | talk to it directly in the chat |
 
-The status line shows the state (`IDLE`, `RUNNING`, `INTERACTIVE`, `COOLDOWN`, `ERROR`), turns used, `⌨ live` while
-a terminal session is open, and `● session` when a persistent conversation is running. The second line shows its
-talents, **👁 sees** if it passed the [vision check](concepts.html#talents), and its **track record**: parts done ✓,
-blocked or failed ✗, average seconds per turn, and 🪑 *benched* after three failures in a row.
+Above the terminal, its status line shows the state (`IDLE`, `RUNNING`, `INTERACTIVE`, `COOLDOWN`, `ERROR`), turns
+used, `⌨ live` while a terminal session is open, and `● session` when a persistent conversation is running.
 
 ### Signing in {#auth}
 
@@ -173,7 +191,9 @@ without one interrupts. Ctrl+Shift+C / Ctrl+Shift+V always copy / paste. Each Go
 Save API keys (or `<NAME>_MODEL` overrides) into the VM. Values are masked once saved; an empty value deletes the
 key. See [Configuration](configuration.html#keys).
 
-### Swarm buttons {#swarm-buttons}
+### Swarm tools {#swarm-buttons}
+
+Folded under **🧰 Swarm tools** at the top of the Goobers tab:
 
 - **DM**: message one Goober directly.
 - **Health Check** {#health-check}: ping every installed Goober and update `[READY]` / `[NEEDS_AUTH]`.

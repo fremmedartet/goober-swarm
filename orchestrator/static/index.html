@@ -23,8 +23,41 @@
   button.sec { background:#21262d; } button.warn { background:#9e6a03; } button.bad { background:#8e1519; }
   button.mini { padding:1px 6px; font-size:10px; }
   .grid { padding:0 14px 14px; }
-  .terms { display:grid; grid-template-columns:repeat(auto-fill, minmax(min(460px, 100%), 1fr)); gap:10px; }
-  .card { background:#161b22; border:1px solid #30363d; border-top-width:3px; border-radius:8px; display:flex; flex-direction:column; height:360px; min-width:0; }
+  .terms { display:flex; flex-direction:column; gap:10px; max-width:1180px; margin:0 auto; }
+  .card { background:#161b22; border:1px solid #30363d; border-left-width:5px; border-radius:12px; display:flex; flex-direction:column; min-width:0; overflow:hidden; }
+  .card .termwrap { display:none; height:340px; flex-direction:column; border-top:1px solid #30363d; }
+  .card.open .termwrap { display:flex; }
+  /* ---------- Goober-dex: a Pokédex feel, in the app's own colours ---------- */
+  .dexhead { max-width:1180px; margin:10px auto; background:#161b22; border:1px solid #30363d; border-left:4px solid #da3633;
+             border-radius:10px; padding:8px 12px; display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
+  .lens { width:22px; height:22px; border-radius:50%; background:radial-gradient(circle at 35% 35%,#cfe3ff,#58a6ff 50%,#1f4f8f);
+          box-shadow:0 0 0 3px #30363d; flex-shrink:0; }
+  .dexhead h2 { margin:0; font-size:14px; letter-spacing:.08em; color:#e6edf3; }
+  .dexhead .meta { color:#8b949e; font-size:11.5px; }
+  .dexhead input { flex:0 1 220px; }
+  .dexf button { background:#21262d; border:1px solid #30363d; color:#8b949e; border-radius:12px; padding:2px 10px; font-weight:normal; }
+  .dexf button.on { background:#1f6feb; border-color:#1f6feb; color:#fff; }
+  .dex { display:grid; grid-template-columns:96px 1fr 270px; gap:16px; padding:12px 14px; }
+  .dex .pic { position:relative; border-radius:10px; display:grid; place-items:center; height:96px; background:#0d1117; border:1px solid #21262d; }
+  .dex .pic img { width:70px; height:70px; }
+  .dex .no { position:absolute; top:3px; left:6px; font:11px ui-monospace,monospace; color:#8b949e; }
+  .dex .nm { font:bold 17px ui-monospace,monospace; letter-spacing:.03em; }
+  .types { display:flex; gap:5px; flex-wrap:wrap; margin:5px 0; }
+  .type { font-size:10.5px; padding:0 8px; border-radius:10px; border:1px solid #30363d; color:#c9d1d9; background:#0d1117; }
+  .mood { font-size:12px; color:#c9d1d9; } .flavor { color:#c9d1d9; font-size:12.5px; margin:4px 0; }
+  .statbar { display:grid; grid-template-columns:80px 1fr 74px; gap:8px; align-items:center; font-size:11px; color:#8b949e; margin:4px 0; }
+  .statbar .tr { height:6px; background:#21262d; border-radius:3px; overflow:hidden; } .statbar .tr i { display:block; height:100%; border-radius:3px; }
+  .statbar b { color:#e6edf3; font-weight:normal; text-align:right; white-space:nowrap; }
+  .dexuse { display:grid; grid-template-columns:repeat(4, 1fr); gap:4px; margin-top:10px; padding-top:8px; border-top:1px solid #21262d; }
+  .dexuse div { text-align:center; } .dexuse b { display:block; color:#e6edf3; font-size:13px; font-weight:normal; }
+  .dexuse span { color:#8b949e; font-size:10px; }
+  .recent { font-size:11.5px; margin-top:4px; } .recent div { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; color:#8b949e; }
+  .recent a { color:#58a6ff; cursor:pointer; text-decoration:none; }
+  .dexbtns { display:flex; gap:4px; flex-wrap:wrap; margin-top:8px; align-items:center; }
+  .dexbtns button.sec { color:#c9d1d9; } .dexbtns button.kill { color:#f85149; }
+  .dex .err { color:#f85149; font-size:11px; margin-top:4px; word-break:break-word; }
+  .card.egg .dex .pic img { filter:grayscale(1) opacity(.5); }
+  @media (max-width: 900px) { .dex { grid-template-columns:72px 1fr; } .dex .side { grid-column:1 / -1; } .dex .pic { height:72px; } .dex .pic img { width:54px; height:54px; } }
   .card.live { border-color:#d29922; }
   .head { padding:5px 8px; border-bottom:1px solid #30363d; display:flex; justify-content:space-between; align-items:center; gap:6px; }
   .sub { font-size:10px; color:#8b949e; padding:3px 8px; border-bottom:1px solid #21262d; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -197,7 +230,7 @@
 <nav class="tabs">
   <button id="tab-tasks" onclick="showTab('tasks')">📋 Tasks<span class="cnt" id="runc" style="display:none"></span></button>
   <button id="tab-chat" onclick="showTab('chat')">💬 Chat</button>
-  <button id="tab-terms" onclick="showTab('terms')">🖥 Terminals</button>
+  <button id="tab-terms" onclick="showTab('terms')">📟 Goobers <span class="cnt" id="readytab"></span></button>
 </nav>
 
 <div class="pane" id="pane-tasks"><div class="wrap">
@@ -244,6 +277,7 @@
 
 <div class="pane" id="pane-terms">
 
+<details style="max-width:1180px;margin:10px auto 0"><summary style="cursor:pointer;color:#8b949e;font-size:12px;padding:0 14px">🧰 Swarm tools: direct message, health check, talents, keys, git</summary>
 <div class="controls">
   <div class="box"><h4>Swarm <a class="q" data-doc="webapp.html#swarm-buttons"></a></h4>
     <div class="row">
@@ -275,7 +309,19 @@
   </div>
 </div>
 
-<div class="grid"><div class="terms" id="terms"></div></div>
+</details>
+<div class="grid">
+  <div class="dexhead">
+    <div class="lens"></div>
+    <div style="flex:1;min-width:180px"><h2>GOOBER-DEX <a class="q" data-doc="webapp.html#terminals-tab" ></a></h2><div class="meta" id="dexmeta"></div></div>
+    <input id="dexq" placeholder="Search name, talent, model…" oninput="dexFilter()">
+    <span class="dexf" id="dexf"></span>
+    <select id="dexsort" onchange="dexFilter()" title="Sort">
+      <option value="no">№ order</option><option value="rel">Most reliable</option><option value="speed">Fastest</option>
+      <option value="fuel">Most fuel</option><option value="xp">Most experienced</option></select>
+  </div>
+  <div class="terms" id="terms"></div>
+</div>
 </div>
 <div id="setdlg" onclick="if(event.target===this)this.classList.remove('open')"><div class="box">
   <div style="display:flex;justify-content:space-between;align-items:center"><b>⚙ Orchestration settings</b>
@@ -353,6 +399,8 @@ function makeCard(a) {
   const n = a.name, el = document.createElement('div');
   el.className = 'card'; el.id = `c-${n}`;
   el.innerHTML = `
+    <div class="dex" id="dex-${n}"></div>
+    <div class="termwrap">
     <div class="head">
       <b><span id="nm-${n}"></span><span id="gg-${n}"></span> <span id="au-${n}"></span></b>
       <span id="st-${n}" style="color:#8b949e"></span>
@@ -376,6 +424,7 @@ function makeCard(a) {
       <input id="in-${n}" type="${a.has_tui ? 'text' : 'password'}" placeholder="${a.has_tui ? 'Chat with the session, or paste a code / localhost callback URL → Enter' : 'Paste API key / auth code / http://localhost callback URL → Enter'}"
         onkeydown="if(event.key==='Enter')smartSend('${n}')" />
       <button class="mini" onclick="smartSend('${n}')">Send</button>
+    </div>
     </div>`;
   $('terms').appendChild(el);
   const term = new Terminal({fontSize:11, convertEol:false, scrollback:5000, cursorBlink:true,
@@ -403,6 +452,115 @@ function makeCard(a) {
   new ResizeObserver(() => { clearTimeout(terms[n]._rz); terms[n]._rz = setTimeout(() => sendSize(n), 120); }).observe($(`t-${n}`));
   connect(n);
   $('lead').add(new Option(n, n)); $('dma').add(new Option(n, n));
+}
+
+// ---------- Goober-dex ----------
+let dexFilt = 'all';
+const DEXF = {all: () => true, ready: a => a.auth_status === 'READY', working: a => a.status === 'RUNNING' || a.interactive,
+              'needs sign-in': a => a.installed && a.auth_status !== 'READY', sees: a => (a.stats || {}).vision};
+function toggleTerm(n, open) {
+  const c = $(`c-${n}`); c.classList.toggle('open', open ?? !c.classList.contains('open'));
+  if (c.classList.contains('open')) setTimeout(() => sendSize(n), 60);
+  dexKeys[n] = '';  // re-render the button label
+}
+function agentAct(n, what) {  // sign-in, TUI and shell need the terminal: open it
+  if (['auth', 'tui', 'shell'].includes(what)) toggleTerm(n, true);
+  api(`/api/agents/${n}/interactive/${what}`, {});
+}
+function mood(a) {
+  const st = a.stats || {}, bad5 = [...(st.recent || '').slice(-5)].filter(c => c !== 'o').length;
+  if (!a.installed) return ['🥚', 'Not hatched: its CLI isn\'t installed in the VM', '#8b949e'];
+  if (a.auth_status === 'NEEDS_AUTH') return ['🔒', 'Locked out: needs signing in', '#f85149'];
+  if (a.status === 'COOLDOWN') return ['😵', `Exhausted: rate-limited, back in ${Math.ceil((a.cooldown_remaining_sec || 0) / 60)} min`, '#f85149'];
+  if (a.interactive) return ['⌨️', 'Chatting with you in its terminal', '#58a6ff'];
+  if (a.status === 'RUNNING') return ['🏃', 'Busy working', '#d29922'];
+  if (st.benched) return ['🤕', 'Benched after failing 3 times in a row', '#f85149'];
+  if (bad5 >= 2) return ['😟', 'Struggling: several recent requests failed', '#d29922'];
+  if (a.auth_status === 'UNKNOWN') return ['🥚', 'Untested: press Ping', '#8b949e'];
+  if (st.done >= 3 && bad5 === 0) return ['🤩', 'Thriving', '#3fb950'];
+  if ((st.recent || '').endsWith('o')) return ['😄', 'Happy and ready', '#3fb950'];
+  return ['😌', 'Ready', '#3fb950'];
+}
+const fmtTok = t => t >= 1e6 ? (t / 1e6).toFixed(1) + 'M' : t >= 1e3 ? Math.round(t / 1e3) + 'k' : String(t || 0);
+function statBar(label, v, txt, col, tip) {
+  return `<div class="statbar" title="${escA(tip)}"><span>${label}</span><span class="tr"><i style="width:${Math.round(Math.max(0.03, Math.min(1, v)) * 100)}%;background:${col}"></i></span><b>${txt}</b></div>`;
+}
+function dexVals(a) {
+  const st = a.stats || {}, good = st.done || 0, bad = (st.blocked || 0) + (st.fails || 0);
+  const used = st.limit ? Math.min(1, st.today / st.limit) : null;
+  return {rel: (good + 1) / (good + bad + 2), speed: st.avg_secs ? Math.max(0.05, 1 - st.avg_secs / 180) : 0,
+          fuel: a.status === 'COOLDOWN' ? 0 : used === null ? 1 : 1 - used, xp: Math.min(1, Math.log10((st.turns || 0) + 1) / 2.7), used};
+}
+const dexKeys = {};
+function renderDex(a, i) {
+  const n = a.name, st = a.stats || {}, col = colorOf(n), [mi, ml, mc] = mood(a), v = dexVals(a);
+  const open = $(`c-${n}`).classList.contains('open');
+  const key = JSON.stringify([a.status, a.auth_status, a.interactive, a.installed, a.talents, a.model, a.cooldown_remaining_sec, st, a.recent_work, a.last_error, open, a.session_live]);
+  if (dexKeys[n] === key) return;
+  dexKeys[n] = key;
+  const [ptype, pmodel] = a.provider.split('·').map(x => x.trim());
+  const chip = (t, tip, c) => `<span class="type" ${c ? `style="border-color:${c};color:${c}"` : ''} ${tip ? `title="${escA(tip)}"` : ''}>${t}</span>`;
+  const types = [chip(esc(ptype), 'CLI', col),
+    pmodel ? chip(esc(pmodel.replace(' 🔍 logs prompts', '')), 'Model') : '',
+    st.vision ? chip('👁 sees', 'Passed the vision check: gets screenshots as images') : '',
+    a.logs_prompts ? chip('🔍 logs prompts', 'Its provider logs prompts: no secrets', '#d29922') : '',
+    a.session_live || a.conversation_id ? chip('● session', 'Keeps one long conversation across turns') : ''].join('');
+  const sym = {o:'✓', t:'⌛', r:'⛽', a:'🔑', e:'✗'};
+  const ROLE = {lead:'👑 led', helper:'🔧 helped', reviewer:'🔍 reviewed', chat:'🗣 chatted in'};
+  const recent = (a.recent_work || []).slice(0, 3).map(w => `<div>${ROLE[w.role] || w.role}
+      <a onclick="openTask('${w.tid}')" title="${escA(w.goal)}">${esc(w.goal)}</a> · ${w.ts ? ago(w.ts) + ' ago' : ''}</div>`).join('');
+  const good = st.done || 0, bad = (st.blocked || 0) + (st.fails || 0);
+  const relTip = `Parts done ${good}, blocked or failed ${bad}. Last results: ${[...(st.recent || '')].map(c => sym[c] || c).join(' ') || 'none yet'} (✓ ok ⌛ timeout ⛽ rate limit 🔑 sign-in ✗ error)`;
+  const fuelTxt = a.status === 'COOLDOWN' ? `back in ${Math.ceil((a.cooldown_remaining_sec || 0) / 60)}m` : st.limit ? `${Math.max(0, st.limit - st.today)} left` : 'full';
+  const use = (val, label, tip) => `<div title="${escA(tip)}"><b>${val}</b><span>${label}</span></div>`;
+  $(`dex-${n}`).innerHTML = `
+    <div class="pic" style="background:color-mix(in srgb, ${col} 13%, #0d1117)"><span class="no">${String(i + 1).padStart(3, '0')}</span><img src="${avatar(n)}" alt="${n}"></div>
+    <div style="min-width:0">
+      <div style="display:flex;gap:12px;align-items:baseline;flex-wrap:wrap">
+        <span class="nm" style="color:${col}">${n}</span>
+        <span class="mood" title="${escA(ml + (a.auth_hint && a.auth_status !== 'READY' ? '\nSign-in: ' + a.auth_hint : ''))}">${mi} <span style="color:${mc}">${esc(ml.split(':')[0])}</span></span></div>
+      <div class="types">${types}</div>
+      <div class="flavor">${esc(a.talents)}</div>
+      <div class="recent">${recent || '<div>No work yet.</div>'}</div>
+      ${a.last_error ? `<div class="err" title="${escA(a.last_error)}">Last error: ${esc(a.last_error.slice(0, 140))}</div>` : ''}
+      <div class="dexbtns">
+        <button class="mini ${open ? '' : 'sec'}" onclick="toggleTerm('${n}')">${open ? '▼ Hide terminal' : '▶ Terminal'}</button>
+        <button class="mini sec" title="Run this CLI's login flow" onclick="agentAct('${n}','auth')">Auth</button>
+        ${a.has_tui ? `<button class="mini sec" title="Open the interactive UI on this agent's persistent conversation" onclick="agentAct('${n}','tui')">TUI</button>` : ''}
+        <button class="mini sec" title="Interactive bash in the workspace" onclick="agentAct('${n}','shell')">Shell</button>
+        <button class="mini sec" title="Send 'Reply OK' and update READY/NEEDS_AUTH" onclick="api('/api/agents/${n}/health',{},'Health ping ${n}')">Ping</button>
+        <button class="mini sec" title="Re-learn its talents and re-run the vision check" onclick="api('/api/agents/${n}/probe',{},'Probing ${n}')">Probe</button>
+        <button class="mini sec" title="Talk to ${n} directly" onclick="showTab('chat'); $('chatin').value='@${n} '; $('chatin').focus()">DM</button>
+        <button class="mini sec" title="Forget its conversation and reset the turn counter" onclick="api('/api/agents/${n}/reset',{})">Reset</button>
+        <button class="mini sec kill" title="Kill the running process" onclick="api('/api/agents/${n}/kill',{})">Kill</button>
+        ${q('goobers.html#' + n.toLowerCase(), 'About ' + n + ' and how to sign it in')}
+      </div>
+    </div>
+    <div class="side">
+      ${statBar('Reliability', good + bad ? v.rel : 0, good + bad ? `${Math.round(100 * good / (good + bad))}%` : '—', col, relTip)}
+      ${statBar('Speed', v.speed, st.avg_secs ? `${st.avg_secs}s/turn` : '—', col, 'Average seconds per work turn')}
+      ${statBar('Fuel', v.fuel, fuelTxt, col, st.limit ? `Learned free-tier limit: about ${st.limit} requests a day` : 'No limit learned yet: it has not hit a rate limit')}
+      ${statBar('Experience', v.xp, `${st.turns || 0} turns`, col, 'Work turns taken')}
+      <div class="dexuse">
+        ${use(st.today || 0, 'requests', `Today; ${st.hour || 0} in the last hour`)}
+        ${use(fmtTok(st.tokens), 'tokens', 'Tokens used (only CLIs that report them: OpenCode, Codex)')}
+        ${use(fmtDur(st.busy_secs || 0), 'model time', 'Time spent waiting for its answers')}
+        ${use(`${a.turns_used}/${a.max_turns}`, 'context', 'Turns in its current conversation before it rolls over')}
+      </div>
+    </div>`;
+}
+function dexFilter() {
+  if (!last) return;
+  const qv = ($('dexq').value || '').toLowerCase(), sort = $('dexsort').value;
+  const order = last.agents.map((a, i) => ({a, i, v:dexVals(a)}));
+  if (sort !== 'no') order.sort((x, y) => y.v[sort] - x.v[sort]);
+  order.forEach(({a}, k) => {
+    const c = $(`c-${a.name}`); if (!c) return;
+    const hay = `${a.name} ${a.provider} ${a.model} ${a.talents}`.toLowerCase();
+    c.style.display = DEXF[dexFilt](a) && (!qv || hay.includes(qv)) ? '' : 'none';
+    c.style.order = k;
+  });
+  $('dexf').innerHTML = Object.keys(DEXF).map(f => `<button class="${f === dexFilt ? 'on' : ''}" onclick="dexFilt='${f}';dexFilter()">${f} ${last.agents.filter(DEXF[f]).length}</button>`).join(' ');
 }
 
 // ---------- Goober identity: colour + generated avatar ----------
@@ -903,11 +1061,15 @@ async function tick() {
   $('power').textContent = d.enabled ? '⏻ SWARM ON' : '⏻ SWARM OFF';
   render(d);
   $('repo').textContent = `Repo: ${d.active_repo}`;
-  d.agents.forEach(a => {
+  d.agents.forEach((a, i) => {
     if (!$(`c-${a.name}`)) makeCard(a);
     const n = a.name;
     if (!$(`nm-${n}`).innerHTML) $(`nm-${n}`).innerHTML = who(n, 1);
-    $(`c-${n}`).style.borderTopColor = colorOf(n);
+    $(`c-${n}`).style.borderLeftColor = colorOf(n);
+    $(`c-${n}`).classList.toggle('egg', !a.installed);
+    if (a.interactive && !$(`c-${n}`).dataset.autoopened) { $(`c-${n}`).dataset.autoopened = '1'; toggleTerm(n, true); }
+    if (!a.interactive) delete $(`c-${n}`).dataset.autoopened;
+    renderDex(a, i);
     $(`gg-${n}`).innerHTML = gauge(n);
     $(`au-${n}`).textContent = `[${a.auth_status}]`; $(`au-${n}`).className = `A-${a.auth_status}`;
     const cd = a.cooldown_remaining_sec ? ` ${a.cooldown_remaining_sec}s` : '';
@@ -919,18 +1081,22 @@ async function tick() {
       (a.last_error ? ` <span class="err">| ${esc(a.last_error)}</span>` : '');
     $(`tl-${n}`).title = (a.auth_hint ? 'Auth: ' + a.auth_hint + '\n' : '') + (a.last_error || '');
     $(`c-${n}`).classList.toggle('live', a.interactive);
-    $(`c-${n}`).style.opacity = a.installed ? '' : '0.45';
+
     const u = $(`url-${n}`);
     if (a.last_url && u.href !== a.last_url) { u.href = a.last_url; u.textContent = '🔗 ' + a.last_url; u.title = a.last_url; }
     const cb = $(`code-${n}`);
     cb.style.display = a.last_code ? '' : 'none';
     if (a.last_code && cb.dataset.code !== a.last_code) { cb.dataset.code = a.last_code; cb.textContent = '📋 ' + a.last_code; }
   });
+  const nReady = d.agents.filter(a => a.auth_status === 'READY').length, nInst = d.agents.filter(a => a.installed).length;
+  $('dexmeta').textContent = `${nReady} ready · ${nInst} hatched · ${d.agents.length} Goobers in the swarm`;
+  $('readytab').textContent = `${nReady}/${d.agents.length}`;
+  dexFilter();
   $('envlist').textContent = Object.entries(d.env || {}).map(([k, val]) => `${k}=${val}`).join('  ·  ') || 'No keys saved.';
 }
 const startHash = location.hash;
 if (startHash.startsWith('#task=')) openTask(startHash.slice(6));  // deep link to one task's chat
-else showTab(['#chat', '#terms'].includes(startHash) ? startHash.slice(1) : 'tasks');
+else showTab(['#chat', '#terms'].includes(startHash) ? startHash.slice(1) : startHash === '#goobers' ? 'terms' : 'tasks');
 tick(); setInterval(tick, 1500);
 </script>
 </body>

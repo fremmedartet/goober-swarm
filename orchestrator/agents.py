@@ -152,6 +152,8 @@ class AgentState:
     _url_tail: str = ""
     _answer_tail: str = ""
     _answered: set = field(default_factory=set)  # auto-answers fire once per interactive session
+    turn_started: float = 0.0     # for the usage meter: model time per request
+    last_tokens: int = 0          # tokens the last turn used, when the CLI reports it (OpenCode, Codex)
 
     def push_bytes(self, data: bytes):
         if not data: return
@@ -385,6 +387,8 @@ class AgentManager:
                     a.push_bytes(_crlf(part.get("text", "")) + b"\r\n")
                 elif kind == "step_finish":
                     stats.update(tokens=part.get("tokens") or {}, cost=part.get("cost"))
+                    tk = part.get("tokens") or {}
+                    a.last_tokens += int(tk.get("input") or 0) + int(tk.get("output") or 0) + int(tk.get("reasoning") or 0)
                 elif kind == "error":
                     errs.append(json.dumps(ev.get("error", ev))[:600])
                 elif kind != "step_start":
@@ -719,6 +723,7 @@ class AgentManager:
         async with a.lock:
             if a.turns_used >= a.config.max_turns: self.reset_context(name, "Max turns reached; continuing.")
             a.status = "RUNNING"
+            a.turn_started, a.last_tokens = time.time(), 0
             a.turns_used += 1
             self.persist(a)
             sessioned = (a.config.session_cmd or a.config.oc_session) and not oneshot
@@ -746,7 +751,10 @@ class AgentManager:
                 await self._finish(mfd, pump)
                 a.proc, a.master_fd = None, None
             out = clean_output(b"".join(chunks), prompt)
-            if a.config.cmd[0] == "codex": out = codex_answer(out)
+            if a.config.cmd[0] == "codex":
+                if m := re.search(r"^tokens used\s*\n\s*([\d,]+)", out, re.MULTILINE):
+                    a.last_tokens = int(m.group(1).replace(",", ""))
+                out = codex_answer(out)
             verdict = "TIMEOUT" if code is None else classify(code, out)
             a.note(f"[EXIT {code} -> {verdict}]", "32" if verdict == "OK" else "31")
             return self._settle(a, name, verdict, out, code)

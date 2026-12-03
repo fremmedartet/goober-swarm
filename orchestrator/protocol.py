@@ -308,6 +308,10 @@ class SwarmOrchestrator:
         s["recent"] = (s.get("recent", "") + {"OK": "o", "TIMEOUT": "t", "RATE": "r", "AUTH": "a"}.get(verdict, "e"))[-10:]
         if verdict == "RATE":
             s["limit_seen"], s["limit_at"] = len(reqs), now
+        a = self.agents.get(name)
+        if a:
+            s["tokens"] = s.get("tokens", 0) + (a.last_tokens or 0)
+            if a.turn_started: s["busy_secs"] = s.get("busy_secs", 0) + max(0.0, now - a.turn_started)
         self.db.save_stats(name, s)
 
     @staticmethod
@@ -335,7 +339,27 @@ class SwarmOrchestrator:
         now = time.time()
         reqs = [t for t in s.get("reqs", []) if now - t < 86400]
         return {"today": len(reqs), "hour": sum(1 for t in reqs if now - t < 3600), "recent": s.get("recent", ""),
-                "limit": s.get("limit_seen"), "limit_at": s.get("limit_at")}
+                "limit": s.get("limit_seen"), "limit_at": s.get("limit_at"), "tokens": s.get("tokens", 0),
+                "busy_secs": round(s.get("busy_secs", 0))}
+
+    def recent_work(self, name: str, n: int = 4) -> List[dict]:
+        """The latest tasks a Goober took part in, and its role (lead, helper, reviewer, chat)."""
+        out = []
+        for t in sorted(self.tasks.values(), key=lambda t: t.get("created_at") or 0, reverse=True):
+            role, status = "", t["status"]
+            if t.get("kind") == "chat":
+                if name in t.get("participants", []): role = "chat"
+            elif t.get("lead") == name:
+                role = "lead"
+            else:
+                mine = [x for x in t["subtasks"] if x.get("to") == name]
+                if mine:
+                    role, status = ("reviewer" if mine[-1].get("review") else "helper"), mine[-1]["status"]
+            if role:
+                out.append({"tid": t["id"], "goal": t["goal"].split("\n")[0][:90], "role": role, "status": status,
+                            "ts": t.get("finished_at") or t.get("created_at")})
+                if len(out) >= n: break
+        return out
 
     def sees(self, name: str) -> bool:
         return self.stats.get(name, {}).get("vision") is True
@@ -554,7 +578,8 @@ class SwarmOrchestrator:
         verdict, rep = await self.agents.run_raw(
             name, f"You are {name}. In ONE line of at most 20 words, state your top 3 coding/research strengths.",
             timeout=90, oneshot=True)
-        lines = [ln.strip() for ln in rep.splitlines() if ln.strip() and not ln.strip().startswith(">")]
+        lines = [ln.strip() for ln in rep.splitlines() if ln.strip() and not ln.strip().startswith(">")
+                 and len(re.findall(r"[A-Za-z]", ln)) >= 12]   # a real sentence, not a token count or banner line
         self._stat(name, probed_at=time.time())
         if verdict == "OK" and lines:
             a.talents = lines[-1][:180]

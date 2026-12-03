@@ -46,7 +46,7 @@ get at most a couple of turns at once.
 
 Every Goober has a built-in description. Once it's ready, the orchestrator also asks it for its strengths (again after
 a week) and runs a **vision check**: it shows the Goober an image with a random word and asks what it says. Only
-Goobers that answer correctly get screenshots as images (👁 on its terminal card); the rest get text layout reports.
+Goobers that answer correctly get screenshots as images (👁 in its [Goober-dex](webapp.html#terminals-tab) entry); the rest get text layout reports.
 
 ## Subtasks {#subtasks}
 

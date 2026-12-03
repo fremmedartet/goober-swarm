@@ -155,7 +155,9 @@ async def llms_txt():
 async def api_status():
     """Everything the web app shows: agents, tasks, recent feed, saved keys (masked), swarm on/off, git status."""
     agents = agent_mgr.all_states()
-    for a in agents: a["stats"] = swarm.stats_for(a["name"])
+    for a in agents:
+        a["stats"] = swarm.stats_for(a["name"])
+        a["recent_work"] = swarm.recent_work(a["name"])
     return {"active_repo": str(ws_mgr.active_repo), "git_status": ws_mgr.git_status(), "agents": agents,
             "tasks": list(swarm.tasks.values())[-30:], "feed": [m.to_dict() for m in list(swarm.feed)[-300:]],
             "max_steps": MAX_STEPS, "enabled": swarm.enabled, "settings": swarm.settings,
@@ -352,6 +354,16 @@ async def api_hc():
 async def api_agent_health(name: str):
     """Health-ping one Goober."""
     _agent_or_404(name); asyncio.create_task(agent_mgr.verify(name)); return {"ok": True}
+
+
+@app.post("/api/agents/{name}/probe")
+async def api_agent_probe(name: str):
+    """Re-learn one Goober's talents and re-run its vision check."""
+    _agent_or_404(name)
+
+    async def _go():
+        if await swarm._probe_one(name.upper()): await swarm._probe_vision(name.upper())
+    asyncio.create_task(_go()); return {"ok": True}
 
 
 @app.post("/api/env")

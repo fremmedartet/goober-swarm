@@ -11,7 +11,8 @@
 
 You describe the work. The orchestrator picks the best Goober to lead it (they bid for it). Independent parts go to
 the teammates best suited for them, and they all build **at the same time**. You watch it happen in your browser,
-with each Goober's live terminal one tab away.
+with every Goober in a Pokédex-style **Goober-dex** (mood, talents, stats, fuel, recent work) and its live
+terminal one click away.
 
 - 🆓 **Free tiers only**: Codex, Antigravity, Copilot, Grok, OpenCode, Mistral Vibe, Kilo, Rovo Dev and more.
 - ⚡ **Really parallel**: real work, split only where it makes sense, no busywork.
@@ -43,7 +44,7 @@ git clone https://github.com/sloev/goober-swarm && cd goober-swarm
 
 Then open **http://127.0.0.1:5700**:
 
-1. **Terminals** tab → click **Auth** on the Goobers you want and follow along. Device codes get a copy button.
+1. **Goobers** tab → click **Auth** on the Goobers you want and follow along. Device codes get a copy button.
 2. Click **Health Check**. Working Goobers turn green.
 3. **Tasks** tab → hit **🎨 Demo task** and watch them go. Then give them real work.
 
