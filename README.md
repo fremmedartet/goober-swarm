@@ -66,4 +66,4 @@ See [Development](https://sloev.github.io/goober-swarm/docs/development.html). A
 
 ---
 
-<p align="center">with 🐸 from <a href="https://supernihil.party">supernihil</a> · <a href="https://buymeacoffee.com/sloev">☕ buy me a coffee</a></p>
+<p align="center">MIT licensed · with 🐸 from <a href="https://supernihil.party">supernihil</a> · <a href="https://buymeacoffee.com/sloev">☕ buy me a coffee</a></p>
