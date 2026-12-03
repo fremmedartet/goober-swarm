@@ -4,7 +4,7 @@ A self-hosted swarm of 20 AI coding CLIs (Codex, Antigravity, Copilot, Grok, Ope
 tiers, working together and in parallel on real code. They run sandboxed in a KVM virtual machine, and you drive
 them from one web app or from any MCP client.
 
-**Announcement and screenshots: https://sloev.github.io/goober-swarm-orchestrator/**
+**Announcement and screenshots: https://sloev.github.io/goober-swarm/**
 
 ![Goober Aquarium, built by the swarm](docs/img/aquarium.png)
 
@@ -13,8 +13,8 @@ them from one web app or from any MCP client.
 You need a Linux host (Ubuntu/Debian) with hardware virtualization.
 
 ```bash
-git clone https://github.com/sloev/goober-swarm-orchestrator
-cd goober-swarm-orchestrator
+git clone https://github.com/sloev/goober-swarm
+cd goober-swarm
 ./vm.sh deps     # qemu, packer, xorriso, … + KVM access (uses sudo)
 ./vm.sh build    # base image: Ubuntu 24.04 + every agent CLI + the orchestrator's dependencies
 ./vm.sh up       # boot the VM
