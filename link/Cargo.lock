@@ -362,8 +362,8 @@ checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
 
 [[package]]
 name = "corvax"
-version = "0.1.0"
-source = "git+https://github.com/sloev/corvax-native?rev=f435577#f4355777fb9afbb53126871f45ceb4316e79d6a8"
+version = "0.2.0"
+source = "git+https://github.com/sloev/CORVAX?rev=4e7cbc9#4e7cbc9b862fd9544236b6d734e07c1bd8d294fe"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",

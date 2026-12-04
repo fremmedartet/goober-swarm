@@ -1,0 +1,152 @@
+//! Post for friends who are offline, and invite addresses, through CORVAX (github.com/sloev/CORVAX).
+//!
+//! Each swarm has a CORVAX identity derived from its own key (HKDF), and links it to its iroh ID: its Beacon carries
+//! `g` = the iroh ID and `b` = the iroh key's signature over "goober-cx-bind:<corvax address>". Every message we post
+//! carries the same pair, so the receiver knows which swarm wrote it (the CORVAX signature proves the address, the
+//! bind proves the address belongs to that swarm).
+//!
+//! When a friend can't be reached over iroh, a message is sealed to their CORVAX keys and left in their post boxes
+//! (kept up to 7 days at the anchors, `cx_hold`); their daemon picks it up when it comes back, even if we are offline
+//! by then. Messages bigger than one sealed message are split into parts and put back together on arrival.
+//! What arrives is handled exactly like a message over iroh: from friends, or a knock (an invite), nothing else.
+use std::{collections::HashMap, sync::Arc, time::{Duration, Instant}};
+
+use anyhow::{anyhow, Result};
+use corvax::{crypto::{hkdf, Identity}, peer::{Event, Peer}, record::Anchor, text::{hex, unhex, z32}};
+use iroh::{PublicKey, SecretKey, Signature};
+use serde_json::{json, Value};
+
+use crate::corvax::{anchors, Corvax};
+
+const KEEP_MS: u64 = 7 * 86400 * 1000;
+const PART: usize = 9000;                 // bytes of JSON per sealed message (≤ 16 KB sealed, even uncompressed)
+const REPUBLISH: Duration = Duration::from_secs(1800);
+
+pub fn bind_text(address: &str) -> String { format!("goober-cx-bind:{address}") }
+
+pub struct Post {
+    pub peer: Peer,
+    key: SecretKey,
+    bind: String,                           // hex signature: our iroh key over bind_text(our address)
+}
+
+/// A message that arrived by post, from a verified swarm (iroh ID).
+pub struct Arrived { pub from: PublicKey, pub body: Value }
+
+impl Post {
+    /// Start: join the anchors, publish our Beacon (with g and b), listen to our inboxes. Arrivals go to `tell`.
+    pub async fn start(key: SecretKey, cx: &Corvax, tell: Arc<dyn Fn(Arrived) + Send + Sync>) -> Result<Arc<Post>> {
+        let seed = hkdf(&key.to_bytes(), b"goober-swarm/corvax");
+        let net: Arc<dyn corvax::net::Net> = cx.net.clone();
+        let (peer, events) = Peer::new(Identity::new(seed), net);
+        let address = peer.address();
+        let bind = hex(&key.sign(bind_text(&address).as_bytes()).to_bytes());
+        peer.set_fields(vec![("g".into(), key.public().to_string()), ("b".into(), bind.clone())]);
+        let mut lines = String::new();
+        for a in anchors() {
+            if let Ok(r) = cx.net.http.get(format!("{a}/")).header("accept", "text/plain").send().await {
+                lines += &r.text().await.unwrap_or_default(); lines.push('\n');
+            }
+        }
+        let post = Arc::new(Post { peer: peer.clone(), key, bind });
+        let p = peer.clone();
+        let joined = tokio::task::spawn_blocking(move || { let n = p.join(&lines); if n > 0 { let _ = p.publish(None); p.listen(); } n }).await?;
+        if joined == 0 { return Err(anyhow!("no CORVAX anchor answered")); }
+        // Arrivals: verify who wrote it, put parts together, hand over.
+        std::thread::spawn(move || {
+            let mut parts: HashMap<String, (Vec<Option<String>>, Instant)> = HashMap::new();
+            while let Ok(ev) = events.recv() {
+                let Event::Message { from, body } = ev;
+                let Some(sender) = verify_bind(&from, &body) else { continue };
+                let whole = if let Some(m) = body.get("m") { Some(m.clone()) } else if let Some(p) = body.get("p") {
+                    reassemble(&mut parts, &from, p)
+                } else { None };
+                if let Some(b) = whole { tell(Arrived { from: sender, body: b }) }
+            }
+        });
+        let p = peer.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(REPUBLISH).await;
+                let p = p.clone();
+                let _ = tokio::task::spawn_blocking(move || p.publish(None)).await;
+            }
+        });
+        Ok(post)
+    }
+
+    pub fn address(&self) -> String { self.peer.address() }
+    pub fn x_hex(&self) -> String { hex(&self.peer.x_pub()) }
+
+    /// Seal `body` to a friend's CORVAX keys and leave it in their post boxes (split when big).
+    pub async fn send(&self, address: &str, x_hex: &str, body: &Value) -> Result<()> {
+        let to: [u8; 32] = corvax::text::key32(address).ok_or_else(|| anyhow!("bad CORVAX address"))?;
+        let x: [u8; 32] = unhex(x_hex).and_then(|v| v.try_into().ok()).ok_or_else(|| anyhow!("bad CORVAX x key"))?;
+        let me = json!({"g": self.key.public().to_string(), "b": self.bind});
+        let text = body.to_string();
+        let msgs: Vec<Value> = if text.len() <= PART {
+            vec![json!({"g": me["g"], "b": me["b"], "m": body})]
+        } else {
+            let id = hex(&corvax::crypto::random::<8>());
+            let chunks = split(&text, PART);
+            let n = chunks.len();
+            if n > 60 { return Err(anyhow!("too big to post ({} KB)", text.len() / 1000)); }
+            chunks.into_iter().enumerate().map(|(i, c)| json!({"g": me["g"], "b": me["b"], "p": [id, i, n, c]})).collect()
+        };
+        let peer = self.peer.clone();
+        tokio::task::spawn_blocking(move || -> Result<()> {
+            // Their inboxes from their Beacon when we can find it; else ours (all goober swarms share the anchors).
+            let inboxes: Vec<Anchor> = peer.resolve(&z32(&to)).map(|b| b.field("c").iter().filter_map(|l| Anchor::parse(l)).collect())
+                .unwrap_or_default();
+            for m in msgs { peer.post(&to, &x, &inboxes, m, Some(KEEP_MS)).map_err(|e| anyhow!("post: {e}"))?; }
+            Ok(())
+        }).await?
+    }
+
+    /// An invite address: the iroh ID and CORVAX x key behind it (from its Beacon, with the bind checked).
+    pub async fn resolve(&self, address: &str) -> Result<(PublicKey, String)> {
+        let peer = self.peer.clone();
+        let a = address.to_string();
+        let b = tokio::task::spawn_blocking(move || peer.resolve(&a)).await?.ok_or_else(|| anyhow!("no record for that address (yet)"))?;
+        let g = b.field("g").first().cloned().unwrap_or_default();
+        let sig = b.field("b").first().cloned().unwrap_or_default();
+        let id = verify_bind(address, &json!({"g": g, "b": sig})).ok_or_else(|| anyhow!("that address isn't a Goober Swarm"))?;
+        let x = b.x_pub().ok_or_else(|| anyhow!("record has no x key"))?;
+        Ok((id, hex(&x)))
+    }
+}
+
+/// The iroh ID behind a CORVAX address, if the bind signature checks out.
+fn verify_bind(address: &str, body: &Value) -> Option<PublicKey> {
+    let id: PublicKey = body.get("g")?.as_str()?.parse().ok()?;
+    let sig: [u8; 64] = unhex(body.get("b")?.as_str()?)?.try_into().ok()?;
+    id.verify(bind_text(address).as_bytes(), &Signature::from_bytes(&sig)).ok()?;
+    Some(id)
+}
+
+fn split(s: &str, max: usize) -> Vec<String> {
+    let (mut out, mut cur) = (Vec::new(), String::new());
+    for ch in s.chars() {
+        if cur.len() + ch.len_utf8() > max { out.push(std::mem::take(&mut cur)); }
+        cur.push(ch);
+    }
+    if !cur.is_empty() { out.push(cur); }
+    out
+}
+
+fn reassemble(parts: &mut HashMap<String, (Vec<Option<String>>, Instant)>, from: &str, p: &Value) -> Option<Value> {
+    let a = p.as_array()?;
+    let (id, i, n, c) = (a.first()?.as_str()?, a.get(1)?.as_u64()? as usize, a.get(2)?.as_u64()? as usize, a.get(3)?.as_str()?);
+    if n == 0 || n > 60 || i >= n { return None; }
+    parts.retain(|_, (_, t)| t.elapsed() < Duration::from_secs(7 * 86400));
+    if parts.len() > 64 { return None; }
+    let key = format!("{from}/{id}");
+    let e = parts.entry(key.clone()).or_insert_with(|| (vec![None; n], Instant::now()));
+    if e.0.len() != n { return None; }
+    e.0[i] = Some(c.to_string());
+    if e.0.iter().all(|x| x.is_some()) {
+        let text: String = parts.remove(&key)?.0.into_iter().map(|x| x.unwrap_or_default()).collect();
+        return serde_json::from_str(&text).ok();
+    }
+    None
+}

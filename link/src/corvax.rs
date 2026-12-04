@@ -8,15 +8,20 @@ use anyhow::{anyhow, Result};
 use corvax::{net::Net, topic};
 use iroh::{PublicKey, SecretKey};
 
-/// Anchors with topic storage over HTTPS (the Cloudflare Worker anchor).
-pub const ANCHORS: &[&str] = &["https://corvax.sloev.workers.dev"];
+/// Anchors with topic storage and post boxes over HTTPS (the Cloudflare Worker anchor). GOOBER_CORVAX_ANCHORS
+/// (comma-separated URLs) replaces them, e.g. to test against a local anchor.
+pub fn anchors() -> Vec<String> {
+    std::env::var("GOOBER_CORVAX_ANCHORS").ok().filter(|v| !v.trim().is_empty())
+        .map(|v| v.split(',').map(|x| x.trim().trim_end_matches('/').to_string()).collect())
+        .unwrap_or_else(|| vec!["https://corvax.sloev.workers.dev".to_string()])
+}
 pub use corvax::topic::LEASE_MS;
 const T: Duration = Duration::from_secs(10);
 
 pub fn now_ms() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0) }
 
 /// corvax's blocking `Net`, over our async HTTPS client (called from spawn_blocking).
-struct Https { http: reqwest::Client, rt: tokio::runtime::Handle }
+pub(crate) struct Https { pub(crate) http: reqwest::Client, rt: tokio::runtime::Handle }
 impl Net for Https {
     fn post(&self, url: &str, body: &[u8], timeout: Duration) -> std::io::Result<Vec<u8>> {
         self.rt.block_on(async {
@@ -29,7 +34,7 @@ impl Net for Https {
 }
 
 #[derive(Clone)]
-pub struct Corvax { net: Arc<Https> }
+pub struct Corvax { pub(crate) net: Arc<Https> }
 
 impl Corvax {
     pub fn new() -> Result<Self> {
@@ -46,8 +51,8 @@ impl Corvax {
         tokio::task::spawn_blocking(move || {
             let rec = topic::Record::make(topic, *key.public().as_bytes(), seq, now_ms() + LEASE_MS, |m| key.sign(m).to_bytes());
             let mut last = anyhow!("no anchors");
-            for a in ANCHORS {
-                match topic::publish(&*net, a, &[rec.clone()], T) {
+            for a in &anchors() {
+                match topic::publish(&*net, &a, &[rec.clone()], T) {
                     Ok(s) if s.first().is_some_and(|x| x == "ok" || x == "dup") => return Ok(()),
                     Ok(s) => last = anyhow!("{a}: {s:?}"),
                     Err(e) => last = anyhow!("{a}: {e}"),
@@ -62,8 +67,8 @@ impl Corvax {
         let net = self.net.clone();
         tokio::task::spawn_blocking(move || {
             let mut out: Vec<PublicKey> = Vec::new();
-            for a in ANCHORS {
-                for r in topic::find(&*net, a, &[topic], now_ms(), T).unwrap_or_default() {
+            for a in &anchors() {
+                for r in topic::find(&*net, &a, &[topic], now_ms(), T).unwrap_or_default() {
                     if let Ok(k) = PublicKey::from_bytes(&r.k) { if k != me && !out.contains(&k) { out.push(k) } }
                 }
             }

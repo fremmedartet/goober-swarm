@@ -55,10 +55,23 @@ def clean_color(s: str) -> str:
     return s if isinstance(s, str) and COLOR_RE.match(s) else "#58a6ff"
 
 
+CX_ADDR = re.compile(r"[ybndrfg8ejkmcpqxot1uwisza345h769]{52}")
+# Messages that may wait in a friend's CORVAX post box when their swarm is offline (delivered when it's back).
+POSTABLE = {"help", "help_status", "say", "accepted", "bye", "hi", "knock"}
+
+
+def clean_cx(v) -> Optional[dict]:
+    """A swarm's CORVAX post address {a, x}, or None."""
+    if isinstance(v, dict) and CX_ADDR.fullmatch(str(v.get("a", ""))) and re.fullmatch(r"[0-9a-f]{64}", str(v.get("x", ""))):
+        return {"a": v["a"], "x": v["x"]}
+    return None
+
+
 class Verse:
     def __init__(self, log=None):
         self.ws: Optional[WebSocket] = None
-        self.me = {"id": "", "ticket": ""}
+        self.me = {"id": "", "ticket": "", "cx": None}
+        self._hi_sent: set = set()               # friends we told our post address this session
         self.peers: Dict[str, dict] = {}          # id -> {"online", "path", "rtt_ms", "seen"}
         self._refs: Dict[str, asyncio.Future] = {}
         self.log = log or (lambda *a: None)
@@ -84,16 +97,23 @@ class Verse:
     async def _send_daemon(self, msg: dict):
         if self.ws: await self.ws.send_text(json.dumps(msg))
 
-    async def send(self, to: str, body: dict, timeout: float = 30) -> dict:
-        """Send a message to a swarm (friend ID, or a ticket when joining); returns its reply."""
+    async def send(self, to: str, body: dict, timeout: float = 45) -> dict:
+        """Send a message to a swarm (friend ID, or a ticket when joining); returns its reply ({"t": "ok", "posted":
+        true} when it went into their post box because they're offline)."""
         return (await self.send_full(to, body, timeout)).get("reply") or {}
 
-    async def send_full(self, to: str, body: dict, timeout: float = 30) -> dict:
+    def _hi(self) -> dict:
+        return {"t": "hi", "name": self.s["name"], "color": self.s["color"], "cx": self.me.get("cx")}
+
+    async def send_full(self, to: str, body: dict, timeout: float = 45, post: Optional[dict] = None) -> dict:
         if not self.ws: raise RuntimeError("The Gooberverse link isn't running (goober-link service in the VM).")
         ref = secrets.token_hex(6)
         fut = asyncio.get_running_loop().create_future()
         self._refs[ref] = fut
-        await self._send_daemon({"t": "send", "ref": ref, "to": to, "body": body})
+        msg = {"t": "send", "ref": ref, "to": to, "body": body}
+        post = post or ((self.s["friends"].get(to) or {}).get("cx") if body.get("t") in POSTABLE else None)
+        if post: msg["post"] = post       # offline? it waits in their CORVAX post box
+        await self._send_daemon(msg)
         try: res = await asyncio.wait_for(fut, timeout)
         finally: self._refs.pop(ref, None)
         if not res.get("ok"): raise RuntimeError(res.get("error") or "not delivered")
@@ -112,7 +132,7 @@ class Verse:
                 except ValueError: continue
                 t = m.get("t")
                 if t == "hello":
-                    self.me = {"id": str(m.get("id", "")), "ticket": str(m.get("ticket", ""))}
+                    self.me = {"id": str(m.get("id", "")), "ticket": str(m.get("ticket", "")), "cx": clean_cx(m.get("cx"))}
                     await self._sync_friends()
                     if self.s["plaza"]["on"]: await self._send_daemon({"t": "plaza", "on": True})
                 elif t == "plaza_state":
@@ -122,11 +142,16 @@ class Verse:
                                         "joining": bool(m.get("joining")), "error": str(m.get("error") or "")[:200]}
                 elif t == "plaza_msg":
                     self._on_plaza(str(m.get("from", "")), int(m.get("ts") or 0), m.get("body") or {})
-                elif t in ("sent", "plaza_sent"):
+                elif t == "cx":            # our post address (CORVAX) is ready
+                    self.me["cx"] = clean_cx(m); self._hi_sent.clear()
+                elif t in ("sent", "plaza_sent", "resolved"):
                     f = self._refs.get(str(m.get("ref")))
                     if f and not f.done(): f.set_result(m)
                 elif t == "peer":
                     pid = str(m.get("id"))
+                    if pid in self.s["friends"] and m.get("online") and self.me.get("cx") and pid not in self._hi_sent:
+                        self._hi_sent.add(pid)     # once a session: make sure they have our post address
+                        asyncio.create_task(self._quiet_send(pid, self._hi()))
                     if pid in self.s["friends"]:
                         self.peers[pid] = {"online": bool(m.get("online")), "path": str(m.get("path", ""))[:40],
                                            "rtt_ms": int(m.get("rtt_ms") or 0), "seen": time.time() if m.get("online") else
@@ -163,7 +188,7 @@ class Verse:
             if inv["expires"] < time.time(): return {"t": "refused", "why": "That invite expired. Ask for a new one."}
             if frm in self.s["requests"]: return {"t": "ok", "note": "already asked"}
             self.s["requests"][frm] = {"name": clean_name(body.get("name")), "color": clean_color(body.get("color")),
-                                       "secret": body["secret"], "at": time.time()}
+                                       "secret": body["secret"], "at": time.time(), "cx": clean_cx(body.get("cx"))}
             self._save()
             if inv.get("for") == frm:      # we invited exactly this swarm from the plaza: no need to ask again
                 asyncio.create_task(self.decide(frm, True))
@@ -174,7 +199,7 @@ class Verse:
             pend = self.s.get("joining", {}).pop(frm, None)
             if pend is None: return
             self.s["friends"][frm] = {"name": clean_name(body.get("name")), "color": clean_color(body.get("color")),
-                                      "since": time.time()}
+                                      "since": time.time(), "cx": clean_cx(body.get("cx"))}
             self._save(); await self._sync_friends()
             self.log(f"🌌 {clean_name(body.get('name'))} accepted: you're connected.")
         elif t == "bye" and frm in self.s["friends"]:
@@ -184,6 +209,7 @@ class Verse:
         elif t == "hi" and frm in self.s["friends"]:   # name/colour changes
             f = self.s["friends"][frm]
             f["name"], f["color"] = clean_name(body.get("name")), clean_color(body.get("color"))
+            if clean_cx(body.get("cx")): f["cx"] = clean_cx(body.get("cx"))
             self._save()
         elif frm not in self.s["friends"]:
             return {"t": "refused", "why": "not a friend"}
@@ -404,7 +430,8 @@ class Verse:
                                "map": sc.ph, "repo": str(ws.active_repo)}
         self._save()
         hidden = sc.summary()
-        return (f"Sent to {self._fname(fid)}. They decide whether their swarm takes it on."
+        return (f"Sent to {self._fname(fid)}" + (" (their swarm is offline: it waits in its post box)" if res.get("posted") else "")
+                + ". They decide whether their swarm takes it on."
                 + (f" Replaced before sending: {hidden}." if hidden else ""))
 
     def _on_help(self, frm: str, body: dict) -> dict:
@@ -633,7 +660,8 @@ class Verse:
         secret = link.rsplit(".", 1)[1]
         self.s["invites"][secret]["for"] = sid
         self._save()
-        res = await self.send(sid, {"t": "knock", "plaza_invite": link, "name": self.s["name"], "color": self.s["color"]})
+        res = await self.send(sid, {"t": "knock", "plaza_invite": link, "name": self.s["name"], "color": self.s["color"],
+                                    "cx": self.me.get("cx")})
         if res.get("t") != "ok": raise RuntimeError(res.get("why") or "They didn't take the invite.")
         return f"Invite sent to {m['name']}. If they accept, you're connected."
 
@@ -687,7 +715,7 @@ class Verse:
         self.s["name"], self.s["color"] = clean_name(name), clean_color(color)
         self._save()
         for fid in self.s["friends"]:
-            asyncio.create_task(self._quiet_send(fid, {"t": "hi", "name": self.s["name"], "color": self.s["color"]}))
+            asyncio.create_task(self._quiet_send(fid, self._hi()))
 
     async def _quiet_send(self, to: str, body: dict):
         try: await self.send(to, body)
@@ -698,20 +726,41 @@ class Verse:
         secret = secrets.token_urlsafe(12)
         self.s["invites"][secret] = {"created": time.time(), "expires": time.time() + INVITE_DAYS * 86400}
         self._save()
+        if self.me.get("cx"): return f"{SITE}#cx.{self.me['cx']['a']}.{secret}"   # works while we're offline too
         return f"{SITE}#{self.me['ticket']}.{secret}"
 
+    async def _resolve(self, address: str) -> dict:
+        if not self.ws: raise RuntimeError("The Gooberverse link isn't running (goober-link service in the VM).")
+        ref = secrets.token_hex(6)
+        fut = asyncio.get_running_loop().create_future()
+        self._refs[ref] = fut
+        await self._send_daemon({"t": "resolve", "ref": ref, "a": address})
+        try: res = await asyncio.wait_for(fut, 30)
+        finally: self._refs.pop(ref, None)
+        if not res.get("ok"): raise RuntimeError(f"Couldn't find that swarm: {res.get('error') or 'no answer'}")
+        return res
+
     async def join(self, link: str) -> str:
-        m = re.search(r"(endpoint[a-z2-7]+)\.([\w-]{8,40})\s*$", link.strip())
-        if not m: raise ValueError("That isn't a Gooberverse invite link.")
-        ticket, secret = m.groups()
-        if self.me["ticket"] and ticket == self.me["ticket"]: raise ValueError("That's your own invite link.")
-        res = await self.send_full(ticket, {"t": "knock", "secret": secret, "name": self.s["name"], "color": self.s["color"]})
+        link = link.strip()
+        knock = {"t": "knock", "name": self.s["name"], "color": self.s["color"], "cx": self.me.get("cx")}
+        if m := re.search(r"cx\.([ybndrfg8ejkmcpqxot1uwisza345h769]{52})\.([\w-]{8,40})\s*$", link):
+            address, secret = m.groups()       # a CORVAX address: find the swarm behind it (works while it's offline)
+            if self.me.get("cx") and address == self.me["cx"]["a"]: raise ValueError("That's your own invite link.")
+            r = await self._resolve(address)
+            res = await self.send_full(r["id"], {**knock, "secret": secret}, post={"a": address, "x": r["x"]})
+        elif m := re.search(r"(endpoint[a-z2-7]+)\.([\w-]{8,40})\s*$", link):
+            ticket, secret = m.groups()
+            if self.me["ticket"] and ticket == self.me["ticket"]: raise ValueError("That's your own invite link.")
+            res = await self.send_full(ticket, {**knock, "secret": secret})
+        else: raise ValueError("That isn't a Gooberverse invite link.")
         reply, peer = res.get("reply") or {}, str(res.get("peer", ""))
         if reply.get("t") != "ok": raise RuntimeError(reply.get("why") or "They didn't take the request.")
         if peer in self.s["friends"]: return "You're already connected."
         # Remember who we knocked on, so only their "accepted" is believed (and the daemon lets it through).
         self.s.setdefault("joining", {})[peer] = {"at": time.time()}
         self._save(); await self._sync_friends()
+        if reply.get("posted"):
+            return "Their swarm is offline: your request waits in its post box. You're connected once they accept."
         return "Request sent. You're connected as soon as they accept."
 
     async def decide(self, rid: str, accept: bool) -> str:
@@ -720,9 +769,9 @@ class Verse:
         if accept:
             inv = self.s["invites"].get(req["secret"])
             if inv: inv["used"] = True
-            self.s["friends"][rid] = {"name": req["name"], "color": req["color"], "since": time.time()}
+            self.s["friends"][rid] = {"name": req["name"], "color": req["color"], "since": time.time(), "cx": req.get("cx")}
             self._save(); await self._sync_friends()
-            await self._quiet_send(rid, {"t": "accepted", "name": self.s["name"], "color": self.s["color"]})
+            await self._quiet_send(rid, {"t": "accepted", "name": self.s["name"], "color": self.s["color"], "cx": self.me.get("cx")})
             return f"{req['name']} is now in your Gooberverse."
         self._save()
         return "Declined."

@@ -14,6 +14,24 @@ relay as fallback). There's no Goober Swarm server in the middle.
 
 **Remove** disconnects: the other swarm is told, and its messages are refused from then on.
 
+An invite link looks like `…/join.html#cx.<address>.<secret>`: the address is your swarm's
+[CORVAX](https://github.com/sloev/CORVAX) address, so the link keeps working when your swarm's network changes, and
+a friend can use it **while your swarm is off**: the request waits in your post box (below) until you're back.
+
+## Friends who are offline: post boxes {#post}
+
+You and your friends are rarely online at the same time. When a friend's swarm can't be reached, conversation
+messages, help requests, their results and connect requests go into the friend's **post box** instead, and arrive
+when their swarm is back, for up to 7 days, even if yours is off by then. A friend's line shows **📮 post works**
+once you both run v2.7.0 or later.
+
+- Post is **sealed** to the friend's swarm (end-to-end encrypted and signed): the anchors that keep it (CORVAX
+  anchors, by default `corvax.sloev.workers.dev`) only see that *some* message waits for *some* address, its size and
+  when it was left. Big messages (a help result) are split into parts and put back together on arrival.
+- Every swarm's CORVAX identity is derived from its own key and tied to its swarm ID with a signature, so post from a
+  swarm is accepted exactly like a direct message from it: only from friends, plus connect requests with a valid invite.
+- Everything else (online state, conversations while you're both online) still goes directly between swarms over iroh.
+
 ## Cooperating, never lending {#cooperate}
 
 One rule holds everywhere: **every swarm only ever works for its own owner, on its own accounts.** Your Goobers are
@@ -134,6 +152,9 @@ half is your swarm's ID) and carries messages. It is deliberately dumb and caref
 Inside the VM, QEMU's network address translation prevents direct connections to other networks, so connections to
 friends usually go **via relay** (n0's public relays): a fraction of a second slower, which doesn't matter for what
 swarms send each other.
+
+Post (see [post boxes](#post)) goes through CORVAX anchors over HTTPS: sealed, kept at most 7 days, deleted once
+picked up.
 
 The invite link points to `goober-swarm.github.io/join.html`. The invite itself is the part after `#`, which
 browsers never send to a server. That page only opens your own Goober Swarm at `127.0.0.1:5700` with the invite

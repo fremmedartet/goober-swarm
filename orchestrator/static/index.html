@@ -613,7 +613,7 @@ function renderVerse(v) {
   $('vfriends').innerHTML = (f.length ? f.map(x => `<div class="swarm">
       ${sdot(x.name, x.color)}<div style="min-width:0"><b style="color:${escA(x.color)}">${esc(x.name)}</b>
       <div class="meta">${x.online ? `<span class="online">● online</span> · ${x.path.startsWith('direct') ? '⚡ direct' : '↻ via relay'} · ${x.rtt_ms} ms`
-        : `<span class="offline">○ offline</span>${x.seen ? ' · seen ' + ago(x.seen) + ' ago' : ''}`} · connected ${ago(x.since)} ago</div></div>
+        : `<span class="offline">○ offline</span>${x.seen ? ' · seen ' + ago(x.seen) + ' ago' : ''}${x.cx ? ' · <span title="Messages and help requests wait in their CORVAX post box (up to 7 days) and arrive when their swarm is back">📮 post works</span>' : ''}`} · connected ${ago(x.since)} ago</div></div>
       <label class="vtalk" style="margin-left:auto" title="Your Goobers join conversations with ${escA(x.name)}: at most ${(v.talk[x.id] || {}).per_hour || 20} messages an hour, ${(v.talk[x.id] || {}).rounds || 4} in a row before a person speaks. Free Goobers only, never 🔍 ones.">
         <input type="checkbox" ${(v.talk[x.id] || {}).on ? 'checked' : ''} onchange="verseTalk('${x.id}', this.checked)"> Goobers talk</label>
       <button class="mini sec" onclick="verseRemove('${x.id}', '${escA(x.name)}')" title="Disconnect: they're told, and can't reach you anymore">Remove</button></div>`).join('')

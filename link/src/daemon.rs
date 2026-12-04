@@ -8,14 +8,17 @@
 //!   - sends messages the orchestrator asks it to send (to a friend's ID, or to an invite ticket when joining);
 //!   - pings every friend every 30s and reports online / direct-or-relay / round trip.
 //!   - joins the public plaza when the orchestrator says so (plaza.rs: signed messages over iroh-gossip).
+//!   - post (post.rs): when a friend can't be reached, a message given a "post" address goes into their CORVAX post
+//!     boxes; what arrives by post is handled like an iroh message (friends, or knocks).
 //! It never runs anything it receives. Messages are JSON, one per bi-directional QUIC stream, at most 256 KiB.
 //!
 //! Websocket protocol (JSON text frames):
-//!   daemon -> orchestrator: {"t":"hello","id","ticket"} | {"t":"msg","from","body"} | {"t":"peer","id","online","path"}
+//!   daemon -> orchestrator: {"t":"hello","id","ticket","cx"?:{"a","x"}} | {"t":"cx","a","x"} | {"t":"resolved","ref","ok","id","x","error"} | {"t":"msg","from","body"} | {"t":"peer","id","online","path"}
 //!                           | {"t":"sent","ref","ok","reply","peer","error"?}
 //!                           | {"t":"plaza_state","on","neighbors"} | {"t":"plaza_msg","from","ts","body"} | {"t":"plaza_sent","ref","ok"}
 //!   orchestrator -> daemon: {"t":"friends","ids":[...]} (friends, plus swarms we asked to join)
-//!                           | {"t":"verdict","ref","reply"} (answer to a knock; the daemon passes it back) | {"t":"send","ref","to": ID or ticket,"body"}
+//!                           | {"t":"verdict","ref","reply"} (answer to a knock; the daemon passes it back) | {"t":"send","ref","to": ID or ticket,"body","post"?:{"a","x"}}
+//!                           | {"t":"resolve","ref","a"} (an invite's CORVAX address -> iroh ID and x key)
 //!                           | {"t":"plaza","on"} | {"t":"plaza_say","ref","body"}
 use std::{
     collections::{HashMap, HashSet},
@@ -36,7 +39,7 @@ use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot, Mutex};
 use tokio_tungstenite::tungstenite::Message as WsMsg;
 
-use crate::{path_of, plaza::Plaza, VERSE_ALPN};
+use crate::{corvax::Corvax, path_of, plaza::Plaza, post::{Arrived, Post}, VERSE_ALPN};
 
 const MAX_MSG: usize = 256 * 1024;
 const PING_EVERY: Duration = Duration::from_secs(30);
@@ -51,6 +54,7 @@ struct Shared {
     verdicts: Mutex<HashMap<u64, oneshot::Sender<Value>>>,   // knocks waiting for the orchestrator's answer
     next_ref: std::sync::atomic::AtomicU64,
     plaza: Arc<Plaza>,
+    post: Mutex<Option<Arc<Post>>>,
 }
 
 impl Shared {
@@ -175,17 +179,72 @@ async fn handle_orch(s: Arc<Shared>, text: String) {
             let r = v.get("ref").cloned().unwrap_or(json!(null));
             let to = v.get("to").and_then(|x| x.as_str()).unwrap_or("").to_string();
             let body = v.get("body").cloned().unwrap_or(json!({}));
+            let post_to = v.get("post").cloned();
             tokio::spawn(async move {
                 let addr = parse_target(&to);
                 let peer = addr.as_ref().map(|a| a.id.to_string()).unwrap_or_default();
                 let res = match addr { Ok(a) => s.request(a, &body).await, Err(e) => Err(e) };
                 match res {
                     Ok(reply) => s.tell(json!({"t": "sent", "ref": r, "ok": true, "reply": reply, "peer": peer})),
-                    Err(e) => s.tell(json!({"t": "sent", "ref": r, "ok": false, "error": e.to_string()})),
+                    Err(e) => {
+                        // Not reachable now: leave it in their post boxes, when we know their CORVAX keys.
+                        let post = s.post.lock().await.clone();
+                        let (a, x) = (post_to.as_ref().and_then(|p| p.get("a")).and_then(|x| x.as_str()).unwrap_or(""),
+                                      post_to.as_ref().and_then(|p| p.get("x")).and_then(|x| x.as_str()).unwrap_or(""));
+                        match post {
+                            Some(p) if !a.is_empty() => match p.send(a, x, &body).await {
+                                Ok(()) => s.tell(json!({"t": "sent", "ref": r, "ok": true, "reply": {"t": "ok", "posted": true}, "peer": peer})),
+                                Err(e2) => s.tell(json!({"t": "sent", "ref": r, "ok": false, "error": format!("{e}; post: {e2}")})),
+                            },
+                            _ => s.tell(json!({"t": "sent", "ref": r, "ok": false, "error": e.to_string()})),
+                        }
+                    }
+                }
+            });
+        }
+        Some("resolve") => {
+            let r = v.get("ref").cloned().unwrap_or(json!(null));
+            let a = v.get("a").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            tokio::spawn(async move {
+                let post = s.post.lock().await.clone();
+                let res = match post { Some(p) => p.resolve(&a).await, None => Err(anyhow!("CORVAX isn't connected yet")) };
+                match res {
+                    Ok((id, x)) => s.tell(json!({"t": "resolved", "ref": r, "ok": true, "id": id.to_string(), "x": x})),
+                    Err(e) => s.tell(json!({"t": "resolved", "ref": r, "ok": false, "error": e.to_string()})),
                 }
             });
         }
         _ => {}
+    }
+}
+
+/// Our CORVAX side (post boxes, invite address): retried until an anchor answers. Arrivals are handled like iroh
+/// messages: a friend's goes to the orchestrator, a knock only within the knock rate limit, anything else is dropped.
+async fn start_post(s: Arc<Shared>, key: SecretKey) {
+    let (tx, mut rx) = mpsc::unbounded_channel::<Arrived>();
+    let tell: Arc<dyn Fn(Arrived) + Send + Sync> = Arc::new(move |a| { let _ = tx.send(a); });
+    let mut wait = 5;
+    loop {
+        let started = match Corvax::new() { Ok(cx) => Post::start(key.clone(), &cx, tell.clone()).await, Err(e) => Err(e) };
+        match started {
+            Ok(p) => {
+                s.tell(json!({"t": "cx", "a": p.address(), "x": p.x_hex()}));
+                eprintln!("gooberverse: post address {}", p.address());
+                *s.post.lock().await = Some(p);
+                break;
+            }
+            Err(e) => { eprintln!("gooberverse: CORVAX: {e}; retrying in {wait}s"); tokio::time::sleep(Duration::from_secs(wait)).await; wait = (wait * 2).min(600); }
+        }
+    }
+    while let Some(a) = rx.recv().await {
+        let kind = a.body.get("t").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let friend = s.friends.lock().await.contains(&a.from);
+        if friend || (kind == "knock" && s.knock_allowed().await) {
+            let mut body = a.body;
+            if let Some(o) = body.as_object_mut() { o.insert("by_post".into(), json!(true)); }
+            let s2 = s.clone();
+            tokio::spawn(async move { s2.ask_orch(&a.from, body).await; });
+        }
     }
 }
 
@@ -216,13 +275,14 @@ pub async fn run(key: SecretKey, url: String) -> Result<()> {
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
     let gossip = iroh_gossip::Gossip::builder().spawn(ep.clone());
     let ptx = tx.clone();
-    let plaza = Arc::new(Plaza::new(gossip.clone(), key, Arc::new(move |v: Value| { let _ = ptx.send(v.to_string()); })));
+    let plaza = Arc::new(Plaza::new(gossip.clone(), key.clone(), Arc::new(move |v: Value| { let _ = ptx.send(v.to_string()); })));
     let s = Arc::new(Shared { ep: ep.clone(), friends: Mutex::new(HashSet::new()), conns: Mutex::new(HashMap::new()),
                               to_orch: tx, knocks: Mutex::new(Vec::new()), verdicts: Mutex::new(HashMap::new()),
-                              next_ref: std::sync::atomic::AtomicU64::new(1), plaza });
+                              next_ref: std::sync::atomic::AtomicU64::new(1), plaza, post: Mutex::new(None) });
     let _router = Router::builder(ep.clone()).accept(VERSE_ALPN, Verse(s.clone()))
         .accept(iroh_gossip::ALPN, gossip.clone()).spawn();
     tokio::spawn(presence(s.clone()));
+    tokio::spawn(start_post(s.clone(), key.clone()));
     eprintln!("gooberverse: id {}", ep.id());
 
     // Keep the orchestrator connection up (it restarts on every code change): reconnect every 3s.
@@ -231,7 +291,8 @@ pub async fn run(key: SecretKey, url: String) -> Result<()> {
             Ok((ws, _)) => {
                 eprintln!("gooberverse: connected to the orchestrator");
                 let (mut wtx, mut wrx) = ws.split();
-                let hello = json!({"t": "hello", "id": ep.id().to_string(), "ticket": EndpointTicket::new(ep.addr()).to_string()});
+                let cx = s.post.lock().await.as_ref().map(|p| json!({"a": p.address(), "x": p.x_hex()}));
+                let hello = json!({"t": "hello", "id": ep.id().to_string(), "ticket": EndpointTicket::new(ep.addr()).to_string(), "cx": cx});
                 if wtx.send(WsMsg::text(hello.to_string())).await.is_err() { continue; }
                 loop {
                     tokio::select! {
