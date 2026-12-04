@@ -21,7 +21,8 @@ AUTH_PATTERNS = ["not logged in", "please log in", "please login", "login requir
                  "invalid api key", "no api key", "api key not", "set an auth method", "auth method",
                  "authenticate", "credentials", "llm not set", "no provider", "sign in", "run /auth",
                  "no model configured", "/login", "no longer supported", "upgrade your plan"]
-RATE_PATTERNS = ["rate limit", "rate-limit", "quota exceeded", "429", "too many requests", "resource_exhausted"]
+RATE_PATTERNS = ["rate limit", "rate-limit", "quota exceeded", "429", "too many requests", "resource_exhausted",
+                 "tokens per minute", "request too large"]   # Groq: over the per-minute token cap: wait, or another Goober
 CTX_PATTERNS = ["context length", "maximum context", "conversation is too long", "context window"]
 
 
@@ -65,6 +66,36 @@ LOGS = " 🔍 logs prompts"
 # Fallbacks if a model rotates out of OpenCode's free pool (best first; zero-retention models preferred)
 OC_FALLBACK = ["opencode/deepseek-v4.1-flash-free", "opencode/hy4-flash-free", "opencode/mimo-v2.6-flash-free",
                "opencode/nemotron-3.5-lightning-free", "opencode/nemotron-3.5-super-vl-free", "opencode/big-pickle"]
+
+
+# Providers whose free tier caps tokens per minute below opencode's own system prompt + tool schemas (~12-16K):
+# Groq allows 6-8K. Their models run as a slim opencode agent: a short prompt and no opencode tools. Goobers lose
+# nothing: they work through the swarm's text commands (@READ, @WRITE, @RUN), which the orchestrator carries out.
+SLIM_PREFIXES = ("groq/",)
+SLIM_AGENT = "goober-slim"
+OC_CONFIG = Path.home() / ".config" / "opencode" / "opencode.json"
+
+
+def slim_args(model: str) -> List[str]:
+    if not model.startswith(SLIM_PREFIXES): return []
+    ensure_slim_agent()     # cheap; survives someone rewriting opencode's config
+    return ["--agent", SLIM_AGENT]
+
+
+def ensure_slim_agent():
+    """Add the slim agent to opencode's config (keeps everything else in it)."""
+    try:
+        cfg = json.loads(OC_CONFIG.read_text()) if OC_CONFIG.exists() else {"$schema": "https://opencode.ai/config.json"}
+        want = {"description": "Small context for free tiers with low token-per-minute limits (Groq): no tools",
+                "mode": "primary", "tools": {"*": False},
+                "prompt": "You are a concise, expert software engineer working inside a team of AI agents. Follow the "
+                          "instructions in each message exactly, including its text commands. Be brief."}
+        if (cfg.get("agent") or {}).get(SLIM_AGENT) == want: return
+        cfg.setdefault("agent", {})[SLIM_AGENT] = want
+        OC_CONFIG.parent.mkdir(parents=True, exist_ok=True)
+        OC_CONFIG.write_text(json.dumps(cfg, indent=2) + "\n")
+    except (OSError, ValueError) as e:
+        print(f"opencode slim agent: {e}")
 
 
 def oc(name, provider, talents, model, **kw):
@@ -320,6 +351,7 @@ class AgentManager:
         self.live_models: set = set()
         self._models_at = 0.0
         self._migrate_env()
+        ensure_slim_agent()
         saved = db.load_agents()
         self.agents: Dict[str, AgentState] = {}
         for c in ROSTER:
@@ -393,7 +425,7 @@ class AgentManager:
         """One turn on this agent's own opencode session (`run --format json -s <id>`), rendered as a transcript."""
         self._show_prompt(a, prompt)
         model = self.model_for(a)
-        cmd = ["opencode", "run", "--format", "json", "-m", model]
+        cmd = ["opencode", "run", "--format", "json", "-m", model, *slim_args(model)]
         if a.conversation_id: cmd += ["-s", a.conversation_id]
         cmd.append(prompt)
         cmd += self._image_args(a, images)   # after the prompt: -f takes several values
@@ -528,6 +560,7 @@ class AgentManager:
         template = a.config.cmd
         model = self.model_for(a)
         cmd = [part.replace("{prompt}", prompt).replace("{model}", model) for part in template]
+        if a.config.cmd[0] == "opencode": cmd[2:2] = slim_args(model)    # opencode run --agent goober-slim …
         return cmd + self._image_args(a, images), env
 
     @staticmethod
