@@ -341,10 +341,24 @@ footer{color:var(--dim);font-size:13px;margin-top:30px}
  transition:transform .2s;box-shadow:0 0 40px #000}aside.open{transform:none}
  #menu{display:inline-block;position:sticky;top:8px;z-index:6;background:var(--panel);border:1px solid var(--line);color:var(--fg);
  border-radius:6px;padding:5px 12px;font-size:15px;margin-bottom:6px}}
+@media(max-width:640px){
+ pre{white-space:pre-wrap;overflow-wrap:anywhere}
+ .tw{overflow:visible}.tw table,.tw tbody,.tw tr,.tw td,table.kv,table.kv tbody,table.kv tr,table.kv th,table.kv td{display:block;width:auto}
+ .tw thead,.tw tr:has(th){display:none}
+ .tw tr{border:1px solid #21262d;border-radius:8px;padding:6px 10px;margin:8px 0}
+ .tw td{border:none;padding:3px 0;overflow-wrap:anywhere}
+ .tw td[data-th]::before{content:attr(data-th);display:block;color:var(--dim);font-size:11px;text-transform:uppercase;letter-spacing:.04em}
+ table.kv tr{border-bottom:1px solid #21262d;padding:4px 0}table.kv th,table.kv td{border:none;padding:2px 0}
+ code{overflow-wrap:anywhere}}
 """
 
 JS = """
 const idx = %s;
+// phones: tables become cards; label each cell with its column heading
+document.querySelectorAll('.tw table').forEach(t => {
+  const heads = [...t.querySelectorAll('tr:first-child th')].map(th => th.textContent.trim());
+  t.querySelectorAll('tr').forEach(tr => [...tr.children].forEach((td, i) => { if (td.tagName === 'TD' && heads[i]) td.dataset.th = heads[i]; }));
+});
 const q = document.getElementById('q'), res = document.getElementById('results'), nav = document.getElementById('nav');
 q.addEventListener('input', () => {
   const t = q.value.trim().toLowerCase();

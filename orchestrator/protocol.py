@@ -73,7 +73,8 @@ TAG_LINES = [
     ("all", "  @ASK:question         ask the user something only they can answer; wait for the reply"),
     ("lead", "  @SPLIT:brief|files    one sizeable independent part; the orchestrator picks who does it (parallel)"),
     ("lead", "  @TO:NAME|brief        give a part to one specific teammate"),
-    ("all", "  @GIT:STATUS  or  @GIT:COMMIT:message  (commit + push)"),
+    ("all", "  @GIT:STATUS  or  @GIT:COMMIT:message  (commit + push)  or  @GIT:CLONE:owner/repo [branch]  (clone a repo\n"
+            "    and work in it; the user may have to approve)  or  @GIT:REPOS  (repos in the workspace)"),
     ("all", "  @DONE:summary         when your work is complete"),
     ("all", "  @BLOCKED:reason       when you cannot continue"),
 ]
@@ -235,7 +236,10 @@ class SwarmOrchestrator:
             self.update_settings(run_allow=self.settings["run_allow"] + [pattern.strip() or r["cmd"]])
         if decision in ("allow", "always"):
             self.log_msg("USER", r["agent"], "RUN", f"✓ allowed: {r['cmd']}", r["tid"])
-            if r.get("port"):
+            if r.get("clone"):
+                res = await asyncio.to_thread(self.ws.clone_repo, *r["clone"])
+                self.log_msg(r["agent"], "ORCHESTRATOR", "GIT", res[:1500], r["tid"])
+            elif r.get("port"):
                 res = await self._serve(r["tid"], r["agent"], r["cmd"], r["port"])
             else:
                 res = await self._run(r["cmd"])
@@ -261,6 +265,24 @@ class SwarmOrchestrator:
         rid = f"r{int(time.time() * 1000)}{random.randint(10, 99)}"
         self.pending_runs[rid] = {"id": rid, "tid": tid, "agent": agent, "cmd": cmd, "sub": sub, "ts": time.time(),
                                   "port": port}
+        self.log_msg(agent, "USER", "APPROVE", f"{rid}|{cmd}", tid)
+        return None
+
+    async def _request_clone(self, tid: str, agent: str, url: str, branch: str, sub: str) -> Optional[str]:
+        """@GIT:CLONE follows the run mode too (it fetches code and switches the swarm's active repo)."""
+        from git_fs import normalize_repo
+        norm = normalize_repo(url)
+        if not norm: return f"[GIT ERROR] Not a repo URL: {url!r} (use owner/repo or an https URL)"
+        cmd = f"git clone {norm}" + (f" -b {branch}" if branch else "")
+        mode = self.settings["run_mode"]
+        if mode == "off": return f"[GIT DISABLED] Running commands is turned off by the user, cloning too: `{cmd}`."
+        if mode == "all" or self.run_allowed(cmd):
+            res = await asyncio.to_thread(self.ws.clone_repo, norm, branch)
+            self.log_msg(agent, "ORCHESTRATOR", "GIT", res[:1500], tid)
+            return res
+        rid = f"r{int(time.time() * 1000)}{random.randint(10, 99)}"
+        self.pending_runs[rid] = {"id": rid, "tid": tid, "agent": agent, "cmd": cmd, "sub": sub, "ts": time.time(),
+                                  "port": 0, "clone": [norm, branch]}
         self.log_msg(agent, "USER", "APPROVE", f"{rid}|{cmd}", tid)
         return None
 
@@ -300,14 +322,20 @@ class SwarmOrchestrator:
 
     def _on_turn(self, name: str, verdict: str):
         """Every request a Goober makes (work, chat, bids, probes) feeds its usage meter. A rate limit teaches us its
-        limit: the number of requests it had made in the 24 hours before."""
+        daily limit: the number of requests that *worked* in the 24 hours before (failed ones, e.g. an upstream
+        provider being busy, say nothing about your quota). Later successes beyond it raise it again."""
         s = self.stats.setdefault(name, {"done": 0, "blocked": 0, "turns": 0, "secs": 0.0, "fails": 0, "streak": 0})
         now = time.time()
         reqs = [t for t in s.get("reqs", []) if now - t < 86400] + [now]
         s["reqs"] = reqs[-600:]
         s["recent"] = (s.get("recent", "") + {"OK": "o", "TIMEOUT": "t", "RATE": "r", "AUTH": "a"}.get(verdict, "e"))[-10:]
+        oks = [t for t in s.get("oks", []) if now - t < 86400] + ([now] if verdict == "OK" else [])
+        s["oks"] = oks[-600:]
         if verdict == "RATE":
-            s["limit_seen"], s["limit_at"] = len(reqs), now
+            s["limit_at"] = now
+            if len(oks) >= 3: s["limit_ok"] = len(oks)   # fewer: the provider was busy, not our quota used up
+        elif verdict == "OK" and s.get("limit_ok") and len(oks) > s["limit_ok"]:
+            s["limit_ok"] = len(oks)
         a = self.agents.get(name)
         if a:
             s["tokens"] = s.get("tokens", 0) + (a.last_tokens or 0)
@@ -338,9 +366,15 @@ class SwarmOrchestrator:
         s = self.stats.get(name, {})
         now = time.time()
         reqs = [t for t in s.get("reqs", []) if now - t < 86400]
-        return {"today": len(reqs), "hour": sum(1 for t in reqs if now - t < 3600), "recent": s.get("recent", ""),
-                "limit": s.get("limit_seen"), "limit_at": s.get("limit_at"), "tokens": s.get("tokens", 0),
+        oks = [t for t in s.get("oks", []) if now - t < 86400]
+        return {"today": len(reqs), "ok_today": len(oks), "hour": sum(1 for t in reqs if now - t < 3600),
+                "recent": s.get("recent", ""),
+                "limit": s.get("limit_ok"), "limit_at": s.get("limit_at"), "tokens": s.get("tokens", 0),
                 "busy_secs": round(s.get("busy_secs", 0))}
+
+    def doing(self, name: str) -> List[str]:
+        """The goals of the tasks this Goober is working on right now (empty: idle, or a background check/bid)."""
+        return [self.tasks[t]["goal"].split("\n")[0][:90] for t in self.inflight.get(name, ()) if t in self.tasks]
 
     def recent_work(self, name: str, n: int = 4) -> List[dict]:
         """The latest tasks a Goober took part in, and its role (lead, helper, reviewer, chat)."""
@@ -522,7 +556,7 @@ class SwarmOrchestrator:
         if not t["subtasks"]: return "none"
         return "; ".join(f"{s['id']} {s.get('to') or '?'}: {s['status']}" for s in t["subtasks"][-12:])
 
-    ACTION_KINDS = ("READ", "WRITE", "RUN", "SHOT", "SEARCH", "DIFF", "FETCH", "APPROVE", "ASK", "DELEGATE", "SUBTASK")
+    ACTION_KINDS = ("READ", "WRITE", "RUN", "SHOT", "SEARCH", "DIFF", "FETCH", "APPROVE", "ASK", "DELEGATE", "SUBTASK", "GIT")
 
     def _my_actions(self, tid: str, name: str, limit: int = 14) -> str:
         """What this Goober already did in this task. CLIs without a persistent session start every turn from scratch;
@@ -1287,7 +1321,20 @@ class SwarmOrchestrator:
                 self.log_msg(target, "USER", "ASK", arg, tid)
                 waiting = True
             elif cmd == "GIT":
-                if arg.upper() == "STATUS":
+                sub_cmd, _, rest = arg.partition(":")
+                if sub_cmd.strip().upper() == "CLONE":
+                    url, _, branch = rest.strip().partition(" ")
+                    res = await self._request_clone(tid, target, url.strip(), branch.strip(), m.sub)
+                    if res is None:
+                        fb.append(f"[GIT] Cloning {url.strip()} needs the user's OK; you'll hear back."); waiting = True
+                    else:
+                        fb.append(res)
+                    continue
+                if arg.strip().upper() == "REPOS":
+                    rs = self.ws.repos()
+                    res = "\n".join(f"{'* ' if r['active'] else '  '}{r['name']}  {r['url']}  ({r['branch']})" for r in rs) \
+                        or "No repos in the workspace yet."
+                elif arg.upper() == "STATUS":
                     res = self.ws.git_status()
                 else:
                     msg = arg.split(":", 1)[1].strip() if ":" in arg else ""

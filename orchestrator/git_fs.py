@@ -1,12 +1,71 @@
-import subprocess
+import re, subprocess, time
 from pathlib import Path
-from typing import Tuple
+from typing import List, Optional, Tuple
+
+# owner/repo, github.com/owner/repo, https://host/path(.git), git@github.com:owner/repo(.git)
+_SHORT = re.compile(r"^(?:github\.com/)?([\w.-]+)/([\w.-]+?)(?:\.git)?/?$")
+_SCP = re.compile(r"^git@github\.com:([\w.-]+)/([\w.-]+?)(?:\.git)?$")
+_HTTPS = re.compile(r"^https://[\w.-]+(?::\d+)?/[\w./~%-]+$")
+_BRANCH = re.compile(r"^[\w./-]{1,100}$")
+
+
+def normalize_repo(url: str) -> Optional[str]:
+    """A clonable https URL, or None. Only https (GitHub shorthands included): no file://, ext:: or options."""
+    url = url.strip().strip("`'\"<>")
+    if m := _SCP.match(url) or _SHORT.match(url):
+        return f"https://github.com/{m[1]}/{m[2]}.git"
+    if _HTTPS.match(url) and ".." not in url: return url
+    return None
+
+
+def gh_user() -> str:
+    """The GitHub login gh is signed in as ('' if none). Also lets git use gh's credentials (private repos)."""
+    try:
+        p = subprocess.run(["gh", "api", "user", "-q", ".login"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    login = p.stdout.strip() if p.returncode == 0 else ""
+    if login: subprocess.run(["gh", "auth", "setup-git"], capture_output=True, timeout=10)
+    return login
+
 
 class WorkspaceManager:
     def __init__(self, root: str = "/home/aiuser/workspace"):
         self.root = Path(root).resolve()
         self.root.mkdir(parents=True, exist_ok=True)
         self.active_repo: Path = self.root
+        self._state = self.root / ".goober" / "active_repo"   # survives restarts
+        try:
+            saved = self._state.read_text().strip()
+            if saved and (self.root / saved / ".git").is_dir(): self.active_repo = (self.root / saved).resolve()
+        except OSError:
+            pass
+
+    def _remember(self):
+        self._state.parent.mkdir(parents=True, exist_ok=True)
+        self._state.write_text("" if self.active_repo == self.root else self.active_repo.name)
+
+    def repos(self) -> List[dict]:
+        """Git repos in the workspace (top level), newest first."""
+        out = []
+        for d in self.root.iterdir():
+            if d.is_dir() and (d / ".git").is_dir() and not d.name.startswith("."):
+                _, url = self._git(["remote", "get-url", "origin"], cwd=d)
+                _, br = self._git(["branch", "--show-current"], cwd=d)
+                out.append({"name": d.name, "url": url if url.startswith("http") else "", "branch": br,
+                            "active": d.resolve() == self.active_repo, "mtime": d.stat().st_mtime})
+        return sorted(out, key=lambda r: -r["mtime"])
+
+    def use_repo(self, name: str) -> str:
+        """Make workspace/<name> the active repo ('' = the workspace itself)."""
+        if not name.strip() or name.strip() in (".", "workspace"):
+            self.active_repo = self.root
+        else:
+            d = (self.root / name.strip()).resolve()
+            if d.parent != self.root or not (d / ".git").is_dir(): return f"[GIT ERROR] No repo named {name!r} in the workspace."
+            self.active_repo = d
+        self._remember()
+        return f"[GIT OK] Active repo: {self.active_repo.name if self.active_repo != self.root else 'workspace'}"
 
     HIDDEN = (".goober_swarm.db", ".env", ".goober")  # .goober: swarm scratch (screenshots, server logs)
 
@@ -45,19 +104,34 @@ class WorkspaceManager:
         return p.returncode, (p.stdout + "\n" + p.stderr).strip()
 
     def clone_repo(self, url: str, branch: str = "") -> str:
-        name = url.rstrip("/").split("/")[-1].removesuffix(".git")
+        """Clone (or pull, if it's already here) and make it the active repo, on branch ai-goober-swarm."""
+        norm = normalize_repo(url)
+        if not norm: return f"[GIT ERROR] Not a repo URL: {url!r} (use owner/repo or an https URL)"
+        if branch and not _BRANCH.match(branch): return f"[GIT ERROR] Bad branch name: {branch!r}"
+        name = norm.rstrip("/").split("/")[-1].removesuffix(".git")
         dest = (self.root / name).resolve()
+        if dest.parent != self.root or name.startswith("."): return f"[GIT ERROR] Bad repo name: {name!r}"
         if dest.exists():
-            self.active_repo = dest
+            self.active_repo = dest; self._remember()
             _, out = self._git(["pull"], cwd=dest)
-            return f"[GIT] Switched to {name} & pulled:\n{out}"
-        cmd = ["clone"] + (["-b", branch] if branch else []) + [url, str(dest)]
-        code, out = self._git(cmd, cwd=self.root)
-        if code == 0:
-            self.active_repo = dest
-            self._git(["checkout", "-B", "ai-goober-swarm"], cwd=dest)
-            return f"[GIT OK] Cloned {name} on branch 'ai-goober-swarm'."
-        return f"[GIT ERROR] {out}"
+            return f"[GIT] {name} was already here: switched to it and pulled.\n{out}"
+        t0 = time.time()
+        cmd = ["clone", "--quiet"] + (["-b", branch] if branch else []) + ["--", norm, str(dest)]
+        try:
+            p = subprocess.run(["git"] + cmd, cwd=str(self.root), capture_output=True, text=True, timeout=300,
+                               env={"GIT_TERMINAL_PROMPT": "0", "PATH": "/usr/local/bin:/usr/bin:/bin",
+                                    "HOME": str(Path.home())})
+        except subprocess.TimeoutExpired:
+            return "[GIT ERROR] Clone took over 5 minutes; gave up."
+        if p.returncode != 0:
+            err = (p.stderr or p.stdout).strip()
+            if "could not read Username" in err or "Authentication failed" in err or "not found" in err.lower():
+                err += "\n(Private repo? Sign in to GitHub with the 🐙 GitHub button first.)"
+            return f"[GIT ERROR] {err[-600:]}"
+        self.active_repo = dest; self._remember()
+        self._git(["checkout", "-B", "ai-goober-swarm"], cwd=dest)
+        return (f"[GIT OK] Cloned {name} in {time.time() - t0:.0f}s; it's now the active repo, on branch "
+                "'ai-goober-swarm'. File paths are relative to it.")
 
     def git_status(self) -> str:
         _, out = self._git(["status", "-s"])

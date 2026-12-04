@@ -70,8 +70,9 @@ one) and the files it changed; click a file to open it in a new tab.
 
 The five little bars after a Goober's name show how it's doing on its free tier. Providers don't publish free
 quotas, so the orchestrator **learns** them: it counts every request (work, chat, bids, probes) and, when a Goober hits
-a rate limit, remembers how many requests it had made in the 24 hours before. From then on the bars show what's
-left of that.
+a rate limit, remembers how many of its requests had *worked* in the 24 hours before. Failed ones don't count: when a
+free model is busy upstream for everyone, that says nothing about your quota. From then on the bars show what's left;
+a day with more successes raises the limit again.
 
 | Colour | Meaning |
 |---|---|
@@ -131,6 +132,9 @@ Type `/` or `+` to see them:
 | `/mode off` · `/mode ask` · `/mode all` | [running commands](concepts.html#running): off, ask me, allow all |
 | `/allow pattern` | always allow commands like this, e.g. `/allow npm test*` |
 | `/settings` | open the settings |
+| `/clone owner/repo [branch]` | clone a repo and make the swarm work in it ([GitHub & repos](#git)) |
+| `/repo name` · `/repo` | switch the active repo · open the GitHub dialog |
+| `/push message` | commit and push the active repo |
 | `/help` | list the commands |
 
 ## Goobers tab (the Goober-dex) {#terminals-tab}
@@ -142,7 +146,7 @@ itself shows ready/total. Each entry has:
 - **number, avatar and colour**: the same everywhere in the app;
 - **types**: its CLI and model, **👁 sees** if it passed the [vision check](concepts.html#talents), 🔍 if the
   provider logs prompts, **● session** if it keeps one conversation across turns;
-- **mood**: 😄 happy, 🤩 thriving, 🏃 busy, ⌨️ chatting in its terminal, 😟 struggling (recent failures),
+- **mood**: 😄 happy, 🤩 thriving, 🏃 working on a task (it says which), 🔎 busy with a background check or bid, ⌨️ chatting in its terminal, 😟 struggling (recent failures),
   🤕 benched, 😵 exhausted (rate-limited, with the time until it's back), 🔒 locked out (needs signing in),
   🥚 not hatched (CLI not installed) or untested;
 - **talents** in its own words (from the talent probe), and what it worked on recently (👑 led, 🔧 helped,
@@ -200,7 +204,20 @@ Folded under **🧰 Swarm tools** at the top of the Goobers tab:
 - **Probe Talents** {#probe-talents}: ask each ready Goober for its strengths and re-run the vision check now (the
   orchestrator also does this by itself, gently, in the background).
 
-### Git {#git}
+## GitHub & repos {#git}
 
-**GitHub Login** runs `gh auth login` in DERP's terminal. **Clone** puts a repo in the workspace and makes it the
-active repo (the one Goobers work in). **Commit & Push** commits everything and pushes to the `ai-goober-swarm` branch.
+The **🐙 GitHub** button in the header (it shows your GitHub name and the active repo once set) opens:
+
+- **Sign in to GitHub**: runs `gh auth login` in an idle Goober's terminal, which opens by itself. Copy the one-time
+  code (📋), open the link, paste it. After that, git uses the same login (`gh auth setup-git`), so the swarm can clone
+  your private repos and push. Public repos clone without signing in.
+- **Clone a repo**: `owner/repo`, `github.com/owner/repo` or any `https://` URL, optionally a branch. The repo lands
+  in the workspace, becomes the **active repo** (where Goobers read and write files, for every task) and gets a branch
+  `ai-goober-swarm`. Cloning a repo that's already there switches to it and pulls.
+- **Repos in the workspace**: switch the active repo with one click (or back to the plain workspace). The choice
+  survives restarts.
+- **Commit & Push**: commits everything in the active repo and pushes the `ai-goober-swarm` branch.
+
+From the chat: `/clone owner/repo [branch]`, `/repo name` (alone: open this dialog) and `/push message`. Goobers can
+clone too, with [`@GIT:CLONE:owner/repo`](protocol.html); that follows your [run mode](concepts.html#running): off
+refuses, *ask me* shows an approval card, *allow all* (or an allowlisted `git clone …` pattern) just clones.

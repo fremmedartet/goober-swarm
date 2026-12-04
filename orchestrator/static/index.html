@@ -99,8 +99,13 @@
   details.subsd > summary { cursor:pointer; font-size:11px; color:#8b949e; margin-top:3px; }
   details.subsd .subs { max-height:180px; overflow-y:auto; }
   select.runmode { font-size:11px; padding:1px 4px; width:auto; }
+  #gitdlg { position:fixed; inset:0; background:#000a; display:none; align-items:flex-start; justify-content:center; z-index:40; padding:60px 14px; }
+  #gitdlg h4 { margin:14px 0 6px; font-size:12px; color:#c9d1d9; }
+  .repolist div { display:flex; gap:8px; align-items:center; padding:4px 6px; border-radius:6px; font-size:12px; }
+  .repolist div.on { background:#1f6feb22; border:1px solid #1f6feb55; }
+  .repolist .u { color:#8b949e; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; }
   #setdlg { position:fixed; inset:0; background:#000a; display:none; align-items:flex-start; justify-content:center; z-index:40; padding:60px 14px; }
-  #setdlg.open { display:flex; } #setdlg .box { background:#161b22; border:1px solid #30363d; border-radius:10px; padding:10px 16px; max-width:720px; width:100%; }
+  #setdlg.open, #gitdlg.open { display:flex; } #setdlg .box, #gitdlg .box { background:#161b22; border:1px solid #30363d; border-radius:10px; padding:10px 16px; max-width:720px; width:100%; }
   .cm { position:relative; }
   .cm .cp { position:absolute; top:3px; right:4px; background:#21262d; border:1px solid #30363d; color:#8b949e; font-size:10px;
             padding:0 5px; border-radius:5px; opacity:0; font-weight:normal; }
@@ -219,7 +224,7 @@
     <span class="badge hide-sm">MCP :5762/mcp + /sse <a class="q" data-doc="mcp.html"></a></span>
     <button class="sec hide-sm" onclick="copyCfg()">Copy MCP JSON</button>
     <button class="sec hide-sm" onclick="copyPrm()">Copy AI Prompt</button>
-    <span class="badge hide-sm" id="repo">Repo: …</span>
+    <button class="sec" id="ghbtn" onclick="openGit()" title="GitHub sign-in and the repo the swarm works in">🐙 GitHub</button>
     <button class="sec" onclick="openSettings()" title="Orchestration settings: who works, review, running commands">⚙</button>
     <span class="badge" id="approvec" onclick="openFirstApproval()"></span>
     <span class="badge" id="readyc"></span>
@@ -277,7 +282,7 @@
 
 <div class="pane" id="pane-terms">
 
-<details style="max-width:1180px;margin:10px auto 0"><summary style="cursor:pointer;color:#8b949e;font-size:12px;padding:0 14px">🧰 Swarm tools: direct message, health check, talents, keys, git</summary>
+<details style="max-width:1180px;margin:10px auto 0"><summary style="cursor:pointer;color:#8b949e;font-size:12px;padding:0 14px">🧰 Swarm tools: direct message, health check, talents, keys</summary>
 <div class="controls">
   <div class="box"><h4>Swarm <a class="q" data-doc="webapp.html#swarm-buttons"></a></h4>
     <div class="row">
@@ -297,16 +302,6 @@
     </div>
     <div id="envlist" style="color:#8b949e;font-size:10px;word-break:break-all"></div>
   </div>
-  <div class="box"><h4>Git <a class="q" data-doc="webapp.html#git"></a></h4>
-    <div class="row">
-      <input id="gurl" placeholder="Repo URL…" /><button class="sec" onclick="git('/api/git/clone',{repo_url:v('gurl')})">Clone</button>
-      <button class="warn" onclick="api('/api/git/auth',{}, 'gh login running in DERP terminal')">GitHub Login</button>
-    </div>
-    <div class="row">
-      <input id="gmsg" value="Update from Goober Swarm" /><button onclick="git('/api/git/push',{commit_message:v('gmsg')})">Commit &amp; Push</button>
-    </div>
-    <div id="gout" style="font-size:10px;color:#8b949e;white-space:pre-wrap;max-height:40px;overflow:auto">Ready.</div>
-  </div>
 </div>
 
 </details>
@@ -323,6 +318,19 @@
   <div class="terms" id="terms"></div>
 </div>
 </div>
+<div id="gitdlg" class="dlg" onclick="if(event.target===this)this.classList.remove('open')"><div class="box">
+  <div style="display:flex;justify-content:space-between;align-items:center"><b>🐙 GitHub &amp; repos <a class="q" data-doc="webapp.html#git"></a></b>
+    <button class="mini sec" onclick="$('gitdlg').classList.remove('open')">Close</button></div>
+  <div id="ghstate" style="margin:10px 0"></div>
+  <h4>Clone a repo</h4>
+  <div class="row"><input id="gurl" placeholder="owner/repo or https://… (private repos need sign-in)" onkeydown="if(event.key==='Enter')cloneRepo()" />
+    <input id="gbr" placeholder="branch (optional)" style="flex:0 1 130px" /><button onclick="cloneRepo()">Clone</button></div>
+  <h4>Repos in the workspace <span class="meta">(the active one is where Goobers work)</span></h4>
+  <div id="repolist" class="repolist"></div>
+  <h4>Commit &amp; push the active repo <span class="meta">(to branch ai-goober-swarm)</span></h4>
+  <div class="row"><input id="gmsg" value="Update from Goober Swarm" /><button onclick="git('/api/git/push',{commit_message:v('gmsg')})">Commit &amp; Push</button></div>
+  <div id="gout" style="font-size:11px;color:#8b949e;white-space:pre-wrap;max-height:120px;overflow:auto"></div>
+</div></div>
 <div id="setdlg" onclick="if(event.target===this)this.classList.remove('open')"><div class="box">
   <div style="display:flex;justify-content:space-between;align-items:center"><b>⚙ Orchestration settings</b>
     <button class="mini sec" onclick="$('setdlg').classList.remove('open')">Close</button></div>
@@ -365,7 +373,38 @@ async function saveEnv() { if (await api('/api/env', {key:v('envk'), value:v('en
 async function git(u, body) {
   $('gout').textContent = 'Running git…';
   const d = await api(u, body); $('gout').textContent = d ? d.output : 'Failed.';
+  loadGit();
 }
+async function loadGit() {
+  const d = await fetch('/api/git').then(r => r.json()).catch(() => null); if (!d) return;
+  const gh = d.github;
+  $('ghstate').innerHTML = gh.user
+    ? `✓ Signed in to GitHub as <b>${esc(gh.user)}</b>. Goobers can clone and push private repos you can reach.
+       <button class="mini sec" onclick="ghLogin()" title="Sign in again, e.g. as someone else">Switch account</button>`
+    : `${gh.checked ? 'Not signed in to GitHub.' : 'Checking GitHub sign-in…'} Public repos clone without it; private repos
+       and pushing need it. <button class="mini" onclick="ghLogin()">Sign in to GitHub</button>
+       <div class="meta">A terminal opens with a one-time code: copy it, open the link, paste it.</div>`;
+  $('repolist').innerHTML = [`<div class="${d.repos.every(r => !r.active) ? 'on' : ''}"><b>workspace</b><span class="u">the workspace itself (no repo)</span>
+      ${d.repos.some(r => r.active) ? `<button class="mini sec" onclick="useRepo('')">Use</button>` : '<span class="meta">active</span>'}</div>`,
+    ...d.repos.map(r => `<div class="${r.active ? 'on' : ''}"><b>${esc(r.name)}</b><span class="u" title="${escA(r.url)}">${esc(r.url)} · ${esc(r.branch)}</span>
+      ${r.active ? '<span class="meta">active</span>' : `<button class="mini sec" onclick="useRepo('${escA(r.name)}')">Use</button>`}</div>`)].join('');
+}
+function openGit() { $('gitdlg').classList.add('open'); loadGit(); }
+async function ghLogin() {
+  const d = await api('/api/git/auth', {});
+  if (d) { $('gitdlg').classList.remove('open'); showTab('terms'); toggleTerm(d.terminal, true);
+           setTimeout(() => $(`c-${d.terminal}`).scrollIntoView({behavior:'smooth'}), 200);
+           toast(`GitHub sign-in is running in ${d.terminal}'s terminal: copy the code, open the link`); }
+}
+async function cloneRepo() {
+  const u = v('gurl'); if (!u) return;
+  $('gout').textContent = 'Cloning…';
+  const d = await api('/api/git/clone', {repo_url:u, branch:v('gbr')});
+  $('gout').textContent = d ? d.output : 'Failed.';
+  if (d && d.output.startsWith('[GIT OK]')) $('gurl').value = '';
+  loadGit();
+}
+async function useRepo(name) { await api('/api/git/use', {name}); loadGit(); }
 function copyCfg() {
   navigator.clipboard.writeText(JSON.stringify({mcpServers:{"goober-swarm":{type:"http", url:`${MCP_URL}/mcp`}}}, null, 2));
   toast('Copied MCP JSON (Streamable HTTP; SSE is at /sse)');
@@ -473,7 +512,9 @@ function mood(a) {
   if (a.auth_status === 'NEEDS_AUTH') return ['🔒', 'Locked out: needs signing in', '#f85149'];
   if (a.status === 'COOLDOWN') return ['😵', `Exhausted: rate-limited, back in ${Math.ceil((a.cooldown_remaining_sec || 0) / 60)} min`, '#f85149'];
   if (a.interactive) return ['⌨️', 'Chatting with you in its terminal', '#58a6ff'];
-  if (a.status === 'RUNNING') return ['🏃', 'Busy working', '#d29922'];
+  if (a.status === 'RUNNING') return (a.doing || []).length
+    ? ['🏃', `Working on: ${a.doing.join(' · ')}`, '#d29922']
+    : ['🔎', 'Busy with a background check: a bid, talent or vision probe, or health ping (not a task)', '#8b949e'];
   if (st.benched) return ['🤕', 'Benched after failing 3 times in a row', '#f85149'];
   if (bad5 >= 2) return ['😟', 'Struggling: several recent requests failed', '#d29922'];
   if (a.auth_status === 'UNKNOWN') return ['🥚', 'Untested: press Ping', '#8b949e'];
@@ -487,7 +528,7 @@ function statBar(label, v, txt, col, tip) {
 }
 function dexVals(a) {
   const st = a.stats || {}, good = st.done || 0, bad = (st.blocked || 0) + (st.fails || 0);
-  const used = st.limit ? Math.min(1, st.today / st.limit) : null;
+  const used = st.limit ? Math.min(1, (st.ok_today || 0) / st.limit) : null;
   return {rel: (good + 1) / (good + bad + 2), speed: st.avg_secs ? Math.max(0.05, 1 - st.avg_secs / 180) : 0,
           fuel: a.status === 'COOLDOWN' ? 0 : used === null ? 1 : 1 - used, xp: Math.min(1, Math.log10((st.turns || 0) + 1) / 2.7), used};
 }
@@ -511,14 +552,14 @@ function renderDex(a, i) {
       <a onclick="openTask('${w.tid}')" title="${escA(w.goal)}">${esc(w.goal)}</a> · ${w.ts ? ago(w.ts) + ' ago' : ''}</div>`).join('');
   const good = st.done || 0, bad = (st.blocked || 0) + (st.fails || 0);
   const relTip = `Parts done ${good}, blocked or failed ${bad}. Last results: ${[...(st.recent || '')].map(c => sym[c] || c).join(' ') || 'none yet'} (✓ ok ⌛ timeout ⛽ rate limit 🔑 sign-in ✗ error)`;
-  const fuelTxt = a.status === 'COOLDOWN' ? `back in ${Math.ceil((a.cooldown_remaining_sec || 0) / 60)}m` : st.limit ? `${Math.max(0, st.limit - st.today)} left` : 'full';
+  const fuelTxt = a.status === 'COOLDOWN' ? `back in ${Math.ceil((a.cooldown_remaining_sec || 0) / 60)}m` : st.limit ? `${Math.max(0, st.limit - (st.ok_today || 0))} left` : 'full';
   const use = (val, label, tip) => `<div title="${escA(tip)}"><b>${val}</b><span>${label}</span></div>`;
   $(`dex-${n}`).innerHTML = `
     <div class="pic" style="background:color-mix(in srgb, ${col} 13%, #0d1117)"><span class="no">${String(i + 1).padStart(3, '0')}</span><img src="${avatar(n)}" alt="${n}"></div>
     <div style="min-width:0">
       <div style="display:flex;gap:12px;align-items:baseline;flex-wrap:wrap">
         <span class="nm" style="color:${col}">${n}</span>
-        <span class="mood" title="${escA(ml + (a.auth_hint && a.auth_status !== 'READY' ? '\nSign-in: ' + a.auth_hint : ''))}">${mi} <span style="color:${mc}">${esc(ml.split(':')[0])}</span></span></div>
+        <span class="mood" title="${escA(ml + (a.auth_hint && a.auth_status !== 'READY' ? '\nSign-in: ' + a.auth_hint : ''))}">${mi} <span style="color:${mc}">${esc(ml.startsWith('Working on:') ? (ml.length > 80 ? ml.slice(0, 80) + '…' : ml) : ml.split(':')[0])}</span></span></div>
       <div class="types">${types}</div>
       <div class="flavor">${esc(a.talents)}</div>
       <div class="recent">${recent || '<div>No work yet.</div>'}</div>
@@ -687,7 +728,7 @@ function gauge(n) {
   const a = last && last.agents.find(x => x.name === n); if (!a) return '';
   const st = a.stats || {}, rec = st.recent || '', last5 = rec.slice(-5);
   const bad5 = [...last5].filter(c => c !== 'o').length, cool = a.status === 'COOLDOWN';
-  const used = st.limit ? Math.min(1, st.today / st.limit) : null;
+  const used = st.limit ? Math.min(1, (st.ok_today || 0) / st.limit) : null;
   const left = cool ? 0 : used === null ? 1 : 1 - used;
   const lvl = cool || (used !== null && used > 0.9) || (last5.length >= 3 && bad5 >= 3) ? 'r'
             : (used !== null && used > 0.7) || bad5 >= 2 ? 'y' : 'g';
@@ -696,7 +737,7 @@ function gauge(n) {
   const tip = [
     cool ? `⛽ rate-limited: back in ${Math.ceil((a.cooldown_remaining_sec || 0) / 60)} min` : '',
     `${st.today || 0} requests in the last 24h (${st.hour || 0} in the last hour)`,
-    st.limit ? `limit ≈ ${st.limit}/day, learned when it was rate-limited ${ago(st.limit_at)} ago → ~${Math.max(0, st.limit - st.today)} left`
+    st.limit ? `limit ≈ ${st.limit} working requests/day, learned when it was rate-limited ${ago(st.limit_at)} ago → ~${Math.max(0, st.limit - (st.ok_today || 0))} left`
              : 'limit unknown: learned the first time it gets rate-limited',
     rec ? `last ${rec.length} results: ${[...rec].map(c => sym[c] || c).join('')}  (✓ ok ⌛ timeout ⛽ rate limit 🔑 signed out ✗ error)` : 'no requests yet'].filter(Boolean).join('\n');
   return `<span class="gauge ${lvl}${used === null && !cool ? ' unk' : ''}" title="${escA(tip)}">${[0, 1, 2, 3, 4].map(i => `<i class="${i < segs ? 'on' : ''}"></i>`).join('')}</span>`;
@@ -752,6 +793,8 @@ const COMMANDS = [
   ['/pause', 'switch the task off'], ['/resume', 'switch it back on'], ['/cancel', 'cancel the task'],
   ['/delete', 'delete the task'], ['/mode off|ask|all', 'running commands: off, ask me, or allow all'],
   ['/allow pattern', 'always allow commands like this, e.g. /allow npm test*'], ['/settings', 'open the settings'],
+  ['/clone owner/repo [branch]', 'clone a repo and make the swarm work in it'], ['/repo name', 'switch the active repo (/repo alone lists them)'],
+  ['/push message', 'commit and push the active repo'],
   ['@NAME text', 'talk to one Goober directly'], ['/help', 'show this list']];
 function cmdHint() {
   const t = $('chatin').value, h = $('cmdhint');
@@ -784,6 +827,10 @@ async function runCommand(t) {
   if (/^\/mode$/i.test(t)) return toast(`Running commands: ${RUN_MODE_LABEL[last.settings.run_mode]} · /mode off|ask|all`);
   if ((m = t.match(/^\/allow\s+(.+)$/i))) return setSetting('run_allow', [...last.settings.run_allow, m[1].trim()]);
   if (/^\/settings$/i.test(t)) return openSettings();
+  if ((m = t.match(/^\/clone\s+(\S+)(?:\s+(\S+))?$/i))) { toast('Cloning ' + m[1] + '…'); return api('/api/git/clone', {repo_url:m[1], branch:m[2] || ''}); }
+  if (/^\/repo$/i.test(t)) return openGit();
+  if ((m = t.match(/^\/repo\s+(\S+)$/i))) return api('/api/git/use', {name:m[1]});
+  if ((m = t.match(/^\/push(?:\s+(.+))?$/i))) return api('/api/git/push', {commit_message:m[1] || 'Update from Goober Swarm'});
   if (/^\/delete$/i.test(t)) return need() && deleteTask(task.id);
   toast('Unknown command: type /help', true);
 }
@@ -1060,7 +1107,9 @@ async function tick() {
   $('power').className = d.enabled ? 'on' : 'off';
   $('power').textContent = d.enabled ? '⏻ SWARM ON' : '⏻ SWARM OFF';
   render(d);
-  $('repo').textContent = `Repo: ${d.active_repo}`;
+  const repoName = d.active_repo.replace(/\/+$/, '').split('/').pop(), gh = d.github || {};
+  $('ghbtn').textContent = `🐙 ${gh.user ? gh.user : 'GitHub'}${repoName !== 'workspace' ? ' · ' + repoName : ''}`;
+  $('ghbtn').title = `${gh.user ? 'Signed in to GitHub as ' + gh.user : 'Not signed in to GitHub'} · active repo: ${d.active_repo}`;
   d.agents.forEach((a, i) => {
     if (!$(`c-${a.name}`)) makeCard(a);
     const n = a.name;

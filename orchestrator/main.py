@@ -1,4 +1,4 @@
-import asyncio, json, logging, socket
+import asyncio, json, logging, socket, time
 from pathlib import Path
 from typing import List, Optional
 import uvicorn
@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel
-import browser
+import browser, git_fs
 from agents import AgentManager
 from db import SwarmDB
 from git_fs import WorkspaceManager
@@ -128,6 +128,7 @@ class TextReq(BaseModel): text: str
 class EnvKeyReq(BaseModel): key: str; value: str
 class RelayReq(BaseModel): agent_name: str; url: str
 class GitCloneReq(BaseModel): repo_url: str; branch: str = ""
+class GitUseReq(BaseModel): name: str = ""
 class GitPushReq(BaseModel): commit_message: str; branch: str = "ai-goober-swarm"
 
 
@@ -158,7 +159,8 @@ async def api_status():
     for a in agents:
         a["stats"] = swarm.stats_for(a["name"])
         a["recent_work"] = swarm.recent_work(a["name"])
-    return {"active_repo": str(ws_mgr.active_repo), "git_status": ws_mgr.git_status(), "agents": agents,
+        a["doing"] = swarm.doing(a["name"])
+    return {"active_repo": str(ws_mgr.active_repo), "git_status": ws_mgr.git_status(), "github": gh_state(), "agents": agents,
             "tasks": list(swarm.tasks.values())[-30:], "feed": [m.to_dict() for m in list(swarm.feed)[-300:]],
             "max_steps": MAX_STEPS, "enabled": swarm.enabled, "settings": swarm.settings,
             "pending_runs": list(swarm.pending_runs.values()),
@@ -411,12 +413,44 @@ async def api_reset(name: str):
     _agent_or_404(name); agent_mgr.reset_context(name, "Manual reset."); return {"ok": True}
 
 
+_gh = {"user": "", "at": 0.0, "busy": False}
+
+
+async def _gh_refresh():
+    _gh["busy"] = True
+    try: _gh["user"] = await asyncio.to_thread(git_fs.gh_user)
+    finally: _gh["at"], _gh["busy"] = time.time(), False
+
+
+def gh_state() -> dict:
+    """GitHub sign-in as last checked (re-checked in the background every 60s)."""
+    if not _gh["busy"] and time.time() - _gh["at"] > 60: asyncio.create_task(_gh_refresh())
+    return {"user": _gh["user"], "checked": _gh["at"] > 0}
+
+
 @app.post("/api/git/auth")
 async def api_git_auth():
-    """Run `gh auth login` in DERP's terminal so the swarm can push to GitHub."""
-    try: await agent_mgr.start_interactive("DERP", mode="auth", custom_cmd=["gh", "auth", "login", "-h", "github.com", "-p", "https", "-w"])
+    """Run `gh auth login` (browser + device code) in an idle Goober's terminal; git then uses it for private repos."""
+    states = agent_mgr.all_states()
+    idle = [a["name"] for a in states if a.get("installed") and not a.get("interactive") and a.get("status") == "IDLE"]
+    if not idle: raise HTTPException(409, "No idle terminal right now; try again in a moment.")
+    name = "DERP" if "DERP" in idle else idle[0]
+    try: await agent_mgr.start_interactive(name, mode="auth", custom_cmd=["gh", "auth", "login", "-h", "github.com", "-p", "https", "-w"])
     except RuntimeError as e: raise HTTPException(409, str(e))
-    return {"ok": True, "terminal": "DERP"}
+    _gh["at"] = 0.0   # re-check soon
+    return {"ok": True, "terminal": name}
+
+
+@app.get("/api/git")
+async def api_git():
+    """GitHub sign-in, the workspace's repos and the active one."""
+    return {"github": gh_state(), "repos": await asyncio.to_thread(ws_mgr.repos), "active": str(ws_mgr.active_repo)}
+
+
+@app.post("/api/git/use")
+async def api_git_use(req: GitUseReq):
+    """Make workspace/<name> the active repo ('' = the workspace itself)."""
+    return {"output": ws_mgr.use_repo(req.name)}
 
 
 @app.post("/api/git/clone")
