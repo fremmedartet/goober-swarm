@@ -24,6 +24,9 @@ terminal one click away.
 - 🛡 **Sandboxed**: everything runs in a disposable VM; your machine only sees a web page.
 - ⏻ **One big off switch**: plus pause, resume and cancel per task.
 - 🔌 **MCP server**: let Claude or any MCP client hand work to the swarm.
+- 🌌 **The Gooberverse**: connect with friends' swarms peer to peer (iroh invite links). Talk, and ask each other for
+  help: cooperating, never lending; keys and logins never leave a swarm, and what you send is scrubbed.
+  [How it works](https://goober-swarm.github.io/docs/gooberverse.html)
 
 <p align="center"><img src="https://goober-swarm.github.io/img/aquarium.png" alt="Goober Aquarium, built by the swarm in under 10 minutes" width="720"><br>
 <sub>Made by the swarm from one click on “🎨 Demo task”: 3 Goobers coding at once, under 10 minutes.</sub></p>
@@ -57,7 +60,7 @@ Stuck? Every **?** in the app opens the matching page in the [docs](https://goob
 
 - The app has no password of its own, so it only listens on your own machine (`127.0.0.1`). Keep it that way.
 - Your API keys are stored inside the VM, never in this repo.
-- Some free models (marked 🔍) log prompts. Don't give those Goobers secrets.
+- Some free models (marked 🔍) log prompts. Their prompts are scrubbed (secrets, emails and user names become placeholders), but don't give those Goobers anything you can't share.
 
 ## Hacking on it
 

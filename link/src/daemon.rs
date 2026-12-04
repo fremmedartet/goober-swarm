@@ -1,9 +1,10 @@
 //! The Gooberverse daemon: a dumb, careful pipe between this swarm's orchestrator and other swarms.
 //!
-//! It runs on the host (QEMU's NAT around the VM blocks hole punching) and keeps ONE outbound websocket to the
-//! orchestrator, which owns all state and decisions (who is a friend, which invites are valid). The daemon:
+//! It runs in the VM as a locked-down service and keeps ONE outbound websocket to the orchestrator, which owns all
+//! state and decisions (who is a friend, which invites are valid, what is lent). The daemon:
 //!   - answers iroh connections on ALPN goober/verse/1, but only forwards messages from friends, plus "knock"
-//!     messages (someone using an invite link; the orchestrator checks the invite's secret), rate-limited;
+//!     messages (someone using an invite link; the orchestrator checks the invite's secret), rate-limited.
+//!     The orchestrator's answer to each forwarded message goes back to the sender as the reply;
 //!   - sends messages the orchestrator asks it to send (to a friend's ID, or to an invite ticket when joining);
 //!   - pings every friend every 30s and reports online / direct-or-relay / round trip.
 //! It never runs anything it receives. Messages are JSON, one per bi-directional QUIC stream, at most 256 KiB.
@@ -75,6 +76,17 @@ impl Shared {
         Ok(serde_json::from_slice(&reply).unwrap_or(json!({})))
     }
 
+    /// Hand a message to the orchestrator and wait for its answer (a refusal if it stays silent).
+    async fn ask_orch(&self, from: &EndpointId, body: Value) -> Value {
+        let r = self.next_ref.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let (tx, rx) = oneshot::channel();
+        self.verdicts.lock().await.insert(r, tx);
+        self.tell(json!({"t": "msg", "from": from.to_string(), "body": body, "ref": r}));
+        let v = tokio::time::timeout(Duration::from_secs(10), rx).await;
+        self.verdicts.lock().await.remove(&r);
+        v.ok().and_then(|x| x.ok()).unwrap_or(json!({"t": "refused", "why": "the swarm didn't answer"}))
+    }
+
     async fn knock_allowed(&self) -> bool {
         let mut k = self.knocks.lock().await;
         k.retain(|t| t.elapsed() < Duration::from_secs(60));
@@ -99,26 +111,15 @@ impl ProtocolHandler for Verse {
             let Ok((mut send, mut recv)) = conn.accept_bi().await else { break };
             let Ok(raw) = recv.read_to_end(MAX_MSG).await else { break };
             let body: Value = serde_json::from_slice(&raw).unwrap_or(json!(null));
-            let kind = body.get("t").and_then(|v| v.as_str()).unwrap_or("");
+            let kind = body.get("t").and_then(|v| v.as_str()).unwrap_or("").to_string();
             let friend = s.friends.lock().await.contains(&from);
             let reply = if kind == "ping" {
                 json!({"t": "pong"})                       // presence: answered here, never forwarded
             } else if kind == "knock" && !friend {
-                if s.knock_allowed().await {
-                    // the orchestrator checks the invite; pass its answer back (or a refusal if it's silent)
-                    let r = s.next_ref.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let (tx, rx) = oneshot::channel();
-                    s.verdicts.lock().await.insert(r, tx);
-                    s.tell(json!({"t": "msg", "from": from.to_string(), "body": body, "ref": r}));
-                    let v = tokio::time::timeout(Duration::from_secs(10), rx).await;
-                    s.verdicts.lock().await.remove(&r);
-                    v.ok().and_then(|x| x.ok()).unwrap_or(json!({"t": "refused", "why": "the swarm didn't answer"}))
-                } else {
-                    json!({"t": "refused", "why": "too many requests; try again in a minute"})
-                }
+                if s.knock_allowed().await { s.ask_orch(&from, body).await }
+                else { json!({"t": "refused", "why": "too many requests; try again in a minute"}) }
             } else if friend {
-                s.tell(json!({"t": "msg", "from": from.to_string(), "body": body}));
-                json!({"t": "ok"})
+                s.ask_orch(&from, body).await
             } else {
                 json!({"t": "refused", "why": "not a friend of this swarm"})
             };

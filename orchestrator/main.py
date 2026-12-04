@@ -1,4 +1,4 @@
-import asyncio, json, logging, socket, time
+import asyncio, json, logging, os, socket, time
 from pathlib import Path
 from typing import List, Optional
 import uvicorn
@@ -15,9 +15,9 @@ from git_fs import WorkspaceManager
 from protocol import MAX_STEPS, SwarmOrchestrator
 
 log = logging.getLogger("goober")
-WS_ROOT = "/home/aiuser/workspace"
+WS_ROOT = os.environ.get("GOOBER_WS_ROOT", "/home/aiuser/workspace")
 STATIC_DIR = Path(__file__).parent / "static"
-MCP_PORT = 5762
+MCP_PORT = int(os.environ.get("GOOBER_MCP_PORT", "5762"))   # (both overridable: a second test swarm in one VM)
 
 db = SwarmDB(f"{WS_ROOT}/.goober_swarm.db")
 ws_mgr = WorkspaceManager(WS_ROOT)
@@ -113,6 +113,7 @@ async def startup_event():
     asyncio.create_task(serve_mcp())
     asyncio.create_task(agent_mgr.refresh_models(force=True))
     swarm.start_background()
+    verse.attach(swarm)
 
 
 @app.on_event("shutdown")
@@ -133,6 +134,16 @@ class GitCloneReq(BaseModel): repo_url: str; branch: str = ""
 class GitUseReq(BaseModel): name: str = ""
 class VerseMeReq(BaseModel): name: str; color: str = ""
 class VerseJoinReq(BaseModel): link: str
+class VerseTalkReq(BaseModel):
+    on: bool
+    per_hour: int = 20
+    rounds: int = 4
+
+
+class VerseRoomReq(BaseModel): friend: str; topic: str
+class VerseHelpReq(BaseModel): brief: str; files: List[str] = []
+
+
 class VerseDecideReq(BaseModel): accept: bool
 class GitPushReq(BaseModel): commit_message: str; branch: str = "ai-goober-swarm"
 
@@ -518,6 +529,61 @@ async def api_verse_join(req: VerseJoinReq):
 async def api_verse_decide(rid: str, req: VerseDecideReq):
     """Accept or decline a swarm that used one of your invites."""
     return {"output": await _verse_await(verse.decide(rid, req.accept))}
+
+
+@app.post("/api/verse/friends/{fid}/talk")
+async def api_verse_talk(fid: str, req: VerseTalkReq):
+    """Do your Goobers join conversations with this friend? per_hour = most messages they send an hour; rounds = most
+    replies in a row before a person has to say something."""
+    return {"output": _verse_call(lambda: verse.set_talk(fid, req.on, req.per_hour, req.rounds))}
+
+
+@app.post("/api/verse/rooms")
+async def api_verse_room(req: VerseRoomReq):
+    """Start a conversation with a friend's swarm."""
+    return {"room": await _verse_await(verse.start_room(req.friend, req.topic))}
+
+
+@app.post("/api/verse/rooms/{rid}/say")
+async def api_verse_say(rid: str, req: TextReq):
+    """Write in a conversation (as a person)."""
+    await _verse_await(verse.say(rid, req.text)); return {"ok": True}
+
+
+@app.delete("/api/verse/rooms/{rid}")
+async def api_verse_room_close(rid: str):
+    return {"output": _verse_call(lambda: verse.close_room(rid))}
+
+
+@app.post("/api/verse/friends/{fid}/help")
+async def api_verse_ask_help(fid: str, req: VerseHelpReq):
+    """Ask a friend's swarm for help: a brief plus files from your active repo (secrets, emails and user names are
+    replaced before sending). They accept or decline; you get the changed files back to review and apply."""
+    return {"output": await _verse_await(verse.ask_help(fid, req.brief, req.files))}
+
+
+@app.post("/api/verse/help/{req_id}")
+async def api_verse_help_decide(req_id: str, req: VerseDecideReq):
+    """Accept (your swarm does it as a task in its own folder) or decline a friend's help request."""
+    return {"output": await _verse_await(verse.decide_help(req_id, req.accept))}
+
+
+@app.get("/api/verse/asks/{req_id}")
+async def api_verse_ask_detail(req_id: str):
+    """One of your help requests, with the files the friend's swarm sent back."""
+    return _verse_call(lambda: verse.ask_detail(req_id))
+
+
+@app.post("/api/verse/asks/{req_id}/apply")
+async def api_verse_ask_apply(req_id: str):
+    """Write the files a friend's swarm sent back into your repo."""
+    return {"output": _verse_call(lambda: verse.apply_help(req_id))}
+
+
+@app.delete("/api/verse/list/{kind}/{req_id}")
+async def api_verse_dismiss(kind: str, req_id: str):
+    """Remove a finished help request from the list (kind: help = for you, asks = yours)."""
+    return {"output": _verse_call(lambda: verse.dismiss(kind, req_id))}
 
 
 @app.delete("/api/verse/friends/{fid}")

@@ -13,7 +13,7 @@ Work model (fully automatic orchestration)
 - Goobers can SEE their work: @SHOT renders pages in the VM's headless Chrome. The user sees the frames in the chat;
   every Goober gets a text layout report, and Goobers whose vision was verified also get the images attached.
 """
-import asyncio, fnmatch, json, os, random, re, shutil, signal, socket, time, traceback
+import asyncio, contextvars, fnmatch, json, os, random, re, shutil, signal, socket, time, traceback
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
@@ -43,6 +43,7 @@ VM_TOOLS = ["python3", "node", "git", "jq", "rg", "curl", "sqlite3", "ffmpeg", "
             "img2webp", "cwebp"]   # mentioned in prompts when installed, so Goobers know what @RUN can use
 VISUAL_WORDS = {"html", "css", "design", "page", "layout", "visual", "canvas", "animation", "animated", "style",
                 "styling", "website", "landing", "screenshot", "responsive", "game", "theme", "colors", "frontend"}
+TASK_WS: contextvars.ContextVar = contextvars.ContextVar("task_ws", default=None)
 STATE_FILE = Path.home() / ".config" / "goober" / "swarm.json"
 OPEN = ("queued", "running")
 DEFAULT_SETTINGS = {"enabled": True, "bidding": "full", "review": True,
@@ -163,7 +164,9 @@ class Msg:
 
 class SwarmOrchestrator:
     def __init__(self, agents: AgentManager, ws: WorkspaceManager, db: SwarmDB):
-        self.agents, self.ws, self.db = agents, ws, db
+        self.agents, self.ws_main, self.db = agents, ws, db
+        self._task_ws: Dict[str, WorkspaceManager] = {}
+        self.on_finish: List = []      # callbacks(task) when a task ends (the Gooberverse reports help results)
         agents.on_settle = self._on_turn
         self.servers: Dict[str, List[dict]] = {}   # tid -> background dev servers (@SERVE)
         tools = [t for t in VM_TOOLS if shutil.which(t)]
@@ -507,6 +510,7 @@ class SwarmOrchestrator:
     async def _choose(self, tid: str, parts: List[Tuple[str, str]], exclude=(), purpose: str = "do these parts") -> Dict[str, str]:
         """Pick a Goober per part: shortlist by talents/track record/load, then (full mode) one parallel bid round."""
         text = " ".join(t for _, t in parts)
+        exclude = tuple(exclude) + self._not_for(self.tasks.get(tid))
         cands = self._candidates(text, exclude, n=min(8, max(4, 2 * len(parts))))
         if not cands:
             alt = self.pick_lead(exclude=tuple(exclude))
@@ -983,6 +987,9 @@ class SwarmOrchestrator:
                     if s["status"] in OPEN: s["status"], s["finished_at"] = "cancelled", time.time()
                 self._save(t)
                 self._stop_servers(tid)
+                for cb in self.on_finish:
+                    try: cb(t)
+                    except Exception: traceback.print_exc()
                 if status != "DONE": self.log_msg("ORCHESTRATOR", "USER", status, result, tid)  # DONE: lead already said it
 
     # ---------- per-agent parallel workers ----------
@@ -1039,11 +1046,18 @@ class SwarmOrchestrator:
             finally:
                 self._mark(t, name, False)
 
+    def _not_for(self, task: Optional[dict]) -> tuple:
+        """Goobers that must not work on this task: a friend's help request never goes to a 🔍 model that logs prompts
+        (they didn't agree to that)."""
+        if not task or task.get("kind") != "help": return ()
+        return tuple(n for n, a in list(self.agents.agents.items()) if a.config.logs_prompts)
+
     async def _reroute(self, m: Msg, task: Optional[dict], why: str) -> bool:
         if m.attempts >= 2: return False
         text = (self._sub(task, m.sub) or {}).get("msg") or (task or {}).get("goal") or m.body
-        cands = self._candidates(text, exclude=(m.target, m.sender), n=1)
-        alt = cands[0] if cands else self.pick_lead(exclude=(m.target, m.sender))
+        ex = (m.target, m.sender) + self._not_for(task)
+        cands = self._candidates(text, exclude=ex, n=1)
+        alt = cands[0] if cands else self.pick_lead(exclude=ex)
         if not alt: return False
         self.log_msg("ORCHESTRATOR", alt, "REROUTE", f"{m.target} {why}; handing to {alt}", m.tid)
         if task and task["lead"] == m.target: task["lead"] = alt
@@ -1238,7 +1252,23 @@ class SwarmOrchestrator:
     def _stop_servers(self, tid: str):
         for x in self.servers.pop(tid, []): self._stop_server(x["proc"])
 
+    @property
+    def ws(self) -> WorkspaceManager:
+        """The workspace of the task being handled: a help request from a friend works in its own folder."""
+        return TASK_WS.get() or self.ws_main
+
+    def task_ws(self, t: Optional[dict]) -> Optional[WorkspaceManager]:
+        root = (t or {}).get("root")
+        if not root: return None
+        if root not in self._task_ws: self._task_ws[root] = WorkspaceManager(root)
+        return self._task_ws[root]
+
     async def _handle(self, m: Msg):
+        token = TASK_WS.set(self.task_ws(self.tasks.get(m.tid)))
+        try: return await self._handle_msg(m)
+        finally: TASK_WS.reset(token)
+
+    async def _handle_msg(self, m: Msg):
         tid, sender, target, goal = m.tid, m.sender, m.target, m.goal
         task = self.tasks.get(tid)
         if task and task["status"] != "RUNNING": return  # finished/cancelled while queued
@@ -1335,6 +1365,8 @@ class SwarmOrchestrator:
                 task["asking"] = {"agent": target, "sub": m.sub}
                 self.log_msg(target, "USER", "ASK", arg, tid)
                 waiting = True
+            elif cmd == "GIT" and task and task.get("kind") == "help":
+                fb.append("[GIT] Not in a help request: the result goes back to the friend who asked, not to GitHub.")
             elif cmd == "GIT":
                 sub_cmd, _, rest = arg.partition(":")
                 if sub_cmd.strip().upper() == "CLONE":

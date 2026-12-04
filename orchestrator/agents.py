@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Deque, Dict, List, Optional, Tuple
 from db import SwarmDB
+from scrub import Scrubber
 
 # CSI / OSC / single-char escape sequences
 ANSI_RE = re.compile(r"\x1B\][^\x07\x1B]*(?:\x07|\x1B\\)|\x1B\[[0-?]*[ -/]*[@-~]|\x1B[@-Z\\-_]")
@@ -230,6 +231,7 @@ def clean_output(raw: bytes, prompt: str = "") -> str:
     s = s.replace("\r\n", "\n").replace("\r", "\n")
     if prompt:
         s = s.replace(prompt.replace("\r\n", "\n"), "")  # some CLIs (codex) echo the prompt back
+    s = re.sub(r"(?m)^\s*> [\w-]+ · \S+\s*$\n?", "", s)   # opencode/kilo one-shot banner: "> build · big-pickle"
     return s.strip()
 
 
@@ -751,6 +753,17 @@ class AgentManager:
         if not self.installed(a): return "ERROR", f"{a.config.cmd[0]} is not installed in the VM"
         if not self.has_required_env(a): return "AUTH", f"{a.config.requires_env} is not set"
         prompt = self.with_image_note(a, prompt, images)
+        if a.config.logs_prompts:
+            # 🔍 its provider keeps prompts: secrets, emails and user names go out as placeholders, come back real
+            sc = Scrubber(known=[v for k, v in self.read_env_file().items() if not k.endswith("_MODEL")])
+            prompt = sc.scrub(prompt)
+            if sc.counts: a.note(f"[🔍 replaced before sending: {sc.summary()}]", "90")
+            verdict, out = await self._run_locked(a, name, prompt, timeout, cwd, oneshot, images)
+            return verdict, sc.restore(out)
+        return await self._run_locked(a, name, prompt, timeout, cwd, oneshot, images)
+
+    async def _run_locked(self, a: AgentState, name: str, prompt: str, timeout: int, cwd: Optional[str], oneshot: bool,
+                          images) -> Tuple[str, str]:
         async with a.lock:
             if a.turns_used >= a.config.max_turns: self.reset_context(name, "Max turns reached; continuing.")
             a.status = "RUNNING"

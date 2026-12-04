@@ -145,7 +145,8 @@ itself shows ready/total. Each entry has:
 
 - **number, avatar and colour**: the same everywhere in the app;
 - **types**: its CLI and model, **👁 sees** if it passed the [vision check](concepts.html#talents), 🔍 if the
-  provider logs prompts, **● session** if it keeps one conversation across turns;
+  provider logs prompts (its prompts are [scrubbed](gooberverse.html#privacy) first: secrets, emails and user names
+  go out as placeholders), **● session** if it keeps one conversation across turns;
 - **mood**: 😄 happy, 🤩 thriving, 🏃 working on a task (it says which), 🔎 busy with a background check or bid, ⌨️ chatting in its terminal, 😟 struggling (recent failures),
   🤕 benched, 😵 exhausted (rate-limited, with the time until it's back), 🔒 locked out (needs signing in),
   🥚 not hatched (CLI not installed) or untested;

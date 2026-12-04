@@ -4,7 +4,7 @@
 //!   goober-link id   [--key FILE]            print this swarm's ticket (its address, to share in an invite)
 //!   goober-link serve [--key FILE] [--name N] answer pings from other swarms
 //!   goober-link daemon [--key FILE] [--orchestrator ws://127.0.0.1:5700/ws/link]
-//!                                            the Gooberverse link: runs on the host, next to the VM (see daemon.rs)
+//!                                            the Gooberverse link: a service in the VM (see daemon.rs)
 //!   goober-link ping TICKET|ID [--n 5]       connect, measure round trips and report direct vs relayed path
 //!                                            (a bare ID is looked up through iroh's address lookup: no IPs needed)
 //!
