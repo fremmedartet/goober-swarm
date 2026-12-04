@@ -340,7 +340,7 @@
   <div class="box"><h4>Keys &amp; models (stored in VM ~/.config/goober/.env) <a class="q" data-doc="configuration.html#keys"></a></h4>
     <div class="row">
       <select id="envk">
-        <option>OPENROUTER_API_KEY</option><option>GROQ_API_KEY</option><option>MISTRAL_API_KEY</option><option>XAI_API_KEY</option><option>OPENAI_API_KEY</option>
+        <option>OPENROUTER_API_KEY</option><option>ANTHROPIC_API_KEY</option><option>AMP_API_KEY</option><option>GROQ_API_KEY</option><option>MISTRAL_API_KEY</option><option>XAI_API_KEY</option><option>OPENAI_API_KEY</option>
       </select>
       <input id="envv" type="password" placeholder="value (empty = delete)" />
       <button onclick="saveEnv()">Save</button>
@@ -589,7 +589,8 @@ async function verseRemove(id, name) { if (confirm(`Disconnect from ${name}?`)) 
 // ---------- Goober-dex ----------
 let dexFilt = 'all';
 const DEXF = {all: () => true, ready: a => a.auth_status === 'READY', working: a => a.status === 'RUNNING' || a.interactive,
-              'needs sign-in': a => a.installed && a.auth_status !== 'READY', sees: a => (a.stats || {}).vision};
+              'needs sign-in': a => a.installed && a.auth_status !== 'READY', sees: a => (a.stats || {}).vision,
+              free: a => a.tier !== 'paid', paid: a => a.tier === 'paid'};
 function toggleTerm(n, open) {
   const c = $(`c-${n}`); c.classList.toggle('open', open ?? !c.classList.contains('open'));
   if (c.classList.contains('open')) setTimeout(() => sendSize(n), 60);
@@ -634,7 +635,9 @@ function renderDex(a, i) {
   dexKeys[n] = key;
   const [ptype, pmodel] = a.provider.split('·').map(x => x.trim());
   const chip = (t, tip, c) => `<span class="type" ${c ? `style="border-color:${c};color:${c}"` : ''} ${tip ? `title="${escA(tip)}"` : ''}>${t}</span>`;
-  const types = [chip(esc(ptype), 'CLI', col),
+  const TIER = {free:['🆓 free', 'No account or key needed', '#3fb950'], 'free tier':['🎟 free tier', 'A free account or key, with a quota', '#58a6ff'],
+                paid:['💸 paid', 'Needs a subscription or paid credits', '#d29922']}[a.tier] || ['?', '', ''];
+  const types = [chip(TIER[0], `${TIER[1]}${a.tier_note ? ': ' + a.tier_note : ''}`, TIER[2]), chip(esc(ptype), 'CLI', col),
     pmodel ? chip(esc(pmodel.replace(' 🔍 logs prompts', '')), 'Model') : '',
     st.vision ? chip('👁 sees', 'Passed the vision check: gets screenshots as images') : '',
     a.logs_prompts ? chip('🔍 logs prompts', 'Its provider logs prompts: no secrets', '#d29922') : '',
@@ -655,6 +658,7 @@ function renderDex(a, i) {
         <span class="mood" title="${escA(ml + (a.auth_hint && a.auth_status !== 'READY' ? '\nSign-in: ' + a.auth_hint : ''))}">${mi} <span style="color:${mc}">${esc(ml.startsWith('Working on:') ? (ml.length > 80 ? ml.slice(0, 80) + '…' : ml) : ml.split(':')[0])}</span></span></div>
       <div class="types">${types}</div>
       <div class="flavor">${esc(a.talents)}</div>
+      ${a.tier_note ? `<div class="meta">${a.tier === 'paid' ? '💸' : a.tier === 'free' ? '🆓' : '🎟'} ${esc(a.tier_note)}</div>` : ''}
       <div class="recent">${recent || '<div>No work yet.</div>'}</div>
       ${a.last_error ? `<div class="err" title="${escA(a.last_error)}">Last error: ${esc(a.last_error.slice(0, 140))}</div>` : ''}
       <div class="dexbtns">
@@ -1149,6 +1153,12 @@ function renderSettings(d) {
         <option value="on" ${s.review ? 'selected' : ''}>🔍 On: a second Goober reviews changed files</option>
         <option value="off" ${!s.review ? 'selected' : ''}>Off</option></select>
       ${q('concepts.html#review')}</div>
+    <div class="row"><b style="min-width:150px">Paid Goobers</b>
+      <select onchange="setSetting('paid', this.value)">
+        <option value="last" ${s.paid === 'last' ? 'selected' : ''}>💸 Only when no free Goober fits</option>
+        <option value="equal" ${s.paid === 'equal' ? 'selected' : ''}>Like any other Goober</option>
+        <option value="never" ${s.paid === 'never' ? 'selected' : ''}>Never (unless I pick one)</option></select>
+      ${q('goobers.html#cost', 'Which Goobers are free and which are paid')}</div>
     <div class="srow"><label>Running commands</label>
       <select onchange="setSetting('run_mode', this.value)">
         <option value="off" ${s.run_mode === 'off' ? 'selected' : ''}>⛔ Off: Goobers can't run commands</option>

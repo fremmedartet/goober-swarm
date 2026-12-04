@@ -168,12 +168,28 @@ def gen_mcp_tools() -> str:
     return "\n".join(out)
 
 
+TIER_LABEL = {"free": "🆓 free", "free tier": "🎟 free tier", "paid": "💸 paid only"}
+
+
+def gen_cost() -> str:
+    """The free / free-tier / paid table, grouped."""
+    out = []
+    for t, title in (("free", "🆓 Free: no account or key"), ("free tier", "🎟 Free tier: a free account or key, with a quota"),
+                     ("paid", "💸 Paid only: a subscription or paid credits")):
+        rows = "".join(f"<tr><td><a href='#{c.name.lower()}'><b>{c.name}</b></a></td><td>{esc(c.provider)}</td>"
+                       f"<td>{esc(c.tier_note)}</td></tr>" for c in agents.ROSTER if c.tier == t)
+        out.append(f"<h3>{title}</h3><div class='tw'><table><thead><tr><th>Goober</th><th>CLI</th><th>What you need</th>"
+                   f"</tr></thead><tbody>{rows}</tbody></table></div>")
+    return "\n".join(out)
+
+
 def gen_roster() -> str:
     rows, cards = [], []
     for c in agents.ROSTER:
         a = c.name.lower()
         model = c.model or "(CLI default)"
-        rows.append(f"<tr><td><a href='#{a}'><b>{c.name}</b></a></td><td>{esc(c.provider)}</td><td><code>{esc(model)}</code></td>"
+        rows.append(f"<tr><td><a href='#{a}'><b>{c.name}</b></a></td><td>{esc(c.provider)}</td><td>{TIER_LABEL[c.tier]}</td>"
+                    f"<td><code>{esc(model)}</code></td>"
                     f"<td>{esc(c.talents)}</td></tr>")
         extras = []
         if c.session_cmd: extras.append("persistent stream-json session (one conversation across all turns)")
@@ -184,14 +200,15 @@ def gen_roster() -> str:
         cards.append(f"""<div class="goober" id="{a}">
 <h3>{c.name} <span class="t">· {esc(c.provider)}</span><a class="hl" href="#{a}">¶</a></h3>
 <p>{esc(c.talents)}</p>
-<table class="kv"><tr><th>Swarm turn</th><td><code>{esc(" ".join(c.cmd))}</code></td></tr>
+<table class="kv"><tr><th>Cost</th><td>{TIER_LABEL[c.tier]}: {esc(c.tier_note)}</td></tr>
+<tr><th>Swarm turn</th><td><code>{esc(" ".join(c.cmd))}</code></td></tr>
 <tr><th>Auth button</th><td><code>{esc(" ".join(c.auth_cmd))}</code></td></tr>
 {f'<tr><th>TUI button</th><td><code>{esc(" ".join(c.tui_cmd))}</code></td></tr>' if c.tui_cmd else ''}
 <tr><th>Model</th><td><code>{esc(model)}</code> · override with <code>{c.name}_MODEL</code></td></tr>
 <tr><th>Context</th><td>rolls over after {c.max_turns} turns</td></tr>
 {f'<tr><th>Notes</th><td>{"; ".join(extras)}</td></tr>' if extras else ''}
 <tr><th>Sign-in</th><td>{inline(c.auth_hint) if c.auth_hint else 'none needed'}</td></tr></table></div>""")
-    return ("<div class='tw'><table><thead><tr><th>Goober</th><th>CLI</th><th>Default model</th><th>Talents (until probed)</th>"
+    return ("<div class='tw'><table><thead><tr><th>Goober</th><th>CLI</th><th>Cost</th><th>Default model</th><th>Talents (until probed)</th>"
             "</tr></thead><tbody>" + "".join(rows) + "</tbody></table></div>\n" + "\n".join(cards))
 
 
@@ -283,7 +300,7 @@ def gen_env_keys() -> str:
             "<tbody>" + "".join(rows) + "</tbody></table></div>")
 
 
-GEN = {"roster": gen_roster, "agent_fields": gen_agent_fields, "http_api": gen_http_api, "mcp_tools": gen_mcp_tools,
+GEN = {"roster": gen_roster, "cost": gen_cost, "agent_fields": gen_agent_fields, "http_api": gen_http_api, "mcp_tools": gen_mcp_tools,
        "tags": gen_tags, "limits": gen_limits, "vm_commands": gen_vm_commands, "ports": gen_ports,
        "build_steps": gen_build_steps, "lead_order": gen_lead_order, "env_keys": gen_env_keys,
        "chat_topics": gen_chat_topics, "n_goobers": lambda: str(len(agents.ROSTER)),
@@ -439,7 +456,8 @@ def gen_gallery() -> str:
         col = goober_color(i)
         cli, _, model = c.provider.partition("·")
         model = re.sub(r"\s*🔍.*$", "", model).strip() or (c.model or "")
-        chips = [f'<span class="ty" style="background:{col}">{esc(cli.strip())}</span>']
+        chips = [f'<span class="ty" style="background:{"#ffb86b" if c.tier == "paid" else "#b9fbc0"}">{TIER_LABEL[c.tier]}</span>',
+                 f'<span class="ty" style="background:{col}">{esc(cli.strip())}</span>']
         if model: chips.append(f'<span class="ty">{esc(model)}</span>')
         if c.session_cmd or c.oc_session: chips.append('<span class="ty" style="background:#8ac926">● session</span>')
         if c.logs_prompts: chips.append('<span class="ty" style="background:#ffca3a">🔍 logs prompts</span>')

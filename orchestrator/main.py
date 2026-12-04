@@ -221,6 +221,7 @@ class SettingsReq(BaseModel):
     bidding: Optional[str] = None
     review: Optional[bool] = None
     run_mode: Optional[str] = None
+    paid: Optional[str] = None
     run_allow: Optional[List[str]] = None
 class RunDecisionReq(BaseModel): decision: str; pattern: str = ""
 class OnReq(BaseModel): on: bool
@@ -316,7 +317,7 @@ async def api_task_template(req: TemplateReq):
 @app.post("/api/settings")
 async def api_settings(req: SettingsReq):
     """Change orchestration settings: `bidding` (full|quick), `review` (bool), `run_mode` (off|ask|all), `run_allow`."""
-    try: return swarm.update_settings(req.bidding, req.review, req.run_mode, req.run_allow)
+    try: return swarm.update_settings(req.bidding, req.review, req.run_mode, req.run_allow, req.paid)
     except ValueError as e: raise HTTPException(400, str(e))
 
 

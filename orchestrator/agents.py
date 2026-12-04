@@ -47,8 +47,13 @@ class AgentConfig:
     # How this CLI attaches an image to a prompt ("{image}" = absolute path), appended after the prompt.
     # Empty: the image path goes into the prompt text and the agent opens it with its own viewer, if it can.
     image_args: List[str] = field(default_factory=list)
+    # What it costs: "free" (no account needed), "free tier" (a free account or key, with a quota) or "paid"
+    # (a subscription or paid credits). tier_note says which plan/quota, in a few words.
+    tier: str = "free tier"
+    tier_note: str = ""
 
 
+TIERS = ("free", "free tier", "paid")
 OC = ["opencode", "run", "-m", "{model}", "{prompt}"]   # one-shot form (health pings, talent probes)
 OC_AUTH = ["opencode"]
 OC_TUI = ["opencode", "-m", "{model}"]
@@ -65,18 +70,23 @@ def oc(name, provider, talents, model, **kw):
     return AgentConfig(name, provider, OC, OC_AUTH, talents, model=model, tui_cmd=OC_TUI, resume_flag="-s",
                        oc_session=True, auth_group="opencode", max_turns=40, image_args=["-f", "{image}"],
                        auth_hint=OR_HINT if model.startswith("openrouter/") else OC_HINT,
-                       requires_env="OPENROUTER_API_KEY" if model.startswith("openrouter/") else "", **kw)
+                       requires_env="OPENROUTER_API_KEY" if model.startswith("openrouter/") else "",
+                       tier="free tier" if model.startswith("openrouter/") else "free",
+                       tier_note="OpenRouter :free models (free key; daily request cap)" if model.startswith("openrouter/")
+                       else "OpenCode's free model pool: no account or key", **kw)
 
 
 AGY_STREAM = ["agy", "--input-format", "stream-json", "--output-format", "stream-json", "--print="]
 ROSTER = [
     AgentConfig("DERP", "Antigravity CLI", ["agy", "-p", "{prompt}"], ["agy"], "Whole-repo reasoning & architecture",
                 session_cmd=AGY_STREAM, tui_cmd=["agy"], max_turns=60,
+                tier="free tier", tier_note="Google account, Antigravity's free quota",
                 auth_hint="Sign in with Google in the agy TUI: open the shown URL in your host browser; if it redirects "
                           "to http://localhost:..., paste that URL here to relay it."),
     AgentConfig("CHONK", "Codex CLI", ["codex", "exec", "--skip-git-repo-check", "{prompt}"], ["codex", "login", "--device-auth"],
                 "Algorithmic design & verification", auth_hint="Device-code flow: open the URL, enter the code.",
-                image_args=["-i", "{image}"]),
+                image_args=["-i", "{image}"], tier="free tier",
+                tier_note="ChatGPT Free includes Codex (low limits); Plus/Pro for more"),
     # --- OpenCode Console free pool (no key) ---
     oc("SPLAT", "OpenCode · DeepSeek V4.1 Flash", "Deep reasoning & security audit", "opencode/deepseek-v4.1-flash-free"),
     oc("GOOBER", "OpenCode · Nemotron 3.5 Lightning", "Fast boilerplate & API endpoints", "opencode/nemotron-3.5-lightning-free"),
@@ -97,23 +107,39 @@ ROSTER = [
                 "GitHub-native coding, PRs & issue context",
                 # The VM has no system keychain: let Copilot keep its token in ~/.copilot/ (inside the VM)
                 auto_answers=[("Store token in plaintext config file? (y/N)", "y\r")], image_args=["--attachment", "{image}"],
+                tier="free tier", tier_note="GitHub Copilot Free (monthly limits); paid Copilot plans for more",
                 auth_hint="Device-code flow: open github.com/login/device, enter the code shown here "
                           "(a free GitHub Copilot plan works)."),
     AgentConfig("ZONK", "Kilo CLI", ["kilo", "run", "-m", "{model}", "{prompt}"], ["kilo", "auth", "login"],
                 "Multi-model coding & refactoring", model="kilo/kilo-auto/free", image_args=["-f", "{image}"],
+                tier="free", tier_note="Kilo's free models: no login",
                 auth_hint="Kilo free models need no login. Sign in (kilo auth login) for your Kilo account's models."),
     AgentConfig("BLORP", "Mistral Vibe", ["vibe", "-p", "{prompt}", "--max-turns", "8"], ["vibe", "--setup"],
-                "Fast Mistral/Devstral coding",
+                "Fast Mistral/Devstral coding", tier="free tier", tier_note="Mistral API key on the free Experiment plan",
                 auth_hint="Save MISTRAL_API_KEY in the keys panel (free 'Experiment' plan at console.mistral.ai)."),
     AgentConfig("GRONK", "Grok Build (xAI)", ["grok", "-p", "{prompt}"], ["grok", "login", "--device-code"], "Grok reasoning & code generation",
+                tier="free tier", tier_note="Grok Free (small, unpublished cap); SuperGrok or XAI_API_KEY for more",
                 auth_hint="Sign in with your xAI/Grok account (free tier works), or save XAI_API_KEY."),
     AgentConfig("SNOOT", "Atlassian Rovo Dev", ["acli", "rovodev", "run", "{prompt}"], ["acli", "rovodev", "auth", "login"],
-                "Jira/Confluence-aware development",
+                "Jira/Confluence-aware development", tier="free tier",
+                tier_note="Rovo Dev credits on your Atlassian site",
                 auth_hint="Create a Rovo Dev scoped API token at https://go.atlassian.com/rovo-dev-api-token, then "
                           "click Auth and enter your Atlassian email + that token. Your site needs Rovo Dev activated."),
     AgentConfig("KLONK", "Kiro CLI (ex Amazon Q Developer)", ["kiro-cli", "chat", "--no-interactive", "{prompt}"],
                 ["kiro-cli", "login", "--use-device-flow"], "AWS & spec-driven development",
+                tier="free tier", tier_note="Kiro Free: 50 credits a month (AWS Builder ID)",
                 auth_hint="Device-code flow with AWS Builder ID (free)."),
+    # --- Paid only: no free tier. Only used once you sign in, and by default only when no free Goober fits ---
+    AgentConfig("SNARF", "Claude Code", ["claude", "-p", "{prompt}"], ["claude", "auth", "login"],
+                "Careful multi-file engineering & code review", tui_cmd=["claude"], max_turns=30,
+                tier="paid", tier_note="Claude Pro/Max subscription or Anthropic API credits; not on Claude Free",
+                auth_hint="Click Auth, open the link, sign in with a Claude Pro or Max account and paste the code it "
+                          "shows back here. Or save ANTHROPIC_API_KEY (pay per token)."),
+    AgentConfig("ZAPP", "Amp (Sourcegraph)", ["amp", "-x", "{prompt}"], ["amp", "login"],
+                "Agentic coding with frontier models", tui_cmd=["amp"],
+                tier="paid", tier_note="Amp credits, or your own ChatGPT/Claude/Grok plan or API key; no free tier",
+                auth_hint="Click Auth and sign in at ampcode.com (paste the URL or code it shows here), "
+                          "or save AMP_API_KEY."),
 ]
 
 
@@ -195,6 +221,7 @@ class AgentState:
             "last_url": self.last_url, "last_code": self.last_code, "auth_hint": self.config.auth_hint,
             "has_tui": bool(self.config.tui_cmd), "conversation_id": self.conversation_id,
             "session_live": bool(self.session and self.session.alive), "logs_prompts": self.config.logs_prompts,
+            "tier": self.config.tier, "tier_note": self.config.tier_note,
         }
 
 
@@ -204,6 +231,9 @@ def clean_output(raw: bytes, prompt: str = "") -> str:
     if prompt:
         s = s.replace(prompt.replace("\r\n", "\n"), "")  # some CLIs (codex) echo the prompt back
     return s.strip()
+
+
+LOGIN_FLOW = re.compile(r"starting login flow|to log in, visit|/device\?user_code=", re.I)
 
 
 def classify(code: Optional[int], out: str) -> str:
@@ -655,7 +685,8 @@ class AgentManager:
         a = self.get(name)
         if not a: raise KeyError(name)
         t = text.strip()
-        for prefix, key in (("sk-or-", "OPENROUTER_API_KEY"), ("gsk_", "GROQ_API_KEY"), ("xai-", "XAI_API_KEY")):
+        for prefix, key in (("sk-or-", "OPENROUTER_API_KEY"), ("sk-ant-", "ANTHROPIC_API_KEY"), ("gsk_", "GROQ_API_KEY"),
+                            ("xai-", "XAI_API_KEY")):
             if t.startswith(prefix):
                 self.save_env_key(key, t); return f"Saved {key}"
         if re.match(r"^http://(localhost|127\.0\.0\.1)(:\d+)?/", t):
@@ -756,6 +787,8 @@ class AgentManager:
                     a.last_tokens = int(m.group(1).replace(",", ""))
                 out = codex_answer(out)
             verdict = "TIMEOUT" if code is None else classify(code, out)
+            if verdict == "TIMEOUT" and LOGIN_FLOW.search(out[-1500:]):
+                verdict = "AUTH"   # it started an interactive login and waited for it (amp without a login does this)
             a.note(f"[EXIT {code} -> {verdict}]", "32" if verdict == "OK" else "31")
             return self._settle(a, name, verdict, out, code)
 

@@ -47,8 +47,10 @@ STATE_FILE = Path.home() / ".config" / "goober" / "swarm.json"
 OPEN = ("queued", "running")
 DEFAULT_SETTINGS = {"enabled": True, "bidding": "full", "review": True,
                     "run_mode": "ask",          # off | ask | all   (permission for @RUN shell commands)
-                    "run_allow": []}            # command patterns that run without asking, e.g. "pytest*"
+                    "run_allow": [],            # command patterns that run without asking, e.g. "pytest*"
+                    "paid": "last"}             # paid Goobers: last (only when no free one fits) | equal | never
 RUN_MODES = ("off", "ask", "all")
+PAID_MODES = ("last", "equal", "never")
 SHELL_META = re.compile(r"[;&|`$<>(){}\n]")  # chaining/substitution: a wildcard pattern never matches these
 GROUP_CAP = {"opencode": 2, "openrouter": 2}   # max concurrent turns on one shared free pool
 
@@ -204,7 +206,8 @@ class SwarmOrchestrator:
         STATE_FILE.write_text(json.dumps(self.settings))
 
     def update_settings(self, bidding: Optional[str] = None, review: Optional[bool] = None,
-                        run_mode: Optional[str] = None, run_allow: Optional[List[str]] = None) -> dict:
+                        run_mode: Optional[str] = None, run_allow: Optional[List[str]] = None,
+                        paid: Optional[str] = None) -> dict:
         if bidding is not None:
             if bidding not in ("full", "quick"): raise ValueError("bidding must be 'full' or 'quick'")
             self.settings["bidding"] = bidding
@@ -214,6 +217,9 @@ class SwarmOrchestrator:
             self.settings["run_mode"] = run_mode
         if run_allow is not None:
             self.settings["run_allow"] = sorted({p.strip() for p in run_allow if p.strip()})
+        if paid is not None:
+            if paid not in PAID_MODES: raise ValueError(f"paid must be one of {PAID_MODES}")
+            self.settings["paid"] = paid
         self._save_settings()
         return self.settings
 
@@ -435,14 +441,22 @@ class SwarmOrchestrator:
         return min(1.0, base)
 
     def _prescore(self, name: str, text: str) -> float:
+        paid = self.settings["paid"] == "last" and self._paid(name)   # spend subscriptions only when needed
         return (0.45 * self._talent_match(name, text) + 0.35 * self._reliability(name)
-                + 0.2 * (0 if self._busy(name) else 1) - (0.3 if self._group_full(name) else 0))
+                + 0.2 * (0 if self._busy(name) else 1) - (0.3 if self._group_full(name) else 0) - (1.0 if paid else 0))
+
+    def _paid(self, name: str) -> bool:
+        a = self.agents.get(name)
+        return bool(a and a.config.tier == "paid")
 
     def _candidates(self, text: str, exclude=(), n: int = 6) -> List[str]:
+        never = self.settings["paid"] == "never"
         pool = [x for x, a in self.agents.agents.items()
-                if x not in exclude and self._usable(a) and a.auth_status == "READY" and not self.stats_for(x)["benched"]]
+                if x not in exclude and self._usable(a) and a.auth_status == "READY" and not self.stats_for(x)["benched"]
+                and not (never and self._paid(x))]
         if not pool:  # nobody verified READY: fall back to anything usable
-            pool = [x for x, a in self.agents.agents.items() if x not in exclude and self._usable(a)]
+            pool = [x for x, a in self.agents.agents.items() if x not in exclude and self._usable(a)
+                    and not (never and self._paid(x))]
         pool.sort(key=lambda x: self._prescore(x, text), reverse=True)
         picked, per_group = [], {}
         for x in pool:  # at most 2 per provider group, so one rate limit can't sink a whole bid round
@@ -796,7 +810,8 @@ class SwarmOrchestrator:
         `size` = how many take part (0 = every ready Goober). Links in the topic are read (and screenshotted for the
         Goobers that can see) before the first message."""
         topic = topic or random.choice(CHAT_TOPICS)
-        ready = [a.config.name for a in self.agents.agents.values() if self._usable(a) and a.auth_status == "READY"]
+        ready = [a.config.name for a in self.agents.agents.values() if self._usable(a) and a.auth_status == "READY"
+                 and not (self.settings["paid"] != "equal" and self._paid(a.config.name))]   # chats stay on free Goobers
         if size <= 0:
             people = random.sample(ready, len(ready))
         else:

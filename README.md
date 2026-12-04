@@ -2,7 +2,7 @@
 
 <h1 align="center">Goober Swarm</h1>
 
-<p align="center"><b>A crew of 20 free AI coding agents that build your stuff together, in parallel, inside a safe little VM.</b><br>
+<p align="center"><b>A crew of 22 AI coding agents, almost all free, that build your stuff together, in parallel, inside a safe little VM.</b><br>
 <a href="https://github.com/goober-swarm/goober-swarm/releases/latest/download/GooberSwarm-x86_64.AppImage">⬇ Download AppImage</a> ·
 <a href="https://goober-swarm.github.io/">Website</a> · <a href="https://goober-swarm.github.io/docs/">Docs</a> ·
 <a href="https://buymeacoffee.com/sloev">☕ Buy me a coffee</a></p>
@@ -14,7 +14,8 @@ the teammates best suited for them, and they all build **at the same time**. You
 with every Goober in a Pokédex-style **Goober-dex** (mood, talents, stats, fuel, recent work) and its live
 terminal one click away.
 
-- 🆓 **Free tiers only**: Codex, Antigravity, Copilot, Grok, OpenCode, Mistral Vibe, Kilo, Rovo Dev and more.
+- 🆓 **Free tiers first**: Codex, Antigravity, Copilot, Grok, OpenCode, Mistral Vibe, Kilo, Rovo Dev and more. Paid-only CLIs
+  (Claude Code, Amp) are optional: sign in and they help out when no free Goober fits. [Which is which](https://goober-swarm.github.io/docs/goobers.html#cost).
 - ⚡ **Really parallel**: real work, split only where it makes sense, no busywork.
 - 👁 **They can see**: Goobers screenshot what they build in a headless browser and iterate on the design while you
   watch the screenshots land in the chat.
