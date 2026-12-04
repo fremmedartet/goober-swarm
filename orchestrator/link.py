@@ -786,6 +786,11 @@ class Verse:
         self._save()
         return "Declined."
 
+    async def cancel_join(self, sid: str) -> str:
+        if self.s.get("joining", {}).pop(sid, None) is None: raise ValueError("No such request.")
+        self._save(); await self._sync_friends()
+        return "Cancelled. If they accept later, it's ignored."
+
     async def remove(self, fid: str) -> str:
         f = self.s["friends"].pop(fid, None)
         if not f: raise ValueError("No such friend.")

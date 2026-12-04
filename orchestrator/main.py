@@ -649,6 +649,12 @@ async def api_verse_remove(fid: str):
     return {"output": await _verse_await(verse.remove(fid))}
 
 
+@app.delete("/api/verse/joining/{sid}")
+async def api_verse_cancel_join(sid: str):
+    """Forget a request you sent (their later "accepted" is then ignored)."""
+    return {"output": await _verse_await(verse.cancel_join(sid))}
+
+
 # ---------------- Bidirectional terminal ----------------
 @app.websocket("/ws/terminal/{name}")
 async def ws_terminal(ws: WebSocket, name: str):

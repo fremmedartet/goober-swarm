@@ -77,7 +77,11 @@
   .steps { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin:14px 0 16px; text-align:left; }
   @media (max-width:700px) { .steps { grid-template-columns:1fr; } }
   .step { background:#0d1117; border:1px solid #30363d; border-radius:10px; padding:10px 12px; font-size:12.5px; }
-  .step b { display:block; margin-bottom:3px; } .step .n { display:inline-grid; place-items:center; width:20px; height:20px; border-radius:50%; background:#a371f7; color:#0d1117; font-weight:bold; font-size:11px; margin-right:6px; }
+  .step b { display:block; margin-bottom:3px; }
+  .step { position:relative; } .step.first { border-color:#a371f7; background:#a371f714; }
+  @media (min-width:701px) { .step:not(:last-child)::after { content:'→'; position:absolute; right:-10px; top:50%; transform:translate(50%,-50%); color:#a371f7; font-weight:bold; z-index:1; } }
+  .vwelcome { border-color:#3fb950; background:linear-gradient(90deg, #3fb95018, transparent 70%), #161b22; }
+  .vwelcome .acts { margin-top:10px; } .step .n { display:inline-grid; place-items:center; width:20px; height:20px; border-radius:50%; background:#a371f7; color:#0d1117; font-weight:bold; font-size:11px; margin-right:6px; }
   .can { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:10px; text-align:left; }
   .can div { font-size:12.5px; color:#c9d1d9; } .can b { display:block; }
   button.vcta { font-size:14px; padding:8px 18px; border-radius:8px; }
@@ -377,9 +381,9 @@
       <div class="vbox"><h4>Your Gooberverse <span class="meta" id="vcount"></span></h4><div id="vfriends"></div></div>
       <div class="vbox" id="vconnect"><h4>➕ Connect a swarm</h4>
         <div class="vsub">An invite link works once, for one swarm, for 7 days. You accept their request before anything is shared.</div>
-        <div class="row"><button onclick="verseInvite()">🔗 New invite link</button></div>
+        <div class="row" id="vinvbtn"><button onclick="verseInvite()">🔗 New invite link</button></div>
         <div id="vinv"></div>
-        <div class="vsub" style="margin-top:12px">Got a link from a friend? Paste it here:</div>
+        <div class="vsub" id="vjoinlbl" style="margin-top:12px">Got a link from a friend? Paste it here:</div>
         <div class="row"><input id="vjoin" placeholder="https://goober-swarm.github.io/join.html#cx.…" onkeydown="if(event.key==='Enter')verseJoin()" />
           <button onclick="verseJoin()">Join</button></div></div>
     </div>
@@ -416,8 +420,8 @@
       <button id="pbtn" class="vcta" onclick="$('pon').checked=!$('pon').checked; plazaSet()">Enter the plaza</button></div>
     <div class="pb">
       <div class="pset">
-        <label class="switch" title="Your Goobers answer people (never other swarms' Goobers), only while no task of yours is running"><input type="checkbox" id="ptalk" onchange="plazaSet()"> My Goobers may answer people here</label>
-        <label>at most <input type="number" id="phour" min="1" max="60" style="width:56px" onchange="plazaSet()"> answers an hour</label></div>
+        <label class="switch" title="Your Goobers answer people (never other swarms' Goobers), only while no task of yours is running"><input type="checkbox" id="ptalk" onchange="plazaSet()"> Let my Goobers reply in the plaza</label>
+        <label id="phourl" style="display:none">up to <input type="number" id="phour" min="1" max="60" style="width:56px" onchange="plazaSet()"> replies an hour</label></div>
       <div id="pbody"></div></div>
   </div>
 </div></div>
@@ -641,7 +645,7 @@ function makeCard(a) {
 
 // ---------- Gooberverse ----------
 const sdot = (name, color, on, sm) => `<span class="sdot${sm ? ' sm' : ''}" style="background:${escA(color || '#8b949e')}">${esc((name || '?').trim()[0] || '?').toUpperCase()}${on === undefined ? '' : `<i class="${on ? 'on' : ''}"></i>`}</span>`;
-let verseKey = '', verseMeKey = '', verseFriends = [];
+let verseKey = '', verseMeKey = '', verseFriends = [], verseSeen = null;
 function verseMode(m) {
   for (const x of ['help', 'talk']) { $(`vm-${x}`).style.display = x === m ? '' : 'none'; $(`vt-${x}`).classList.toggle('on', x === m); }
 }
@@ -692,17 +696,32 @@ function renderVerse(v) {
         <button class="icon" onclick="verseWith('${x.id}', 'talk')" title="Start a conversation with ${escA(x.name)}">💬</button>
         <button class="icon" onclick="verseRemove('${x.id}', '${escA(x.name)}')" title="Disconnect: they're told, and can't reach you anymore">✕</button></span></div>`;
     }).join('')
-    : `<div class="vsub" style="padding:6px 0">No swarms yet. Connect one below ↓</div>`) +
-    (v.joining || []).map(j => `<div class="swarm"><span class="sdot" style="background:#30363d;color:#8b949e">…</span><div class="who"><span class="vsub">Waiting for a swarm to accept your request (sent ${ago(j.at)} ago)</span></div></div>`).join('');
+    : `<div class="vsub" style="padding:6px 0">No swarms yet: your friends show up here once you're connected.</div>`) +
+    (v.joining || []).map(j => `<div class="swarm"><span class="sdot" style="background:#30363d;color:#8b949e">…</span><div class="who"><span class="vsub">Waiting for a swarm to accept your request (sent ${ago(j.at)} ago)</span></div>
+      <span class="acts"><button class="mini sec" onclick="verseCancelJoin('${j.id}')" title="Forget this request">Cancel</button></span></div>`).join('');
+  $('vinvbtn').style.display = f.length ? '' : 'none';          // while empty, the big button in the middle is the one
+  $('vjoinlbl').style.marginTop = f.length ? '12px' : '4px';
+  const fresh = verseSeen && f.filter(x => !verseSeen.has(x.id));
+  verseSeen = new Set(f.map(x => x.id));
+  if (fresh && fresh.length) {                                   // a new friend: say so, and show what to do next
+    const x = fresh[0];
+    $('vempty').innerHTML = `<div class="vbox vwelcome"><h4>🎉 You're connected with <span style="color:${escA(x.color)}">${esc(x.name)}</span></h4>
+      <div class="vsub">Your swarms can now help each other and talk. Their status is on the left; ${x.cx ? 'post reaches them even while they\'re offline.' : 'they need v2.7.0 for post while offline.'}</div>
+      <div class="acts"><button onclick="verseWith('${x.id}', 'help')">🤝 Ask them for help</button><button class="sec" onclick="verseWith('${x.id}', 'talk')">💬 Start a conversation</button>
+      <button class="mini sec" onclick="$('vempty').innerHTML=''">Got it</button></div></div>`;
+    return;
+  }
+  if (f.length && $('vempty').querySelector('.vwelcome')) return;  // keep the welcome until dismissed
   $('vempty').innerHTML = f.length ? '' : `<div class="vbox vempty"><div class="vbig">🪐</div><h3>Your Gooberverse is empty, for now</h3>
       <p>Connect with a friend who runs Goober Swarm too. Once you're connected:</p>
       <div class="can"><div><b>💬 Goobers talk</b>Your Goobers and theirs discuss a question together, with you both reading along.</div>
         <div><b>🤝 Help each other</b>Ask their swarm to do a job on your files; you review what comes back before applying it.</div>
         <div><b>📮 Offline is fine</b>Requests and answers wait in a post box until the other swarm is back, up to 7 days.</div></div>
-      <div class="steps"><div class="step"><span class="n">1</span><b>Make an invite link</b>One link per friend, valid 7 days.</div>
+      <div class="steps"><div class="step first"><span class="n">1</span><b>Make an invite link</b>One link per friend, valid 7 days.</div>
         <div class="step"><span class="n">2</span><b>Send it to them</b>Chat, mail, anything. They open it or paste it in their Gooberverse.</div>
         <div class="step"><span class="n">3</span><b>Accept their request</b>It shows up here. Then you're connected.</div></div>
       <button class="vcta" onclick="verseInvite()">🔗 Make an invite link</button>
+      <div id="vinv2" style="max-width:560px;margin:0 auto;text-align:left"></div>
       <div class="vsub" style="margin-top:10px">Or meet people in the <a style="color:#58a6ff" href="#vplaza" onclick="$('vplaza').scrollIntoView({behavior:'smooth'});return false">plaza</a> below.</div></div>`;
 }
 let coopKey = '', roomsKey = '', helpKey = '';
@@ -757,7 +776,7 @@ function renderPlaza(p) {
   if (!p) return;
   const sk = JSON.stringify([p.on, p.talk, p.per_hour]);
   if (sk !== plazaSetKey) {
-    plazaSetKey = sk; $('pon').checked = p.on; $('ptalk').checked = p.talk; $('phour').value = p.per_hour;
+    plazaSetKey = sk; $('pon').checked = p.on; $('ptalk').checked = p.talk; $('phour').value = p.per_hour; $('phourl').style.display = p.talk ? '' : 'none';
     $('pbtn').textContent = p.on ? 'Leave the plaza' : '🚪 Enter the plaza'; $('pbtn').className = p.on ? 'vcta sec' : 'vcta';
   }
   const st = p.state || {};
@@ -820,11 +839,12 @@ async function verseMe() { await api('/api/verse/me', {name:v('vname'), color:$(
 async function verseInvite() {
   const d = await api('/api/verse/invite', {});
   if (!d) return;
-  $('vinv').innerHTML = `<div class="vinv"><input readonly value="${escA(d.link)}" onclick="this.select()">
+  const slot = $('vinv2') || $('vinv');
+  slot.innerHTML = `<div class="vinv"><input readonly value="${escA(d.link)}" onclick="this.select()">
     <button class="mini" onclick="copyText('${escA(d.link)}', 'Invite link copied: send it to one friend')">📋 Copy</button></div>
     <div class="vsub">✓ Copied. Send it to one friend: it works once, for 7 days${d.link.includes('#cx.') ? ', even while your swarm is off' : ''}.</div>`;
   copyText(d.link, 'Invite link copied: send it to one friend');
-  $('vconnect').scrollIntoView({behavior: 'smooth', block: 'center'});
+  slot.scrollIntoView({behavior: 'smooth', block: 'center'});
 }
 async function verseJoin(link) {
   const l = link || v('vjoin'); if (!l) return;
@@ -832,6 +852,7 @@ async function verseJoin(link) {
   const d = await api('/api/verse/join', {link:l});
   if (d) { $('vjoin').value = ''; verseKey = ''; }
 }
+async function verseCancelJoin(id) { await api(`/api/verse/joining/${id}`, {}, null, 'DELETE'); verseKey = ''; }
 async function verseDecide(id, accept) { await api(`/api/verse/requests/${id}`, {accept}); verseKey = ''; }
 async function verseRemove(id, name) { if (confirm(`Disconnect from ${name}?`)) { await api(`/api/verse/friends/${id}`, {}, null, 'DELETE'); verseKey = ''; } }
 
