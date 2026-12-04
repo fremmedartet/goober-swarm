@@ -3,6 +3,8 @@
 //! Phase 0 (connectivity spike):
 //!   goober-link id   [--key FILE]            print this swarm's ticket (its address, to share in an invite)
 //!   goober-link serve [--key FILE] [--name N] answer pings from other swarms
+//!   goober-link daemon [--key FILE] [--orchestrator ws://127.0.0.1:5700/ws/link]
+//!                                            the Gooberverse link: runs on the host, next to the VM (see daemon.rs)
 //!   goober-link ping TICKET|ID [--n 5]       connect, measure round trips and report direct vs relayed path
 //!                                            (a bare ID is looked up through iroh's address lookup: no IPs needed)
 //!
@@ -18,21 +20,24 @@ use iroh::{
 use iroh_tickets::endpoint::EndpointTicket;
 use serde_json::json;
 
+mod daemon;
+
 const ALPN: &[u8] = b"goober/link/0";
+pub(crate) const VERSE_ALPN: &[u8] = b"goober/verse/1";
 const MAX_MSG: usize = 64 * 1024;
 
 fn arg(args: &[String], flag: &str) -> Option<String> {
     args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1).cloned())
 }
 
-fn key_path(args: &[String]) -> PathBuf {
+pub(crate) fn key_path(args: &[String]) -> PathBuf {
     arg(args, "--key").map(PathBuf::from).unwrap_or_else(|| {
         PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into())).join(".config/goober/link.key")
     })
 }
 
 /// Load the swarm's secret key, creating it (mode 0600) on first use.
-fn load_key(path: &PathBuf) -> Result<SecretKey> {
+pub(crate) fn load_key(path: &PathBuf) -> Result<SecretKey> {
     if let Ok(bytes) = std::fs::read(path) {
         let arr: [u8; 32] = bytes.as_slice().try_into().map_err(|_| anyhow!("{} is not a 32-byte key", path.display()))?;
         return Ok(SecretKey::from_bytes(&arr));
@@ -61,7 +66,7 @@ async fn bind(key: Option<SecretKey>, accept: bool) -> Result<Endpoint> {
 }
 
 /// "direct 12ms" / "relay 48ms": the path the connection uses right now.
-fn path_of(conn: &Connection) -> String {
+pub(crate) fn path_of(conn: &Connection) -> String {
     let paths = conn.paths();
     let sel = paths.iter().find(|p| p.is_selected());
     match sel {
@@ -109,6 +114,10 @@ async fn main() -> Result<()> {
             tokio::signal::ctrl_c().await?;
             router.shutdown().await.map_err(|e| anyhow!("shutdown: {e}"))?;
         }
+        Some("daemon") => {
+            let url = arg(&args, "--orchestrator").unwrap_or_else(|| "ws://127.0.0.1:5700/ws/link".into());
+            daemon::run(load_key(&key_path(&args))?, url).await?;
+        }
         Some("ping") => {
             let target = args.get(1).context("usage: goober-link ping TICKET|ID [--n 5]")?;
             let addr: EndpointAddr = match EndpointId::from_str(target) {
@@ -137,7 +146,7 @@ async fn main() -> Result<()> {
             conn.close(0u32.into(), b"bye");
             ep.close().await;
         }
-        _ => bail!("usage: goober-link id|serve|ping TICKET   (see the top of src/main.rs)"),
+        _ => bail!("usage: goober-link id|serve|daemon|ping TICKET   (see the top of src/main.rs)"),
     }
     Ok(())
 }

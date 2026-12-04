@@ -5,8 +5,10 @@ edition = "2024"
 
 [dependencies]
 anyhow = "1.0.105"
+futures-util = "0.3.34"
 iroh = "1.6"
 iroh-tickets = "1"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 tokio = { version = "1.54.1", features = ["full"] }
+tokio-tungstenite = "0.28"

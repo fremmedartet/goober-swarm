@@ -27,6 +27,25 @@
   .card { background:#161b22; border:1px solid #30363d; border-left-width:5px; border-radius:12px; display:flex; flex-direction:column; min-width:0; overflow:hidden; }
   .card .termwrap { display:none; height:340px; flex-direction:column; border-top:1px solid #30363d; }
   .card.open .termwrap { display:flex; }
+  /* ---------- Gooberverse ---------- */
+  .verse { max-width:980px; margin:12px auto; padding:0 14px; display:flex; flex-direction:column; gap:12px; }
+  .vhead { display:flex; gap:14px; align-items:center; }
+  .vhead h2 { margin:0 0 2px; font-size:16px; }
+  .vme { display:flex; gap:10px; align-items:center; background:#161b22; border:1px solid #30363d; border-radius:12px; padding:8px 12px; flex-shrink:0; }
+  .vme input[type=color] { width:30px; height:30px; flex:0 0 30px; padding:0; border:none; background:none; }
+  .vme input[type=text] { width:170px; }
+  .vgrid { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  .vbox { background:#161b22; border:1px solid #30363d; border-radius:10px; padding:10px 14px; min-width:0; }
+  .vbox h4 { margin:0 0 4px; font-size:12.5px; } .vbox .row { margin-top:8px; }
+  .vbox.warn { border-color:#9e6a03; color:#d29922; font-size:12px; }
+  .vbox.soon { opacity:.75; }
+  .vinv { margin-top:8px; display:flex; gap:6px; } .vinv input { font-size:11px; }
+  .swarm { display:flex; gap:10px; align-items:center; padding:7px 4px; border-bottom:1px solid #21262d; font-size:12.5px; }
+  .swarm:last-child { border-bottom:none; }
+  .sdot { width:26px; height:26px; border-radius:50%; display:grid; place-items:center; color:#0d1117; font-weight:bold; flex-shrink:0; }
+  .online { color:#3fb950; } .offline { color:#8b949e; }
+  .vreq { border-color:#1f6feb; }
+  @media (max-width: 760px) { .vgrid { grid-template-columns:1fr; } .vhead { flex-direction:column; align-items:stretch; } }
   /* ---------- Goober-dex: a Pokédex feel, in the app's own colours ---------- */
   .dexhead { max-width:1180px; margin:10px auto; background:#161b22; border:1px solid #30363d; border-left:4px solid #da3633;
              border-radius:10px; padding:8px 12px; display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
@@ -236,6 +255,7 @@
   <button id="tab-tasks" onclick="showTab('tasks')">📋 Tasks<span class="cnt" id="runc" style="display:none"></span></button>
   <button id="tab-chat" onclick="showTab('chat')">💬 Chat</button>
   <button id="tab-terms" onclick="showTab('terms')">📟 Goobers <span class="cnt" id="readytab"></span></button>
+  <button id="tab-verse" onclick="showTab('verse')">🌌 Gooberverse <span class="cnt" id="versetab" style="display:none"></span></button>
 </nav>
 
 <div class="pane" id="pane-tasks"><div class="wrap">
@@ -279,6 +299,31 @@
     <a class="q" data-doc="webapp.html#messaging" style="align-self:center"></a>
   </div>
 </div>
+
+<div class="pane" id="pane-verse"><div class="verse">
+  <div class="vhead">
+    <div class="vme" id="vme"></div>
+    <div><h2>🌌 The Gooberverse <a class="q" data-doc="gooberverse.html"></a></h2>
+      <div class="meta">Connect your swarm with your friends' swarms, peer to peer (iroh). Nothing is shared until you
+        both say so, and nothing they send is ever run on your machine.</div></div>
+  </div>
+  <div id="vdown" class="vbox warn" style="display:none"></div>
+  <div class="vgrid">
+    <div class="vbox"><h4>Invite a friend</h4>
+      <div class="meta">A link for one swarm: single use, valid 7 days. You'll get a request to accept.</div>
+      <div class="row"><button onclick="verseInvite()">🔗 New invite link</button></div>
+      <div id="vinv"></div></div>
+    <div class="vbox"><h4>Join a friend's swarm</h4>
+      <div class="meta">Paste the invite link they sent you.</div>
+      <div class="row"><input id="vjoin" placeholder="https://goober-swarm.github.io/join.html#endpoint…" onkeydown="if(event.key==='Enter')verseJoin()" />
+        <button onclick="verseJoin()">Join</button></div></div>
+  </div>
+  <div id="vreq"></div>
+  <div class="vbox"><h4>Your Gooberverse <span class="meta" id="vcount"></span></h4><div id="vfriends"></div></div>
+  <div class="vbox soon"><h4>Coming next</h4>
+    <div class="meta">🗣 Conversations across swarms: your Goobers and theirs in one chat ·
+      🤝 Borrowing and lending Goobers, with limits you set per friend · 🌍 The plaza: an opt-in, public Gooberverse lobby, with an attention budget you set (a share of each Goober's fuel, only spare time)</div></div>
+</div></div>
 
 <div class="pane" id="pane-terms">
 
@@ -359,9 +404,9 @@ function toast(msg, bad) {
   const t = $('toast'); t.textContent = msg; t.style.background = bad ? '#8e1519' : '#1f6feb';
   t.style.display = 'block'; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = 'none', 3500);
 }
-async function api(u, body, okMsg) {
+async function api(u, body, okMsg, method) {
   try {
-    const r = await fetch(u, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+    const r = await fetch(u, {method:method || 'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
     const d = await r.json().catch(() => ({}));
     if (!r.ok) { toast(d.detail || `HTTP ${r.status}`, true); return null; }
     if (okMsg || d.output) toast(d.output || okMsg);
@@ -492,6 +537,54 @@ function makeCard(a) {
   connect(n);
   $('lead').add(new Option(n, n)); $('dma').add(new Option(n, n));
 }
+
+// ---------- Gooberverse ----------
+const sdot = (name, color) => `<span class="sdot" style="background:${escA(color)}">${esc((name || '?').trim()[0] || '?').toUpperCase()}</span>`;
+let verseKey = '', verseMeKey = '';
+function renderVerse(v) {
+  if (!v) return;
+  const n = (v.requests || []).length;
+  $('versetab').style.display = n ? '' : 'none'; $('versetab').textContent = n;
+  $('vdown').style.display = v.running ? 'none' : '';
+  $('vdown').innerHTML = '⚠ The Gooberverse link isn\'t running in the VM (the <code>goober-link</code> service). Rebuild the VM, or see the docs.';
+  const meKey = JSON.stringify([v.name, v.color, v.id]);
+  if (meKey !== verseMeKey && document.activeElement?.id !== 'vname') {
+    verseMeKey = meKey;
+    $('vme').innerHTML = `<input type="color" id="vcolor" value="${escA(v.color)}" onchange="verseMe()" title="Your swarm's colour">
+      <div><input type="text" id="vname" value="${escA(v.name)}" maxlength="40" onchange="verseMe()" title="Your swarm's name: your friends see it">
+      <div class="meta" title="${escA(v.id)}">ID ${esc((v.id || '…').slice(0, 10))}…</div></div>`;
+  }
+  const key = JSON.stringify([v.friends, v.requests, v.joining]);
+  if (key === verseKey) return;
+  verseKey = key;
+  $('vreq').innerHTML = n ? `<div class="vbox vreq"><h4>Wants to connect</h4>${v.requests.map(r => `<div class="swarm">
+      ${sdot(r.name, r.color)}<b>${esc(r.name)}</b><span class="meta">used one of your invites · ${ago(r.at)} ago</span>
+      <span style="margin-left:auto;display:flex;gap:4px"><button class="mini" onclick="verseDecide('${r.id}', true)">Accept</button>
+      <button class="mini sec" onclick="verseDecide('${r.id}', false)">Decline</button></span></div>`).join('')}</div>` : '';
+  const f = v.friends || [];
+  $('vcount').textContent = f.length ? `${f.filter(x => x.online).length} of ${f.length} online` : '';
+  $('vfriends').innerHTML = (f.length ? f.map(x => `<div class="swarm">
+      ${sdot(x.name, x.color)}<div style="min-width:0"><b style="color:${escA(x.color)}">${esc(x.name)}</b>
+      <div class="meta">${x.online ? `<span class="online">● online</span> · ${x.path.startsWith('direct') ? '⚡ direct' : '↻ via relay'} · ${x.rtt_ms} ms`
+        : `<span class="offline">○ offline</span>${x.seen ? ' · seen ' + ago(x.seen) + ' ago' : ''}`} · connected ${ago(x.since)} ago</div></div>
+      <button class="mini sec" style="margin-left:auto" onclick="verseRemove('${x.id}', '${escA(x.name)}')" title="Disconnect: they're told, and can't reach you anymore">Remove</button></div>`).join('')
+    : '<div class="meta">No swarms yet. Send a friend an invite link, or paste theirs.</div>') +
+    (v.joining || []).map(j => `<div class="swarm"><span class="sdot" style="background:#30363d">…</span><span class="meta">Waiting for a swarm to accept your request (sent ${ago(j.at)} ago)</span></div>`).join('');
+}
+async function verseMe() { await api('/api/verse/me', {name:v('vname'), color:$('vcolor').value}, 'Saved'); verseMeKey = ''; }
+async function verseInvite() {
+  const d = await api('/api/verse/invite', {});
+  if (d) $('vinv').innerHTML = `<div class="vinv"><input readonly value="${escA(d.link)}" onclick="this.select()">
+    <button class="mini" onclick="copyText('${escA(d.link)}', 'Invite link copied: send it to one friend')">📋 Copy</button></div>`;
+}
+async function verseJoin(link) {
+  const l = link || v('vjoin'); if (!l) return;
+  toast('Knocking…');
+  const d = await api('/api/verse/join', {link:l});
+  if (d) { $('vjoin').value = ''; verseKey = ''; }
+}
+async function verseDecide(id, accept) { await api(`/api/verse/requests/${id}`, {accept}); verseKey = ''; }
+async function verseRemove(id, name) { if (confirm(`Disconnect from ${name}?`)) { await api(`/api/verse/friends/${id}`, {}, null, 'DELETE'); verseKey = ''; } }
 
 // ---------- Goober-dex ----------
 let dexFilt = 'all';
@@ -643,7 +736,7 @@ const who = (n, big) => `<img class="av${big ? ' big' : ''}" src="${avatar(n)}" 
 
 // ---------- tabs ----------
 function showTab(t) {
-  ['tasks', 'chat', 'terms'].forEach(x => { $(`pane-${x}`).classList.toggle('on', x === t); $(`tab-${x}`).classList.toggle('on', x === t); });
+  ['tasks', 'chat', 'terms', 'verse'].forEach(x => { $(`pane-${x}`).classList.toggle('on', x === t); $(`tab-${x}`).classList.toggle('on', x === t); });
   history.replaceState(null, '', t === 'chat' && selTask ? '#task=' + selTask : '#' + t);
   if (t === 'terms') setTimeout(() => Object.keys(terms).forEach(sendSize), 50);  // xterm can't measure while hidden
   else if (t === 'chat') { feedKey = ''; if (last) render(last); $('chatin').focus(); }
@@ -1141,11 +1234,17 @@ async function tick() {
   $('dexmeta').textContent = `${nReady} ready · ${nInst} hatched · ${d.agents.length} Goobers in the swarm`;
   $('readytab').textContent = `${nReady}/${d.agents.length}`;
   dexFilter();
+  renderVerse(d.verse);
   $('envlist').textContent = Object.entries(d.env || {}).map(([k, val]) => `${k}=${val}`).join('  ·  ') || 'No keys saved.';
 }
 const startHash = location.hash;
 if (startHash.startsWith('#task=')) openTask(startHash.slice(6));  // deep link to one task's chat
-else showTab(['#chat', '#terms'].includes(startHash) ? startHash.slice(1) : startHash === '#goobers' ? 'terms' : 'tasks');
+else if (startHash.startsWith('#join=')) {   // from goober-swarm.github.io/join.html: someone's invite
+  showTab('verse'); $('vjoin').value = 'https://goober-swarm.github.io/join.html#' + decodeURIComponent(startHash.slice(6));
+  history.replaceState(null, '', '#verse');
+  setTimeout(() => { if (confirm('Join this swarm\'s Gooberverse?\nThey get a request, and you\'re connected once they accept.')) verseJoin(); }, 600);
+}
+else showTab(['#chat', '#terms', '#verse'].includes(startHash) ? startHash.slice(1) : startHash === '#goobers' ? 'terms' : 'tasks');
 tick(); setInterval(tick, 1500);
 </script>
 </body>

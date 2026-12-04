@@ -8,6 +8,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel
 import browser, git_fs
+from link import Verse
 from agents import AgentManager
 from db import SwarmDB
 from git_fs import WorkspaceManager
@@ -22,6 +23,7 @@ db = SwarmDB(f"{WS_ROOT}/.goober_swarm.db")
 ws_mgr = WorkspaceManager(WS_ROOT)
 agent_mgr = AgentManager(WS_ROOT, db)
 swarm = SwarmOrchestrator(agent_mgr, ws_mgr, db)
+verse = Verse(log=lambda text: swarm.log_msg("ORCHESTRATOR", "USER", "SYSTEM", text))
 
 app = FastAPI(title="Goober Swarm Orchestrator")
 
@@ -129,6 +131,9 @@ class EnvKeyReq(BaseModel): key: str; value: str
 class RelayReq(BaseModel): agent_name: str; url: str
 class GitCloneReq(BaseModel): repo_url: str; branch: str = ""
 class GitUseReq(BaseModel): name: str = ""
+class VerseMeReq(BaseModel): name: str; color: str = ""
+class VerseJoinReq(BaseModel): link: str
+class VerseDecideReq(BaseModel): accept: bool
 class GitPushReq(BaseModel): commit_message: str; branch: str = "ai-goober-swarm"
 
 
@@ -160,7 +165,7 @@ async def api_status():
         a["stats"] = swarm.stats_for(a["name"])
         a["recent_work"] = swarm.recent_work(a["name"])
         a["doing"] = swarm.doing(a["name"])
-    return {"active_repo": str(ws_mgr.active_repo), "git_status": ws_mgr.git_status(), "github": gh_state(), "agents": agents,
+    return {"active_repo": str(ws_mgr.active_repo), "git_status": ws_mgr.git_status(), "github": gh_state(), "verse": verse.state(), "agents": agents,
             "tasks": list(swarm.tasks.values())[-30:], "feed": [m.to_dict() for m in list(swarm.feed)[-300:]],
             "max_steps": MAX_STEPS, "enabled": swarm.enabled, "settings": swarm.settings,
             "pending_runs": list(swarm.pending_runs.values()),
@@ -463,6 +468,61 @@ async def api_clone(req: GitCloneReq):
 async def api_push(req: GitPushReq):
     """Commit all workspace changes and push them to `branch`."""
     return {"output": await asyncio.to_thread(ws_mgr.git_commit_and_push, req.commit_message, req.branch)}
+
+
+# ---------------- The Gooberverse (other swarms, over iroh) ----------------
+def _verse_call(fn):
+    try: return fn()
+    except (ValueError, RuntimeError) as e: raise HTTPException(400, str(e))
+
+
+async def _verse_await(coro):
+    try: return await coro
+    except (ValueError, RuntimeError) as e: raise HTTPException(400, str(e))
+
+
+@app.websocket("/ws/link")
+async def ws_link(ws: WebSocket):
+    """The goober-link daemon (in the VM) connects here. Only from inside the VM."""
+    if not ws.client or ws.client.host not in ("127.0.0.1", "::1"):
+        await ws.close(code=1008); return
+    await verse.serve(ws)
+
+
+@app.get("/api/verse")
+async def api_verse():
+    """This swarm's Gooberverse identity, friends (with online state), requests and pending joins."""
+    return verse.state()
+
+
+@app.post("/api/verse/me")
+async def api_verse_me(req: VerseMeReq):
+    """Set this swarm's name and colour (friends see them)."""
+    _verse_call(lambda: verse.set_me(req.name, req.color)); return verse.state()
+
+
+@app.post("/api/verse/invite")
+async def api_verse_invite():
+    """A new invite link (single use, valid 7 days)."""
+    return {"link": _verse_call(verse.invite)}
+
+
+@app.post("/api/verse/join")
+async def api_verse_join(req: VerseJoinReq):
+    """Use someone's invite link: asks their swarm to connect."""
+    return {"output": await _verse_await(verse.join(req.link))}
+
+
+@app.post("/api/verse/requests/{rid}")
+async def api_verse_decide(rid: str, req: VerseDecideReq):
+    """Accept or decline a swarm that used one of your invites."""
+    return {"output": await _verse_await(verse.decide(rid, req.accept))}
+
+
+@app.delete("/api/verse/friends/{fid}")
+async def api_verse_remove(fid: str):
+    """Disconnect from a swarm (it's told, and can't reach you anymore)."""
+    return {"output": await _verse_await(verse.remove(fid))}
 
 
 # ---------------- Bidirectional terminal ----------------

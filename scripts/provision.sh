@@ -228,6 +228,39 @@ INNER_EOF
 
 sudo systemctl enable ai-orchestrator.service
 
+# The Gooberverse link (other swarms, over iroh): a prebuilt goober-link from the latest release. It reads messages
+# from the internet, so it runs locked down: no new privileges, read-only system, writes only its own key folder.
+if sudo curl -fsSL -o /usr/local/bin/goober-link \
+     https://github.com/goober-swarm/goober-swarm/releases/latest/download/goober-link-x86_64; then
+  sudo chmod 755 /usr/local/bin/goober-link
+else
+  echo "    (goober-link not downloaded: the Gooberverse stays off until it's installed)"
+fi
+cat << 'INNER_EOF' | sudo tee /etc/systemd/system/goober-link.service >/dev/null
+[Unit]
+Description=Goober Swarm Gooberverse link (iroh)
+After=network-online.target ai-orchestrator.service
+Wants=network-online.target
+ConditionPathExists=/usr/local/bin/goober-link
+
+[Service]
+Type=simple
+User=aiuser
+ExecStart=/usr/local/bin/goober-link daemon --key /home/aiuser/.config/goober/link.key
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/aiuser/.config/goober
+PrivateTmp=yes
+PrivateDevices=yes
+
+[Install]
+WantedBy=multi-user.target
+INNER_EOF
+sudo systemctl enable goober-link.service
+
 echo "==> [STEP 9/9] Cleanup"
 sudo apt-get autoremove -y
 sudo apt-get clean
