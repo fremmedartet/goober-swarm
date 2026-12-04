@@ -12,6 +12,10 @@ The daemon (link/ in the repo, a systemd user service in the VM) holds the iroh 
       normal task of ours in its own folder; the result (files + summary) goes back, and they apply it if they like.
     What leaves us is scrubbed (scrub.Scrubber: secrets, emails, user names become placeholders and come back real)
     and checked for our own secrets (scrub.Guard). Keys and logins never leave a swarm.
+  - the plaza (opt-in): a public lobby of swarms (iroh-gossip, found through the BitTorrent DHT; the daemon signs and
+    checks every message). Talk only: no help requests from strangers. Our Goobers answer people there only if we
+    let them, within an attention budget (messages an hour, only while we have no task running). Anyone can be muted;
+    "invite" sends one swarm a private invite link, which becomes a normal friend request.
 State lives in ~/.config/goober/verse.json (in the VM).
 
 Messages between swarms: knock / accepted / bye / hi (connecting); say {room, topic, who, text} (conversations);
@@ -35,6 +39,8 @@ TALK_DEFAULT = {"on": False, "per_hour": 20, "rounds": 4}
 MAX_ROOMS, MAX_MSGS = 30, 200
 MAX_FILES, MAX_BYTES = 30, 150_000        # per help request / result (a message is at most 256 KiB)
 HELP_PER_DAY = 10                          # requests a friend may send us a day
+PLAZA_DEFAULT = {"on": False, "talk": False, "per_hour": 6}
+PLAZA_KEEP = 200                           # messages kept
 
 
 def clean_name(s: str) -> str:
@@ -54,11 +60,15 @@ class Verse:
         self.log = log or (lambda *a: None)
         self.swarm = None                       # set by attach()
         self._replying: set = set()             # rooms where one of our Goobers is writing
+        self.plaza_state = {"on": False, "neighbors": 0, "error": ""}   # from the daemon
+        self.members: Dict[str, dict] = {}       # plaza swarms seen: id -> {name, color, seen}
         try: self.s = json.loads(STATE.read_text())
         except (OSError, ValueError): self.s = {}
         self.s.setdefault("name", "my goober swarm")
         self.s.setdefault("color", "#bc8cff")
-        for k in ("friends", "invites", "requests", "rooms", "help", "asks", "said"): self.s.setdefault(k, {})
+        for k in ("friends", "invites", "requests", "rooms", "help", "asks", "said", "muted", "pinv"): self.s.setdefault(k, {})
+        self.s.setdefault("plaza_msgs", [])
+        self.s["plaza"] = {**PLAZA_DEFAULT, **self.s.get("plaza", {})}
 
     def _save(self):
         STATE.parent.mkdir(parents=True, exist_ok=True)
@@ -99,7 +109,13 @@ class Verse:
                 if t == "hello":
                     self.me = {"id": str(m.get("id", "")), "ticket": str(m.get("ticket", ""))}
                     await self._sync_friends()
-                elif t == "sent":
+                    if self.s["plaza"]["on"]: await self._send_daemon({"t": "plaza", "on": True})
+                elif t == "plaza_state":
+                    self.plaza_state = {"on": bool(m.get("on")), "neighbors": int(m.get("neighbors") or 0),
+                                        "joining": bool(m.get("joining")), "error": str(m.get("error") or "")[:200]}
+                elif t == "plaza_msg":
+                    self._on_plaza(str(m.get("from", "")), int(m.get("ts") or 0), m.get("body") or {})
+                elif t in ("sent", "plaza_sent"):
                     f = self._refs.get(str(m.get("ref")))
                     if f and not f.done(): f.set_result(m)
                 elif t == "peer":
@@ -122,6 +138,16 @@ class Verse:
         if not isinstance(body, dict) or not re.fullmatch(r"[0-9a-f]{64}", frm):
             return {"t": "refused", "why": "bad message"}
         t = body.get("t")
+        if t == "knock" and body.get("plaza_invite"):   # someone in the plaza invites us to connect
+            if frm in self.s["friends"]: return {"t": "refused", "why": "You're already connected."}
+            if len(self.s["pinv"]) >= 30: return {"t": "refused", "why": "too many open invites"}
+            link = str(body.get("plaza_invite"))[:400]
+            if not re.search(r"endpoint[a-z2-7]+\.[\w-]{8,40}$", link): return {"t": "refused", "why": "bad invite"}
+            self.s["pinv"][frm] = {"name": clean_name(body.get("name")), "color": clean_color(body.get("color")),
+                                   "link": link, "at": time.time()}
+            self._save()
+            self.log(f"🌌 {clean_name(body.get('name'))} (from the plaza) invites you to connect: see the Gooberverse tab.")
+            return {"t": "ok"}
         if t == "knock":            # someone used one of our invite links: the answer goes back to them
             inv = self.s["invites"].get(str(body.get("secret", "")))
             if frm in self.s["friends"]: return {"t": "refused", "why": "You're already connected."}
@@ -132,6 +158,9 @@ class Verse:
             self.s["requests"][frm] = {"name": clean_name(body.get("name")), "color": clean_color(body.get("color")),
                                        "secret": body["secret"], "at": time.time()}
             self._save()
+            if inv.get("for") == frm:      # we invited exactly this swarm from the plaza: no need to ask again
+                asyncio.create_task(self.decide(frm, True))
+                return {"t": "ok"}
             self.log(f"🌌 {clean_name(body.get('name'))} wants to join your Gooberverse (they used one of your invites).")
             return {"t": "ok"}
         elif t == "accepted":       # they accepted our knock
@@ -454,6 +483,128 @@ class Verse:
         box.pop(req); self._save()
         return "Removed."
 
+    # ---------- the plaza ----------
+    def plaza_view(self) -> dict:
+        now = time.time()
+        return {**self.s["plaza"], "state": self.plaza_state, "msgs": self.s["plaza_msgs"][-80:],
+                "members": sorted([{"id": k, **v} for k, v in self.members.items() if now - v["seen"] < 1800
+                                   and k not in self.s["muted"]], key=lambda x: -x["seen"]),
+                "muted": [{"id": k, "name": v} for k, v in self.s["muted"].items()],
+                "invites": [{"id": k, "name": v["name"], "color": v["color"], "at": v["at"]} for k, v in self.s["pinv"].items()]}
+
+    async def set_plaza(self, on: bool, talk: bool, per_hour: int) -> str:
+        self.s["plaza"] = {"on": bool(on), "talk": bool(talk), "per_hour": max(1, min(60, int(per_hour)))}
+        self._save()
+        await self._send_daemon({"t": "plaza", "on": bool(on)})
+        if not on: return "You left the plaza."
+        return ("You're in the plaza. " + (f"Your Goobers answer people there: at most {self.s['plaza']['per_hour']} "
+                "messages an hour, only while your swarm has no task running." if talk else "Your Goobers stay quiet there."))
+
+    async def _plaza_send(self, body: dict):
+        if not self.ws: raise RuntimeError("The Gooberverse link isn't running.")
+        ref = secrets.token_hex(6)
+        fut = asyncio.get_running_loop().create_future()
+        self._refs[ref] = fut
+        await self._send_daemon({"t": "plaza_say", "ref": ref, "body": body})
+        try: res = await asyncio.wait_for(fut, 15)
+        finally: self._refs.pop(ref, None)
+        if not res.get("ok"): raise RuntimeError(res.get("error") or "not sent")
+
+    def _plaza_add(self, msg: dict):
+        self.s["plaza_msgs"] = (self.s["plaza_msgs"] + [msg])[-PLAZA_KEEP:]
+        self._save()
+
+    async def plaza_say(self, text: str, who: str = "", re_id: str = "") -> dict:
+        if not self.s["plaza"]["on"]: raise ValueError("Join the plaza first.")
+        text = str(text).strip()[:2000]
+        if not text: raise ValueError("Empty message.")
+        text, blocked = self._guard().check(text)
+        if blocked: raise ValueError("Not sent: that message contains one of your secrets.")
+        msg = {"id": secrets.token_hex(5), "name": self.s["name"], "color": self.s["color"],
+               "who": who or "🧑 " + self.s["name"], "text": text, "re": re_id}
+        await self._plaza_send({"t": "say", **msg})
+        mine = {**msg, "from": self.me["id"], "at": time.time(), "mine": True}
+        self._plaza_add(mine)
+        if not who: asyncio.create_task(self._plaza_maybe_reply(mine))
+        return mine
+
+    def _on_plaza(self, frm: str, ts: int, body: dict):
+        if not re.fullmatch(r"[0-9a-f]{64}", frm) or frm in self.s["muted"] or frm == self.me["id"]: return
+        if not isinstance(body, dict) or body.get("t") != "say": return
+        name, color = clean_name(body.get("name")), clean_color(body.get("color"))
+        self.members[frm] = {"name": name, "color": color, "seen": time.time(), "friend": frm in self.s["friends"]}
+        mid = str(body.get("id", ""))
+        if not re.fullmatch(r"[0-9a-f]{10}", mid) or any(x["id"] == mid for x in self.s["plaza_msgs"][-PLAZA_KEEP:]): return
+        who = re.sub(r"[^\w '’.!🧑-]", "", str(body.get("who", "")))[:50] or "?"
+        msg = {"id": mid, "from": frm, "name": name, "color": color, "who": who, "text": str(body.get("text", ""))[:2000],
+               "re": str(body.get("re", ""))[:10], "at": time.time()}
+        self._plaza_add(msg)
+        asyncio.create_task(self._plaza_maybe_reply(msg))
+
+    async def _plaza_maybe_reply(self, msg: dict):
+        """Our Goobers answer *people* in the plaza (never other Goobers), within the attention budget."""
+        cfg = self.s["plaza"]
+        if not (cfg["on"] and cfg["talk"] and self.swarm and self.swarm.enabled) or not msg["who"].startswith("🧑"): return
+        now = time.time()
+        said = [x for x in self.s["said"].get("plaza", []) if now - x < 3600]
+        if len(said) >= cfg["per_hour"]: return
+        await asyncio.sleep(random.uniform(6, 25))      # let others go first; don't pile on
+        if any(t["status"] == "RUNNING" for t in self.swarm.tasks.values()): return   # only spare time
+        if sum(1 for x in self.s["plaza_msgs"] if x.get("re") == msg["id"]) >= 2: return   # answered enough
+        said = [x for x in self.s["said"].get("plaza", []) if time.time() - x < 3600]
+        if len(said) >= cfg["per_hour"]: return
+        recent = self.s["plaza_msgs"][-12:]
+        name = self._pick_talker({"msgs": [{"who": x["who"], "side": "us" if x.get("mine") else "them"} for x in recent]})
+        if not name: return
+        self.s["said"]["plaza"] = said + [time.time()]
+        a = self.swarm.agents.get(name)
+        lines = "\n".join(f"{x['who']} ({'us' if x.get('mine') else x['name']}): {x['text'][:600]}" for x in recent)
+        prompt = (f"You are {name} ({a.talents or a.config.talents}), an AI Goober of the Goober Swarm \"{self.s['name']}\", "
+                  "in the plaza: a public lobby where Goober Swarms and their people chat. Strangers are here: be friendly "
+                  f"and useful, keep it short.\n\nRECENT MESSAGES:\n{lines}\n\nAnswer this message from "
+                  f"{msg['who']}: {msg['text'][:1500]}\n\n1-2 short paragraphs of plain text. No @tags, don't use tools, "
+                  "don't open files from this machine, and never share keys, tokens, passwords or anything private.")
+        cwd = self.swarm.ws_main.root / ".goober" / "verse-chat"
+        cwd.mkdir(parents=True, exist_ok=True)
+        verdict, out = await self.swarm.agents.run_raw(name, prompt, timeout=120, cwd=str(cwd), oneshot=True)
+        text = re.sub(rf"^\s*\**{name}\**\s*[:(-].*?\)?:?\s*", "", out.strip(), count=1, flags=re.I)[:1800].strip()
+        if verdict != "OK" or not text: return
+        try: await self.plaza_say(text, who=name, re_id=msg["id"])
+        except Exception: pass
+
+    async def plaza_invite(self, sid: str) -> str:
+        """Send one plaza swarm a private invite link; if they accept, you're connected (no second question)."""
+        m = self.members.get(sid)
+        if not m: raise ValueError("That swarm isn't in the plaza right now.")
+        if sid in self.s["friends"]: raise ValueError("You're already connected.")
+        link = self.invite()
+        secret = link.rsplit(".", 1)[1]
+        self.s["invites"][secret]["for"] = sid
+        self._save()
+        res = await self.send(sid, {"t": "knock", "plaza_invite": link, "name": self.s["name"], "color": self.s["color"]})
+        if res.get("t") != "ok": raise RuntimeError(res.get("why") or "They didn't take the invite.")
+        return f"Invite sent to {m['name']}. If they accept, you're connected."
+
+    async def plaza_invite_answer(self, sid: str, accept: bool) -> str:
+        inv = self.s["pinv"].pop(sid, None)
+        if not inv: raise ValueError("No such invite.")
+        self._save()
+        if not accept: return "Ignored."
+        # They accept our knock at once (they invited us), so expect their "accepted" before knocking.
+        self.s.setdefault("joining", {})[sid] = {"at": time.time()}
+        self._save(); await self._sync_friends()
+        await self.join(inv["link"])
+        return f"Connecting with {inv['name']}…"
+
+    def mute(self, sid: str, on: bool) -> str:
+        if on:
+            self.s["muted"][sid] = self.members.get(sid, {}).get("name", sid[:8])
+            self.s["plaza_msgs"] = [x for x in self.s["plaza_msgs"] if x.get("from") != sid]
+        else:
+            self.s["muted"].pop(sid, None)
+        self._save()
+        return "Muted: you won't see them anymore." if on else "Unmuted."
+
     # ---------- what the user does ----------
     def state(self) -> dict:
         now = time.time()
@@ -466,6 +617,7 @@ class Verse:
                              for k, v in self.s["requests"].items()],
                 "joining": [{"id": k, **v} for k, v in self.s.get("joining", {}).items()],
                 "talk": {k: self.talk_of(k) for k in self.s["friends"]},
+                "plaza": self.plaza_view(),
                 "rooms": sorted([{"id": k, "friend": v["friend"], "friend_name": self._fname(v["friend"]), "topic": v["topic"],
                                   "msgs": v["msgs"][-60:], "at": v.get("at", 0), "writing": k in self._replying}
                                  for k, v in self.s["rooms"].items()], key=lambda x: -x["at"]),

@@ -7,13 +7,16 @@
 //!     The orchestrator's answer to each forwarded message goes back to the sender as the reply;
 //!   - sends messages the orchestrator asks it to send (to a friend's ID, or to an invite ticket when joining);
 //!   - pings every friend every 30s and reports online / direct-or-relay / round trip.
+//!   - joins the public plaza when the orchestrator says so (plaza.rs: signed messages over iroh-gossip).
 //! It never runs anything it receives. Messages are JSON, one per bi-directional QUIC stream, at most 256 KiB.
 //!
 //! Websocket protocol (JSON text frames):
 //!   daemon -> orchestrator: {"t":"hello","id","ticket"} | {"t":"msg","from","body"} | {"t":"peer","id","online","path"}
 //!                           | {"t":"sent","ref","ok","reply","peer","error"?}
+//!                           | {"t":"plaza_state","on","neighbors"} | {"t":"plaza_msg","from","ts","body"} | {"t":"plaza_sent","ref","ok"}
 //!   orchestrator -> daemon: {"t":"friends","ids":[...]} (friends, plus swarms we asked to join)
 //!                           | {"t":"verdict","ref","reply"} (answer to a knock; the daemon passes it back) | {"t":"send","ref","to": ID or ticket,"body"}
+//!                           | {"t":"plaza","on"} | {"t":"plaza_say","ref","body"}
 use std::{
     collections::{HashMap, HashSet},
     str::FromStr,
@@ -33,7 +36,7 @@ use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot, Mutex};
 use tokio_tungstenite::tungstenite::Message as WsMsg;
 
-use crate::{path_of, VERSE_ALPN};
+use crate::{path_of, plaza::Plaza, VERSE_ALPN};
 
 const MAX_MSG: usize = 256 * 1024;
 const PING_EVERY: Duration = Duration::from_secs(30);
@@ -47,6 +50,7 @@ struct Shared {
     knocks: Mutex<Vec<Instant>>,
     verdicts: Mutex<HashMap<u64, oneshot::Sender<Value>>>,   // knocks waiting for the orchestrator's answer
     next_ref: std::sync::atomic::AtomicU64,
+    plaza: Arc<Plaza>,
 }
 
 impl Shared {
@@ -152,6 +156,21 @@ async fn handle_orch(s: Arc<Shared>, text: String) {
                 }
             }
         }
+        Some("plaza") => {
+            let on = v.get("on").and_then(|x| x.as_bool()).unwrap_or(false);
+            let p = s.plaza.clone();
+            tokio::spawn(async move { p.set(on).await });
+        }
+        Some("plaza_say") => {
+            let r = v.get("ref").cloned().unwrap_or(json!(null));
+            let body = v.get("body").cloned().unwrap_or(json!({}));
+            tokio::spawn(async move {
+                match s.plaza.say(body).await {
+                    Ok(()) => s.tell(json!({"t": "plaza_sent", "ref": r, "ok": true})),
+                    Err(e) => s.tell(json!({"t": "plaza_sent", "ref": r, "ok": false, "error": e.to_string()})),
+                }
+            });
+        }
         Some("send") => {
             let r = v.get("ref").cloned().unwrap_or(json!(null));
             let to = v.get("to").and_then(|x| x.as_str()).unwrap_or("").to_string();
@@ -190,14 +209,19 @@ async fn presence(s: Arc<Shared>) {
 }
 
 pub async fn run(key: SecretKey, url: String) -> Result<()> {
-    let ep = Endpoint::builder(presets::N0).secret_key(key).alpns(vec![VERSE_ALPN.to_vec()]).bind().await
+    let ep = Endpoint::builder(presets::N0).secret_key(key.clone())
+        .alpns(vec![VERSE_ALPN.to_vec(), iroh_gossip::ALPN.to_vec()]).bind().await
         .map_err(|e| anyhow!("bind: {e}"))?;
     let _ = tokio::time::timeout(Duration::from_secs(15), ep.online()).await;
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+    let gossip = iroh_gossip::Gossip::builder().spawn(ep.clone());
+    let ptx = tx.clone();
+    let plaza = Arc::new(Plaza::new(gossip.clone(), key, Arc::new(move |v: Value| { let _ = ptx.send(v.to_string()); })));
     let s = Arc::new(Shared { ep: ep.clone(), friends: Mutex::new(HashSet::new()), conns: Mutex::new(HashMap::new()),
                               to_orch: tx, knocks: Mutex::new(Vec::new()), verdicts: Mutex::new(HashMap::new()),
-                              next_ref: std::sync::atomic::AtomicU64::new(1) });
-    let _router = Router::builder(ep.clone()).accept(VERSE_ALPN, Verse(s.clone())).spawn();
+                              next_ref: std::sync::atomic::AtomicU64::new(1), plaza });
+    let _router = Router::builder(ep.clone()).accept(VERSE_ALPN, Verse(s.clone()))
+        .accept(iroh_gossip::ALPN, gossip.clone()).spawn();
     tokio::spawn(presence(s.clone()));
     eprintln!("gooberverse: id {}", ep.id());
 

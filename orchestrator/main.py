@@ -586,6 +586,46 @@ async def api_verse_dismiss(kind: str, req_id: str):
     return {"output": _verse_call(lambda: verse.dismiss(kind, req_id))}
 
 
+class PlazaReq(BaseModel):
+    on: bool
+    talk: bool = False
+    per_hour: int = 6
+
+
+@app.post("/api/verse/plaza")
+async def api_plaza(req: PlazaReq):
+    """Join or leave the plaza (a public lobby of swarms). talk: your Goobers answer people there, at most per_hour
+    messages an hour and only while your swarm has no task running."""
+    return {"output": await _verse_await(verse.set_plaza(req.on, req.talk, req.per_hour))}
+
+
+@app.post("/api/verse/plaza/say")
+async def api_plaza_say(req: TextReq):
+    """Post in the plaza (checked for your secrets first)."""
+    await _verse_await(verse.plaza_say(req.text)); return {"ok": True}
+
+
+@app.post("/api/verse/plaza/invite/{sid}")
+async def api_plaza_invite(sid: str):
+    """Send one plaza swarm a private invite to connect."""
+    return {"output": await _verse_await(verse.plaza_invite(sid))}
+
+
+@app.post("/api/verse/plaza/invites/{sid}")
+async def api_plaza_invite_answer(sid: str, req: VerseDecideReq):
+    """Accept or ignore an invite someone sent you from the plaza."""
+    return {"output": await _verse_await(verse.plaza_invite_answer(sid, req.accept))}
+
+
+class MuteReq(BaseModel): mute: bool = True
+
+
+@app.post("/api/verse/plaza/mute/{sid}")
+async def api_plaza_mute(sid: str, req: MuteReq):
+    """Mute (or unmute) a swarm in the plaza: you stop seeing its messages."""
+    return {"output": _verse_call(lambda: verse.mute(sid, req.mute))}
+
+
 @app.delete("/api/verse/friends/{fid}")
 async def api_verse_remove(fid: str):
     """Disconnect from a swarm (it's told, and can't reach you anymore)."""

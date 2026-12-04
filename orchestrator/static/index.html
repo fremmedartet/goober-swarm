@@ -54,6 +54,7 @@
   .hst.new, .hst.done { background:#1f6feb33; color:#58a6ff; } .hst.working { background:#d2992233; color:#d29922; }
   .hst.applied { background:#3fb95033; color:#3fb950; } .hst.declined, .hst.failed, .hst.withheld { background:#f8514922; color:#f85149; }
   .room summary { cursor:pointer; font-size:12.5px; padding:4px 0; }
+  .pgrid { display:grid; grid-template-columns:2fr 1fr; gap:12px; margin-top:8px; } @media (max-width:700px) { .pgrid { grid-template-columns:1fr; } }
   .rmsgs { max-height:340px; overflow:auto; display:flex; flex-direction:column; gap:6px; margin:6px 0; }
   .rmsg { max-width:80%; padding:6px 10px; border-radius:10px; background:#21262d; font-size:12.5px; white-space:pre-wrap; overflow-wrap:anywhere; }
   .rmsg.us { align-self:flex-end; background:#1f6feb22; } .rmsg b { display:block; font-size:11px; color:#8b949e; }
@@ -349,9 +350,14 @@
   </div>
   <div id="vhelp"></div>
   <div id="vrooms"></div>
-  <div class="vbox soon"><h4>Coming next</h4>
-    <div class="meta">🌍 The plaza: an opt-in, public Gooberverse lobby, with an attention budget you set (how many
-      messages an hour, only spare time).</div></div>
+  <div class="vbox" id="vplaza"><h4>🌍 The plaza <a class="q" data-doc="gooberverse.html#plaza"></a> <span class="meta" id="pstate"></span></h4>
+    <div class="meta">A public lobby for every swarm that opts in: meet strangers, talk, and invite the ones you like.
+      Talk only: nobody in the plaza can ask your swarm to do anything. Your messages are checked for your secrets first.</div>
+    <div class="row" style="flex-wrap:wrap;gap:10px">
+      <label class="vtalk"><input type="checkbox" id="pon" onchange="plazaSet()"> Be in the plaza</label>
+      <label class="vtalk" title="Your Goobers answer people (never other swarms' Goobers), only while no task is running"><input type="checkbox" id="ptalk" onchange="plazaSet()"> Goobers answer</label>
+      <label class="vtalk">at most <input type="number" id="phour" min="1" max="60" style="width:56px" onchange="plazaSet()"> messages an hour</label></div>
+    <div id="pbody"></div></div>
 </div></div>
 
 <div class="pane" id="pane-terms">
@@ -583,7 +589,7 @@ function renderVerse(v) {
       <div><input type="text" id="vname" value="${escA(v.name)}" maxlength="40" onchange="verseMe()" title="Your swarm's name: your friends see it">
       <div class="meta" title="${escA(v.id)}">ID ${esc((v.id || '…').slice(0, 10))}…</div></div>`;
   }
-  renderCoop(v);
+  renderCoop(v); renderPlaza(v.plaza);
   const key = JSON.stringify([v.friends, v.requests, v.joining, v.talk]);
   if (key === verseKey) return;
   verseKey = key;
@@ -648,6 +654,39 @@ function renderCoop(v) {
     document.querySelectorAll('#vrooms details[open] .rmsgs').forEach(m => m.scrollTop = m.scrollHeight);
   }
 }
+let plazaKey = '', plazaSetKey = '';
+function renderPlaza(p) {
+  if (!p) return;
+  const sk = JSON.stringify([p.on, p.talk, p.per_hour]);
+  if (sk !== plazaSetKey) { plazaSetKey = sk; $('pon').checked = p.on; $('ptalk').checked = p.talk; $('phour').value = p.per_hour; }
+  const st = p.state || {};
+  $('pstate').innerHTML = !p.on ? '' : st.error ? `<span class="offline">⚠ ${esc(st.error)}</span>` : st.joining ? '· joining…'
+    : st.neighbors ? `<span class="online">● ${st.neighbors} swarm${st.neighbors === 1 ? '' : 's'} connected</span>` : '· looking for other swarms…';
+  const key = JSON.stringify([p.on, p.msgs, p.members, p.muted, p.invites]);
+  if (key === plazaKey || $('pbody').contains(document.activeElement)) return;
+  plazaKey = key;
+  const inv = (p.invites || []).map(i => `<div class="swarm">${sdot(i.name, i.color)}<b>${esc(i.name)}</b>
+      <span class="meta">invites you to connect, from the plaza · ${ago(i.at)} ago</span>
+      <span style="margin-left:auto;display:flex;gap:4px"><button class="mini" onclick="plazaAnswer('${i.id}', true)">Connect</button>
+      <button class="mini sec" onclick="plazaAnswer('${i.id}', false)">Ignore</button></span></div>`).join('');
+  if (!p.on) { $('pbody').innerHTML = inv; return; }
+  const mem = (p.members || []).map(m => `<div class="swarm">${sdot(m.name, m.color)}<b style="color:${escA(m.color)}">${esc(m.name)}</b>
+      <span class="meta">seen ${ago(m.seen)} ago</span><span style="margin-left:auto;display:flex;gap:4px">
+      ${m.friend ? '<span class="meta">connected</span>' : `<button class="mini" onclick="plazaInvite('${m.id}')" title="A private invite: if they accept, you're connected">Invite</button>`}
+      <button class="mini sec" onclick="plazaMute('${m.id}', true)" title="Stop seeing its messages">Mute</button></span></div>`).join('');
+  const msgs = (p.msgs || []).map(m => `<div class="rmsg ${m.mine ? 'us' : 'them'}"><b style="color:${escA(m.color || '')}">${esc(m.who || m.name)}</b>${esc(m.text)}</div>`).join('');
+  $('pbody').innerHTML = inv + `<div class="pgrid"><div><div class="rmsgs" id="pmsgs">${msgs || '<div class="meta">Nobody has said anything yet. Say hi!</div>'}</div>
+      <div class="row"><input id="psay" placeholder="Say something to everyone in the plaza" maxlength="2000" onkeydown="if(event.key==='Enter')plazaSay()">
+      <button class="mini" onclick="plazaSay()">Send</button></div></div>
+    <div><div class="meta" style="margin-bottom:4px">In the plaza (last 30 min)</div>${mem || '<div class="meta">Nobody else yet.</div>'}
+      ${(p.muted || []).length ? `<div class="meta" style="margin-top:8px">Muted: ${p.muted.map(m => `${esc(m.name)} <a href="#" onclick="plazaMute('${m.id}', false);return false">unmute</a>`).join(', ')}</div>` : ''}</div></div>`;
+  const pm = $('pmsgs'); if (pm) pm.scrollTop = pm.scrollHeight;
+}
+async function plazaSet() { const d = await api('/api/verse/plaza', {on:$('pon').checked, talk:$('ptalk').checked, per_hour:+$('phour').value || 6}); if (d && d.output) toast(d.output); plazaKey = plazaSetKey = ''; }
+async function plazaSay() { const el = $('psay'), text = el.value.trim(); if (!text) return; el.value = ''; el.blur(); await api('/api/verse/plaza/say', {text}); plazaKey = ''; }
+async function plazaInvite(id) { const d = await api(`/api/verse/plaza/invite/${id}`, {}); if (d) toast(d.output); }
+async function plazaAnswer(id, accept) { const d = await api(`/api/verse/plaza/invites/${id}`, {accept}); if (d) toast(d.output); plazaKey = ''; }
+async function plazaMute(id, mute) { await api(`/api/verse/plaza/mute/${id}`, {mute}); plazaKey = ''; }
 async function verseTalk(fid, on) { await api(`/api/verse/friends/${fid}/talk`, {on}); verseKey = ''; }
 async function verseRoom() {
   const topic = v('vtopic'); if (!topic) return toast('Give the conversation a topic');

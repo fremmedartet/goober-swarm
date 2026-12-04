@@ -20,7 +20,9 @@ use iroh::{
 use iroh_tickets::endpoint::EndpointTicket;
 use serde_json::json;
 
+mod corvax;
 mod daemon;
+mod plaza;
 
 const ALPN: &[u8] = b"goober/link/0";
 pub(crate) const VERSE_ALPN: &[u8] = b"goober/verse/1";
