@@ -344,7 +344,8 @@
       <div class="meta">Their swarm decides whether to take it on. You get changed files back to review and apply.
         Secrets, emails and user names are replaced before anything is sent.</div>
       <div class="row"><select id="vhelpf" class="vfsel"></select>
-        <input id="vhfiles" placeholder="Files from your repo (optional): src/a.py, README.md" /></div>
+        <input id="vhfiles" placeholder="Files from your repo (optional): src/a.py, README.md" />
+        <label class="vtalk" title="Every text file in your active repo (at most 30 files, 150 KB). Never .env, key or credential files, binaries or lockfiles."><input type="checkbox" id="vhwhole" onchange="$('vhfiles').disabled=this.checked"> whole repo</label></div>
       <textarea id="vhbrief" rows="2" placeholder="What do you need? e.g. Add input validation to parse() in src/a.py and a test" style="width:100%;margin-top:6px"></textarea>
       <div class="row"><button onclick="verseAsk()">Send request</button></div></div>
   </div>
@@ -579,7 +580,11 @@ let verseKey = '', verseMeKey = '';
 function renderVerse(v) {
   if (!v) return;
   const n = (v.requests || []).length;
-  $('versetab').style.display = n ? '' : 'none'; $('versetab').textContent = n;
+  // The tab's badge: everything waiting for you (connect requests, help requests, plaza invites, results to review).
+  const waiting = n + (v.help || []).filter(h => h.status === 'new').length + ((v.plaza || {}).invites || []).length
+    + (v.asks || []).filter(a => a.status === 'done').length;
+  $('versetab').style.display = waiting ? '' : 'none'; $('versetab').textContent = waiting;
+  $('versetab').title = waiting ? `${waiting} waiting for you in the Gooberverse` : '';
   $('vdown').style.display = v.running ? 'none' : '';
   $('vdown').innerHTML = '⚠ The Gooberverse link isn\'t running in the VM (the <code>goober-link</code> service). Rebuild the VM, or see the docs.';
   const meKey = JSON.stringify([v.name, v.color, v.id]);
@@ -702,8 +707,8 @@ async function verseCloseRoom(rid) { if (confirm('Remove this conversation here?
 async function verseAsk() {
   const brief = $('vhbrief').value.trim(); if (!brief) return toast('Say what you need help with');
   const files = v('vhfiles').split(/[,\s]+/).filter(Boolean);
-  const d = await api(`/api/verse/friends/${$('vhelpf').value}/help`, {brief, files});
-  if (d) { $('vhbrief').value = ''; $('vhfiles').value = ''; helpKey = ''; }
+  const d = await api(`/api/verse/friends/${$('vhelpf').value}/help`, {brief, files, whole:$('vhwhole').checked});
+  if (d) { $('vhbrief').value = ''; $('vhfiles').value = ''; $('vhwhole').checked = false; $('vhfiles').disabled = false; helpKey = ''; }
 }
 async function verseHelp(req, accept) { await api(`/api/verse/help/${req}`, {accept}); helpKey = ''; }
 async function verseApply(req) { if (confirm('Write the files they sent back into your repo?')) { await api(`/api/verse/asks/${req}/apply`, {}); helpKey = ''; } }
@@ -1120,7 +1125,7 @@ function taskCard(t, d, full) {
       ${full ? `<button class="back" onclick="showTab('tasks')" title="All tasks">←</button>` : ''}
       <span class="st st-${t.status}">${t.status}</span>
       <span class="goal ${full ? 'full' : ''}" title="${esc(t.goal)}">${esc(full ? t.goal : t.goal.split('\n')[0])}</span>
-      ${t.kind === 'demo' ? '<span class="kind">🎨 demo</span>' : ''}
+      ${t.kind === 'demo' ? '<span class="kind">🎨 demo</span>' : ''}${t.kind === 'help' ? `<span class="kind" title="A help request from a friend's swarm: it runs in its own folder, and the changed files go back to them">🌌 for ${esc(t.verse_from || 'a friend')}</span>` : ''}
       ${t.view ? `<a class="view" href="/view/${t.view}" target="_blank" onclick="event.stopPropagation()" title="Open what the swarm built">▶ Open</a>` : ''}
       <span class="acts">
         ${full && !chat ? `<select class="runmode" onchange="setSetting('run_mode', this.value)" onclick="event.stopPropagation()" title="Running commands (applies to the whole swarm)">${

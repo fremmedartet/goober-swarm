@@ -141,7 +141,7 @@ class VerseTalkReq(BaseModel):
 
 
 class VerseRoomReq(BaseModel): friend: str; topic: str
-class VerseHelpReq(BaseModel): brief: str; files: List[str] = []
+class VerseHelpReq(BaseModel): brief: str; files: List[str] = []; whole: bool = False
 
 
 class VerseDecideReq(BaseModel): accept: bool
@@ -559,7 +559,7 @@ async def api_verse_room_close(rid: str):
 async def api_verse_ask_help(fid: str, req: VerseHelpReq):
     """Ask a friend's swarm for help: a brief plus files from your active repo (secrets, emails and user names are
     replaced before sending). They accept or decline; you get the changed files back to review and apply."""
-    return {"output": await _verse_await(verse.ask_help(fid, req.brief, req.files))}
+    return {"output": await _verse_await(verse.ask_help(fid, req.brief, req.files, req.whole))}
 
 
 @app.post("/api/verse/help/{req_id}")
