@@ -167,6 +167,7 @@ class SwarmOrchestrator:
         self.agents, self.ws_main, self.db = agents, ws, db
         self._task_ws: Dict[str, WorkspaceManager] = {}
         self.on_finish: List = []      # callbacks(task) when a task ends (the Gooberverse reports help results)
+        self.on_msg: List = []         # callbacks(SwarmMessage) for every message logged (Telegram relays ones to USER)
         agents.on_settle = self._on_turn
         self.servers: Dict[str, List[dict]] = {}   # tid -> background dev servers (@SERVE)
         tools = [t for t in VM_TOOLS if shutil.which(t)]
@@ -318,8 +319,12 @@ class SwarmOrchestrator:
     def log_msg(self, sender: str, target: str, kind: str, body: str, tid: str = ""):
         ts = time.time()
         tid = tid if tid in self.tasks else ""
-        self.feed.append(SwarmMessage(ts, sender, target, kind, body, tid))
+        m = SwarmMessage(ts, sender, target, kind, body, tid)
+        self.feed.append(m)
         self.db.append_message(ts, sender, target, kind, body, tid)
+        for cb in self.on_msg:
+            try: cb(m)
+            except Exception: traceback.print_exc()
 
     # ---------- track record ----------
     def _stat(self, name: str, **inc):

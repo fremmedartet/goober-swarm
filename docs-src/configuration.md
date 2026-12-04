@@ -17,6 +17,7 @@ Any `<NAME>_MODEL` key overrides that Goober's model ([details](goobers.html#mod
 | `{{sessions_file}}` | persistent conversation ids per Goober |
 | `{{state_file}}` | swarm on/off and [orchestration settings](webapp.html#settings) (bidding, review, run mode, allowlist) |
 | `~/workspace/.goober/` | screenshots (`shots/`), dev-server logs (`serve/`); hidden from agents |
+| `~/.config/goober/telegram.json` | the [Telegram](#telegram) bot token and your paired chat (mode 600) |
 | `/mnt/orchestrator/` | the orchestrator code, mounted from the host's `orchestrator/` folder |
 
 Tools Goobers can use with `@RUN` (and are told about): python3, node, git, jq, ripgrep, curl, sqlite3, ffmpeg,
@@ -48,6 +49,35 @@ The VM's own DNS isn't changed. The VM keeps working only while the computer it 
 
 VMs built before v2.6.0 don't have Tailscale. In the VM (`ssh -p 2222 aiuser@127.0.0.1`, password `aiuser`), install it from Tailscale's
 [apt repository](https://pkgs.tailscale.com/stable/#ubuntu-noble), then run `sudo tailscale set --operator=aiuser`.
+
+## Telegram {#telegram}
+
+Drive the swarm from your phone through your own Telegram bot. In ⚙ settings → **Telegram**:
+
+1. In Telegram, talk to [@BotFather](https://t.me/BotFather): send `/newbot`, pick a name and a username, and copy
+   the token it gives you.
+2. Paste the token and click **Connect**. The swarm checks it with Telegram.
+3. Click **Open @yourbot and press Start** on the phone you want to use. That pairs the bot with your chat; the
+   settings show **Paired with …**.
+
+Then, in the chat:
+
+| You do | The swarm does |
+|---|---|
+| send any message | starts a task with it |
+| reply to one of the bot's messages about a task | adds your reply to that task (a finished task reopens) |
+| `/tasks` | lists recent tasks, with **Cancel** on running ones |
+| `/status` | swarm on/off, Goobers ready, running tasks, what's waiting for you |
+| `/on`, `/off` | switches the swarm on or off |
+
+The bot tells you when a task is done or failed, and when a Goober writes to you in a task. It asks you, with buttons,
+when a Goober wants to run a command (**Allow once**, **Always**, **Deny**) and about Gooberverse events: a swarm
+wants to connect, a friend asks for help, a friend finished your help request (**Apply to my repo**), a plaza invite.
+
+Only the paired chat can use the bot; every other chat is ignored, and pairing works once (the link's code is used
+up). **Disconnect** in the settings forgets the token and the chat. To move the bot to another phone, Disconnect and
+connect again. The token stays in the VM and is never shown to a Goober or sent to a friend's swarm. Messages
+travel through Telegram's servers, like any Telegram chat, and the swarm needs internet access to reach them.
 
 ## Security {#security}
 

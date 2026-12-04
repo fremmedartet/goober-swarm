@@ -8,6 +8,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel
 import browser, git_fs, tailscale
+from telegram import Telegram
 from link import Verse
 from agents import AgentManager
 from db import SwarmDB
@@ -24,6 +25,7 @@ ws_mgr = WorkspaceManager(WS_ROOT)
 agent_mgr = AgentManager(WS_ROOT, db)
 swarm = SwarmOrchestrator(agent_mgr, ws_mgr, db)
 verse = Verse(log=lambda text: swarm.log_msg("ORCHESTRATOR", "USER", "SYSTEM", text))
+tg = Telegram(swarm, verse, agent_mgr)
 
 app = FastAPI(title="Goober Swarm Orchestrator")
 
@@ -114,6 +116,7 @@ async def startup_event():
     asyncio.create_task(agent_mgr.refresh_models(force=True))
     swarm.start_background()
     verse.attach(swarm)
+    tg.start()
 
 
 @app.on_event("shutdown")
@@ -473,6 +476,29 @@ async def api_tailscale_action(action: str):
         if action == "logout": return await asyncio.to_thread(tailscale.logout)
     except (RuntimeError, OSError) as e: raise HTTPException(409, str(e))
     raise HTTPException(404, "Unknown action")
+
+
+class TokenReq(BaseModel): token: str
+
+
+@app.get("/api/telegram")
+async def api_telegram():
+    """Telegram bot state: configured (token set), bot name, paired (your chat), and the pairing link while unpaired."""
+    return tg.view()
+
+
+@app.post("/api/telegram")
+async def api_telegram_token(req: TokenReq):
+    """Set the bot token (from @BotFather). Checked with Telegram; then open the returned link and press Start."""
+    try: return await tg.set_token(req.token)
+    except ValueError as e: raise HTTPException(400, str(e))
+    except Exception as e: raise HTTPException(502, f"Couldn't reach Telegram: {e}")
+
+
+@app.delete("/api/telegram")
+async def api_telegram_forget():
+    """Disconnect: forget the token and the paired chat."""
+    return tg.forget()
 
 
 @app.get("/api/git")

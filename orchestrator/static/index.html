@@ -484,7 +484,11 @@
   <div class="tsbox"><div><b>📱 Open it from anywhere: Tailscale</b> <a class="q" data-doc="configuration.html#tailscale"></a></div>
     <div class="meta">Put this VM on your own Tailscale network (free for personal use), then open the swarm from your
       phone or laptop wherever you are, while it keeps running at home.</div>
-    <div id="tsbody" class="meta">…</div></div></div></div>
+    <div id="tsbody" class="meta">…</div></div>
+  <div class="tsbox"><div><b>✈ Telegram: your swarm in your pocket</b> <a class="q" data-doc="configuration.html#telegram"></a></div>
+    <div class="meta">Start tasks, get told when they're done, answer your Goobers' questions and approve commands and
+      Gooberverse requests from your phone. Only your own chat can use the bot.</div>
+    <div id="tgbody" class="meta">…</div></div></div></div>
 <div id="lightbox" onclick="this.style.display='none'"><img id="lbimg"><div class="cap" id="lbcap"></div></div>
 <div id="toast"></div>
 
@@ -1079,7 +1083,47 @@ async function decideRun(rid, decision, cmd) {
   api(`/api/runs/${rid}`, {decision, pattern}, decision === 'deny' ? 'Denied' : 'Allowed');
 }
 function openFirstApproval() { const r = last && last.pending_runs[0]; if (r) openTask(r.tid); }
-function openSettings() { $('setdlg').classList.add('open'); tsPoll(); }
+function openSettings() { $('setdlg').classList.add('open'); tsPoll(); tgPoll(); }
+let tgTimer = null;
+async function tgPoll() {
+  clearTimeout(tgTimer);
+  if (!$('setdlg').classList.contains('open')) return;
+  const d = await fetch('/api/telegram').then(r => r.json()).catch(() => null);
+  if (d) renderTg(d);
+  tgTimer = setTimeout(tgPoll, d && d.configured && !d.paired ? 2000 : 15000);
+}
+function renderTg(d) {
+  const b = $('tgbody'), key = JSON.stringify(d);
+  if (b.dataset.key === key || b.contains(document.activeElement)) return;
+  b.dataset.key = key;
+  const off = `<button class="mini sec" onclick="if(confirm('Disconnect Telegram? The bot forgets your chat and its token.'))tgForget()">Disconnect</button>`;
+  if (d.paired) {
+    b.innerHTML = `<div class="row" style="flex-wrap:wrap"><span class="online">● Paired with ${esc(d.who)}</span> via <b>@${esc(d.bot)}</b>
+      ${d.running ? '' : `<span class="offline">· not reaching Telegram${d.error ? ': ' + esc(d.error) : ''}</span>`}</div>
+      <div>Send the bot a message to start a task; /help shows the rest. Messages go through Telegram's servers.</div>
+      <div class="row">${off}</div>`;
+    return;
+  }
+  if (d.configured) {
+    b.innerHTML = `<div class="row" style="flex-wrap:wrap"><a class="btnlink" href="${escA(d.link)}" target="_blank" rel="noopener">✈ Open @${esc(d.bot)} and press Start</a>
+      <span>on the phone you want to use. This page updates by itself.</span></div>
+      ${d.error ? `<div class="offline">⚠ ${esc(d.error)}</div>` : ''}
+      <div>No Telegram on this computer? Open the link on your phone, or scan it: <code style="user-select:all">${esc(d.link)}</code></div>
+      <div class="row">${off}</div>`;
+    return;
+  }
+  b.innerHTML = `<div>1. In Telegram, talk to <a href="https://t.me/BotFather" target="_blank" rel="noopener" style="color:#58a6ff">@BotFather</a>: send <code>/newbot</code>, pick a name, and copy the token it gives you.</div>
+    <div class="row"><input type="password" id="tgtok" placeholder="2. Paste the bot token here (123456789:AAE…)" autocomplete="off" onkeydown="if(event.key==='Enter')tgSave()">
+      <button class="mini" onclick="tgSave()">Connect</button></div>
+    <div>The token stays in this VM; no Goober and no friend's swarm ever sees it.</div>`;
+}
+async function tgSave() {
+  const t = $('tgtok').value.trim(); if (!t) return;
+  document.activeElement.blur();
+  const d = await api('/api/telegram', {token: t});
+  if (d) { $('tgbody').dataset.key = ''; $('tgtok') && ($('tgtok').value = ''); renderTg(d); tgPoll(); }
+}
+async function tgForget() { const d = await api('/api/telegram', {}, null, 'DELETE'); if (d) { $('tgbody').dataset.key = ''; renderTg(d); } }
 let tsTimer = null;
 async function tsPoll() {
   clearTimeout(tsTimer);
