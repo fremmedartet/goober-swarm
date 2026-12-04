@@ -7,7 +7,7 @@ edition = "2024"
 anyhow = "1.0.105"
 # CORVAX (github.com/sloev/CORVAX, rust/): plaza discovery (topics), post boxes for offline friends, invite
 # addresses. No WebRTC: iroh carries live traffic.
-corvax = { git = "https://github.com/sloev/CORVAX", rev = "4e7cbc9", default-features = false }
+corvax = { version = "0.2", default-features = false }
 futures-util = "0.3.34"
 iroh = "1.6"
 iroh-gossip = "0.103"

@@ -363,7 +363,8 @@ checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
 [[package]]
 name = "corvax"
 version = "0.2.0"
-source = "git+https://github.com/sloev/CORVAX?rev=4e7cbc9#4e7cbc9b862fd9544236b6d734e07c1bd8d294fe"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4a646f45c6320a1d558b8b716ddaae8ae4fdea86b2e22f574810dbaf9c1ed6f3"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
