@@ -1,0 +1,29 @@
+# Connectivity check for goober-link (iroh): build it on a GitHub runner, a different network from yours, and ping
+# a swarm by its public ID (`goober-link serve` prints it). Only the ID is needed: no IP addresses end up in the log.
+# Run: Actions -> link-check -> Run workflow, or `gh workflow run link-check.yml -f id=<ID>`.
+name: link-check
+on:
+  workflow_dispatch:
+    inputs:
+      id:
+        description: "Swarm ID to ping (64 hex characters, from `goober-link serve`)"
+        required: true
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            link/target
+          key: link-${{ hashFiles('link/Cargo.lock') }}
+      - name: Build
+        run: cargo build --release --manifest-path link/Cargo.toml
+      - name: Ping
+        env:
+          ID: ${{ inputs.id }}
+        run: |
+          [[ "$ID" =~ ^[0-9a-f]{64}$ ]] || { echo "not a swarm ID"; exit 1; }
+          timeout 120 link/target/release/goober-link ping "$ID" --n 8
