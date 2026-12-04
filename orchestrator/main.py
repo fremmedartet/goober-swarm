@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel
-import browser, git_fs
+import browser, git_fs, tailscale
 from link import Verse
 from agents import AgentManager
 from db import SwarmDB
@@ -456,6 +456,23 @@ async def api_git_auth():
     except RuntimeError as e: raise HTTPException(409, str(e))
     _gh["at"] = 0.0   # re-check soon
     return {"ok": True, "terminal": name}
+
+
+@app.get("/api/tailscale")
+async def api_tailscale():
+    """Tailscale state in the VM: NotInstalled | NeedsLogin (auth_url) | Running (url on your tailnet) | Stopped…"""
+    return await asyncio.to_thread(tailscale.status)
+
+
+@app.post("/api/tailscale/{action}")
+async def api_tailscale_action(action: str):
+    """up: connect (starts the sign-in) · down: disconnect · logout: leave the tailnet."""
+    try:
+        if action == "up": return await tailscale.up()
+        if action == "down": return await asyncio.to_thread(tailscale.down)
+        if action == "logout": return await asyncio.to_thread(tailscale.logout)
+    except (RuntimeError, OSError) as e: raise HTTPException(409, str(e))
+    raise HTTPException(404, "Unknown action")
 
 
 @app.get("/api/git")

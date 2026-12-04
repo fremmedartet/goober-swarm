@@ -29,10 +29,31 @@ CLI logins live in each CLI's own folder in the VM (`~/.codex`, `~/.copilot`, `~
 
 {{ports}}
 
+## Open it from anywhere: Tailscale {#tailscale}
+
+Leave the VM running on your home computer and use the swarm from your phone or laptop anywhere, over
+[Tailscale](https://tailscale.com) (free for personal use): a private network of only your own devices, end-to-end
+encrypted, with no ports opened on your router.
+
+1. Open **⚙ settings** in the web app and click **🔌 Connect Tailscale**.
+2. Click **🔑 Sign in to Tailscale**, sign in (or make a free account) and approve the VM, called `goober-swarm`.
+3. The settings now show the swarm's address on your tailnet, like `http://goober-swarm.tail1234.ts.net:5700`.
+   Install Tailscale on your phone, sign in with the same account, and open that address.
+
+**Disconnect** leaves the tailnet until you connect again (no new sign-in); **Sign out** removes the VM's login.
+The VM's own DNS isn't changed. The VM keeps working only while the computer it runs on is on and awake.
+
+> ⚠ The swarm has no password of its own: every device on your tailnet can use it. Keep the tailnet to your own
+> devices, and don't share the VM's machine with other people from the Tailscale admin console.
+
+VMs built before v2.6.0 don't have Tailscale. In the VM (`ssh -p 2222 aiuser@127.0.0.1`, password `aiuser`), install it from Tailscale's
+[apt repository](https://pkgs.tailscale.com/stable/#ubuntu-noble), then run `sudo tailscale set --operator=aiuser`.
+
 ## Security {#security}
 
 > ⚠ The web app and MCP server have **no login of their own**. Every port is forwarded to `127.0.0.1` only: keep it
-> that way and don't expose them to a network.
+> that way and don't expose them to a network. The one exception is [your own tailnet](#tailscale), which only your
+> own devices can reach.
 
 - The VM is the sandbox: Goobers only work inside the VM's `~/workspace`, and their file access goes through the
   orchestrator, which blocks paths outside the workspace and secret files.

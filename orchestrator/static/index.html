@@ -54,6 +54,8 @@
   .hst.new, .hst.done { background:#1f6feb33; color:#58a6ff; } .hst.working { background:#d2992233; color:#d29922; }
   .hst.applied { background:#3fb95033; color:#3fb950; } .hst.declined, .hst.failed, .hst.withheld { background:#f8514922; color:#f85149; }
   .room summary { cursor:pointer; font-size:12.5px; padding:4px 0; }
+  .tsbox { margin-top:14px; padding-top:12px; border-top:1px solid #30363d; display:flex; flex-direction:column; gap:6px; }
+  .tsbox .row { margin-top:4px; } .btnlink { background:#238636; color:#fff; padding:5px 12px; border-radius:6px; text-decoration:none; font-weight:600; }
   .pgrid { display:grid; grid-template-columns:2fr 1fr; gap:12px; margin-top:8px; } @media (max-width:700px) { .pgrid { grid-template-columns:1fr; } }
   .rmsgs { max-height:340px; overflow:auto; display:flex; flex-direction:column; gap:6px; margin:6px 0; }
   .rmsg { max-width:80%; padding:6px 10px; border-radius:10px; background:#21262d; font-size:12.5px; white-space:pre-wrap; overflow-wrap:anywhere; }
@@ -415,7 +417,11 @@
 <div id="setdlg" onclick="if(event.target===this)this.classList.remove('open')"><div class="box">
   <div style="display:flex;justify-content:space-between;align-items:center"><b>⚙ Orchestration settings</b>
     <button class="mini sec" onclick="$('setdlg').classList.remove('open')">Close</button></div>
-  <div id="setbody" class="settings" style="border:none;padding:0"></div></div></div>
+  <div id="setbody" class="settings" style="border:none;padding:0"></div>
+  <div class="tsbox"><div><b>📱 Open it from anywhere: Tailscale</b> <a class="q" data-doc="configuration.html#tailscale"></a></div>
+    <div class="meta">Put this VM on your own Tailscale network (free for personal use), then open the swarm from your
+      phone or laptop wherever you are, while it keeps running at home.</div>
+    <div id="tsbody" class="meta">…</div></div></div></div>
 <div id="lightbox" onclick="this.style.display='none'"><img id="lbimg"><div class="cap" id="lbcap"></div></div>
 <div id="toast"></div>
 
@@ -958,7 +964,43 @@ async function decideRun(rid, decision, cmd) {
   api(`/api/runs/${rid}`, {decision, pattern}, decision === 'deny' ? 'Denied' : 'Allowed');
 }
 function openFirstApproval() { const r = last && last.pending_runs[0]; if (r) openTask(r.tid); }
-function openSettings() { $('setdlg').classList.add('open'); }
+function openSettings() { $('setdlg').classList.add('open'); tsPoll(); }
+let tsTimer = null;
+async function tsPoll() {
+  clearTimeout(tsTimer);
+  if (!$('setdlg').classList.contains('open')) return;
+  const d = await fetch('/api/tailscale').then(r => r.json()).catch(() => null);
+  if (d) renderTs(d);
+  tsTimer = setTimeout(tsPoll, d && ['NeedsLogin', 'Starting', 'NoState'].includes(d.state) ? 2000 : 10000);
+}
+function renderTs(d) {
+  const b = $('tsbody'), key = JSON.stringify(d);
+  if (b.dataset.key === key) return;
+  b.dataset.key = key;
+  if (!d.installed || d.state === 'Error') { b.innerHTML = `⚠ ${esc(d.error || 'Tailscale isn\'t working')}`; return; }
+  if (d.state === 'Running') {
+    b.innerHTML = `<div class="row" style="flex-wrap:wrap"><span class="online">● On your tailnet${d.tailnet ? ' ' + esc(d.tailnet) : ''}</span></div>
+      <div class="vinv"><input readonly value="${escA(d.url)}" onclick="this.select()">
+        <button class="mini" onclick="copyText('${escA(d.url)}', 'Copied: open it on any device in your tailnet')">📋 Copy</button></div>
+      ${d.ip_url && d.ip_url !== d.url ? `<div>or <code>${esc(d.ip_url)}</code> (if the name doesn't resolve: turn on MagicDNS on that device)</div>` : ''}
+      <div>⚠ The swarm has no password: everyone and every device on this tailnet can use it. Keep the tailnet to your own devices.</div>
+      <div class="row"><button class="mini sec" onclick="tsDo('down')" title="Leave the tailnet for now; Connect again needs no sign-in">Disconnect</button>
+        <button class="mini sec" onclick="if(confirm('Sign this VM out of Tailscale?'))tsDo('logout')">Sign out</button></div>`;
+    return;
+  }
+  if (d.state === 'NeedsLogin' && d.auth_url) {
+    b.innerHTML = `<div class="row" style="flex-wrap:wrap"><a class="btnlink" href="${escA(d.auth_url)}" target="_blank" rel="noopener">🔑 Sign in to Tailscale</a>
+      <span>then approve this VM (<b>goober-swarm</b>). This page updates by itself.</span></div>`;
+    return;
+  }
+  b.innerHTML = `<div class="row"><button class="mini" onclick="tsDo('up')">🔌 Connect Tailscale</button>
+    <span>${d.state === 'Stopped' ? 'Disconnected (still signed in).' : 'Not connected.'}</span></div>`;
+}
+async function tsDo(action) {
+  $('tsbody').innerHTML = action === 'up' ? 'Starting Tailscale…' : '…'; $('tsbody').dataset.key = '';
+  const d = await api(`/api/tailscale/${action}`, {});
+  if (d) renderTs(d); tsPoll();
+}
 async function setSetting(k, val) { await api('/api/settings', {[k]: val}, 'Saved'); }
 function addAllow() {
   const el = $('allowin'), p = el.value.trim(); if (!p) return;

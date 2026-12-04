@@ -22,13 +22,22 @@ profile bwrap /usr/bin/bwrap flags=(unconfined) {
 BWRAP_EOF
 sudo apparmor_parser -r /etc/apparmor.d/bwrap || true
 
-echo "==> [STEP 2/9] Installing GitHub CLI (gh)"
+echo "==> [STEP 2/9] Installing GitHub CLI (gh) & Tailscale"
 sudo mkdir -p -m 755 /etc/apt/keyrings
 GH_HOST="cli.github.com"
 curl -fsSL "https://${GH_HOST}/packages/githubcli-archive-keyring.gpg" | sudo tee /etc/apt/keyrings/githubcli-archive-keyring.gpg >/dev/null
 sudo chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg
 echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://${GH_HOST}/packages stable main" | sudo tee /etc/apt/sources.list.d/github-cli.list >/dev/null
 sudo apt-get update && sudo apt-get install -y gh
+
+# Tailscale (official apt repo): "Connect Tailscale" in the web UI's settings puts the VM on the user's own tailnet.
+# Not connected until the user signs in. The VM's user is its operator, so the orchestrator needs no sudo.
+TS_CODENAME="$(. /etc/os-release && echo "$VERSION_CODENAME")"
+curl -fsSL "https://pkgs.tailscale.com/stable/ubuntu/${TS_CODENAME}.noarmor.gpg" | sudo tee /usr/share/keyrings/tailscale-archive-keyring.gpg >/dev/null
+curl -fsSL "https://pkgs.tailscale.com/stable/ubuntu/${TS_CODENAME}.tailscale-keyring.list" | sudo tee /etc/apt/sources.list.d/tailscale.list >/dev/null
+sudo apt-get update && sudo apt-get install -y tailscale
+sudo systemctl enable --now tailscaled
+sudo tailscale set --operator=aiuser || echo "   (tailscale operator not set: run 'sudo tailscale set --operator=aiuser' later)"
 
 echo "==> [STEP 3/9] Installing Node.js 22 LTS"
 NS_HOST="deb.nodesource.com"

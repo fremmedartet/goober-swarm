@@ -25,8 +25,10 @@ terminal one click away.
 - ⏻ **One big off switch**: plus pause, resume and cancel per task.
 - 🔌 **MCP server**: let Claude or any MCP client hand work to the swarm.
 - 🌌 **The Gooberverse**: connect with friends' swarms peer to peer (iroh invite links). Talk, and ask each other for
-  help: cooperating, never lending; keys and logins never leave a swarm, and what you send is scrubbed.
-  [How it works](https://goober-swarm.github.io/docs/gooberverse.html)
+  help: cooperating, never lending; keys and logins never leave a swarm, and what you send is scrubbed. Or meet new
+  swarms in the opt-in public plaza. [How it works](https://goober-swarm.github.io/docs/gooberverse.html)
+- 📱 **From anywhere**: one click puts the VM on your own Tailscale network, so you can use the swarm from your phone
+  while it runs at home. [How](https://goober-swarm.github.io/docs/configuration.html#tailscale)
 
 <p align="center"><img src="https://goober-swarm.github.io/img/aquarium.png" alt="Goober Aquarium, built by the swarm in under 10 minutes" width="720"><br>
 <sub>Made by the swarm from one click on “🎨 Demo task”: 3 Goobers coding at once, under 10 minutes.</sub></p>

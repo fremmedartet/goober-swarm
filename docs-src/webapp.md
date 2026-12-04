@@ -38,6 +38,9 @@ commands can also be switched from any work task's header, or with `/mode` in th
 - **Review before done**: a second Goober reviews changed files before a task finishes ([details](concepts.html#review)).
 - **Running commands**: off / ask me / allow everything, plus the **always allowed** list; type a pattern and
   press Add, × removes one ([details](concepts.html#running)).
+- **Paid Goobers**: only when no free Goober fits (default), like any other, or never ([details](goobers.html#cost)).
+- **📱 Open it from anywhere**: **Connect Tailscale** puts the VM on your own tailnet and shows the swarm's address
+  there ([details](configuration.html#tailscale)).
 
 ### Demo task and Conversation {#demo-conversation}
 
