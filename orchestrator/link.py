@@ -239,8 +239,16 @@ class Verse:
         try: await self._plaza_send({"t": "here", "name": self.s["name"], "color": self.s["color"]})
         except Exception: pass
 
-    def _fname(self, fid: str) -> str:
-        return self.s["friends"].get(fid, {}).get("name", "a friend")
+    def _fname(self, fid: str, rec: Optional[dict] = None) -> str:
+        """A friend's name; for a request or conversation also the name it had then (they may be removed since)."""
+        return self.s["friends"].get(fid, {}).get("name") or (rec or {}).get("name") or "a swarm you're no longer connected to"
+
+    def _fcolor(self, fid: str, rec: Optional[dict] = None) -> str:
+        return self.s["friends"].get(fid, {}).get("color") or (rec or {}).get("color") or "#8b949e"
+
+    def _who(self, fid: str) -> dict:
+        f = self.s["friends"].get(fid, {})
+        return {"name": f.get("name", ""), "color": f.get("color", "")}
 
     def _guard(self) -> Guard:
         out = [v for k, v in self.swarm.agents.read_env_file().items() if not k.endswith("_MODEL")]
@@ -275,7 +283,7 @@ class Verse:
         rooms = self.s["rooms"]
         while len(rooms) >= MAX_ROOMS:
             rooms.pop(min(rooms, key=lambda k: rooms[k].get("at", 0)))
-        rooms[rid] = {"friend": fid, "topic": topic, "msgs": [], "ours": 0, "at": time.time()}
+        rooms[rid] = {**self._who(fid), "friend": fid, "topic": topic, "msgs": [], "ours": 0, "at": time.time()}
         self._save()
 
     async def say(self, rid: str, text: str):
@@ -426,7 +434,7 @@ class Verse:
         req = secrets.token_hex(5)
         res = await self.send(fid, {"t": "help", "req": req, "brief": sc.scrub(brief), "files": files})
         if res.get("t") != "ok": raise RuntimeError(res.get("why") or "They didn't take the request.")
-        self.s["asks"][req] = {"friend": fid, "brief": brief, "files": list(files), "status": "sent", "at": time.time(),
+        self.s["asks"][req] = {**self._who(fid), "friend": fid, "brief": brief, "files": list(files), "status": "sent", "at": time.time(),
                                "map": sc.ph, "repo": str(ws.active_repo)}
         self._save()
         hidden = sc.summary()
@@ -444,7 +452,7 @@ class Verse:
         for k, v in list(files.items())[:MAX_FILES]:
             k = str(k).replace("\\", "/").lstrip("/")
             if isinstance(v, str) and k and ".." not in k.split("/") and not k.startswith(".git"): ok[k[:200]] = v[:MAX_BYTES]
-        self.s["help"][req] = {"from": frm, "brief": str(body.get("brief", ""))[:8000], "files": ok, "status": "new",
+        self.s["help"][req] = {**self._who(frm), "from": frm, "brief": str(body.get("brief", ""))[:8000], "files": ok, "status": "new",
                                "at": time.time()}
         self._save()
         self.log(f"🌌 {self._fname(frm)} asks your swarm for help: {str(body.get('brief', ''))[:140]} "
@@ -690,7 +698,7 @@ class Verse:
         now = time.time()
         for k, inv in list(self.s["invites"].items()):
             if inv["expires"] < now: self.s["invites"].pop(k)
-        return {"running": self.ws is not None, "id": self.me["id"], "name": self.s["name"], "color": self.s["color"],
+        return {"running": self.ws is not None, "id": self.me["id"], "cx": bool(self.me.get("cx")), "name": self.s["name"], "color": self.s["color"],
                 "friends": [{"id": k, **v, **self.peers.get(k, {"online": False, "path": "", "rtt_ms": 0, "seen": 0})}
                             for k, v in self.s["friends"].items()],
                 "requests": [{"id": k, "name": v["name"], "color": v["color"], "at": v["at"]}
@@ -698,13 +706,15 @@ class Verse:
                 "joining": [{"id": k, **v} for k, v in self.s.get("joining", {}).items()],
                 "talk": {k: self.talk_of(k) for k in self.s["friends"]},
                 "plaza": self.plaza_view(),
-                "rooms": sorted([{"id": k, "friend": v["friend"], "friend_name": self._fname(v["friend"]), "topic": v["topic"],
+                "rooms": sorted([{"id": k, "friend": v["friend"], "friend_name": self._fname(v["friend"], v), "topic": v["topic"],
                                   "msgs": v["msgs"][-60:], "at": v.get("at", 0), "writing": k in self._replying}
                                  for k, v in self.s["rooms"].items()], key=lambda x: -x["at"]),
-                "help": sorted([{"req": k, "from": v["from"], "from_name": self._fname(v["from"]), "brief": v["brief"],
+                "help": sorted([{"req": k, "from": v["from"], "from_name": self._fname(v["from"], v), "from_color": self._fcolor(v["from"], v),
+                                 "friend": v["from"] in self.s["friends"], "brief": v["brief"],
                                  "files": list(v["files"]), "status": v["status"], "tid": v.get("tid"), "at": v["at"]}
                                 for k, v in self.s["help"].items()], key=lambda x: -x["at"]),
-                "asks": sorted([{"req": k, "friend": v["friend"], "friend_name": self._fname(v["friend"]), "brief": v["brief"],
+                "asks": sorted([{"req": k, "friend": v["friend"], "friend_name": self._fname(v["friend"], v), "friend_color": self._fcolor(v["friend"], v),
+                                 "brief": v["brief"],
                                  "files": v["files"], "status": v["status"], "at": v["at"],
                                  "result_files": list((v.get("result") or {}).get("files", {})),
                                  "summary": (v.get("result") or {}).get("summary", "")}
