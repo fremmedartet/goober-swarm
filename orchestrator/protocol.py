@@ -55,6 +55,10 @@ PAID_MODES = ("last", "equal", "never")
 SHELL_META = re.compile(r"[;&|`$<>(){}\n]")  # chaining/substitution: a wildcard pattern never matches these
 GROUP_CAP = {"opencode": 2, "openrouter": 2}   # max concurrent turns on one shared free pool
 
+# The lead coordinates; it doesn't read the codebase alone. Over this many files (beyond the task's own changed files),
+# its @READs are refused with a hint to @SPLIT the reading, unless no other Goober is available.
+LEAD_READ_BUDGET = 6
+RUN_READ_RE = re.compile(r"(^|[;&|(]\s*)(cat|nl|head|tail|less|more|bat|awk|sed\s+-n|xxd)\b")
 LEAD_ORDER = ["DERP", "CHONK", "HONK", "GRONK", "SPLAT", "ZONK", "BLORP", "KLONK", "SNOOT",
               "GLORP", "GOOBER", "DOOFUS", "WOBBLE", "SNORT", "WIBBLE", "PLONK", "PICKLE", "SQUONK", "BLOOP", "FIZZ"]  # fallback order
 
@@ -457,6 +461,31 @@ class SwarmOrchestrator:
         a = self.agents.get(name)
         return bool(a and a.config.tier == "paid")
 
+    def _lead_may_read(self, task: dict, lead: str, path: str) -> bool:
+        """Lead read budget: files the task changed, and files already read, are free; new ones count. Unlimited when
+        nobody else could take a reading part."""
+        path = path.strip().lstrip("./")
+        read = task.setdefault("lead_reads", [])
+        if path in read or path in task.get("files", []): return True
+        if len(read) >= LEAD_READ_BUDGET and self._candidates("", exclude=(lead,), n=1): return False
+        read.append(path)
+        return True
+
+    def _lead_run_reads(self, task: dict, lead: str, cmd: str) -> List[str]:
+        """Files a lead's @RUN would print (cat, sed -n, nl, head, tail, less, awk, grep -n on whole files…) that are
+        over its read budget. Each file counts once, like @READ."""
+        if not RUN_READ_RE.search(cmd): return []
+        root = Path(self.ws.active_repo)
+        files = []
+        for tok in re.findall(r"[\w./*-]+", cmd):
+            if "/" in tok or "." in tok:
+                try:
+                    if (root / tok).is_file(): files.append(tok)
+                except OSError: pass
+                for g in (root.glob(tok) if "*" in tok else []):
+                    if g.is_file(): files.append(str(g.relative_to(root)))
+        return [f for f in dict.fromkeys(files) if not self._lead_may_read(task, lead, f)]
+
     def _candidates(self, text: str, exclude=(), n: int = 6) -> List[str]:
         never = self.settings["paid"] == "never"
         pool = [x for x, a in self.agents.agents.items()
@@ -611,8 +640,13 @@ class SwarmOrchestrator:
             files = f"Files changed so far: {', '.join(task.get('files', [])[-30:])}\n" if task.get("files") else ""
             return (base + "You are the LEAD for this goal.\n"
                     "How to work:\n"
-                    "- Do the work yourself by default (@READ, @WRITE, @RUN to test). No busywork, no ceremony.\n"
-                    "- Only when the goal has sizeable parts that are genuinely independent (separate files/modules) and\n"
+                    "- Small, focused goals: do the work yourself (@READ, @WRITE, @RUN to test). No busywork, no ceremony.\n"
+                    "- You coordinate; don't read the codebase alone. Orient with the repo tree above and @SEARCH, then\n"
+                    f"  @READ only the few files you need (at most {LEAD_READ_BUDGET} in this task). When the goal needs many files\n"
+                    "  read (a review, an audit, 'go through the code', a feature that touches many modules), @SPLIT the\n"
+                    "  reading: each part = a group of files + what to look for or do; helpers report their findings in\n"
+                    "  @DONE and you combine them. Reading parts may overlap in time freely.\n"
+                    "- When the goal has sizeable parts that are genuinely independent (separate files/modules) and\n"
                     "  can be built AT THE SAME TIME, describe each with @SPLIT:brief|files it owns. The orchestrator\n"
                     "  picks the best-suited teammate for each part and they run in parallel. Briefs must be complete and\n"
                     "  self-contained. Never split trivial work or split just to involve more agents.\n"
@@ -625,7 +659,8 @@ class SwarmOrchestrator:
         latest = "" if sub and m.body == sub["msg"] else f"\nLATEST MESSAGE FROM {m.sender}:\n{m.body}"
         return (base + f"You were picked for ONE part of a larger goal led by {task['lead']}; others may be doing other\n"
                 "parts in parallel. Do your part yourself with @READ/@WRITE/@RUN, touch only the files your brief names,\n"
-                "do NOT delegate, and do NOT do other parts. Finish with @DONE:what you did (files), or @BLOCKED:reason.\n"
+                "do NOT delegate, and do NOT do other parts. Finish with @DONE:what you did (files) and what you found\n"
+                "(it may continue on the following lines: the lead only sees this report), or @BLOCKED:reason.\n"
                 + tags_help("helper")
                 + f"OVERALL GOAL (context only): {m.goal}\nYOUR PART:\n{brief}{latest}")
 
@@ -1335,10 +1370,25 @@ class SwarmOrchestrator:
             fb.append(res)
         for c in CMD_RE.finditer(reply):
             cmd, arg = c.group(1), c.group(2).strip()
+            if cmd == "DONE":   # the report may run over several lines, up to the next tag
+                nxt = [x.start() for x in (*CMD_RE.finditer(reply, c.end()), *WRITE_RE.finditer(reply, c.end()))]
+                arg = reply[c.start(2):min(nxt) if nxt else len(reply)].strip()[:6000]
             if cmd == "READ":
+                if is_lead and not self._lead_may_read(task, target, arg):
+                    fb.append(f"[READ LIMIT] Not read: {arg}. You've read {LEAD_READ_BUDGET} files in this task. Don't read "
+                              "the codebase alone: @SPLIT the reading (each part = a group of files + what to look for; "
+                              "helpers report findings), then combine their reports.")
+                    self.log_msg(target, "ORCHESTRATOR", "READ", f"{arg} (refused: lead read budget; split the reading)", tid)
+                    continue
                 fb.append(f"FILE {arg}:\n{BT3}\n{self.ws.read_file(arg)}\n{BT3}")
                 self.log_msg(target, "ORCHESTRATOR", "READ", arg, tid)
             elif cmd == "RUN":
+                if is_lead and (over := self._lead_run_reads(task, target, arg)):
+                    fb.append(f"[READ LIMIT] Not run: it reads {', '.join(over[:5])}. You've read {LEAD_READ_BUDGET} files "
+                              "in this task, and reading with cat/sed/nl/head counts too. @SPLIT the reading (each part = "
+                              "a group of files + what to look for; helpers report findings), then combine their reports.")
+                    self.log_msg(target, "ORCHESTRATOR", "RUN", f"{arg[:120]} (refused: lead read budget; split the reading)", tid)
+                    continue
                 res = await self._request_run(tid, target, arg, m.sub)
                 if res is None: waiting = True   # output is sent once the user decides
                 else: fb.append(res)

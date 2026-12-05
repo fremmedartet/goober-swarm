@@ -309,7 +309,7 @@ GEN = {"roster": gen_roster, "cost": gen_cost, "agent_fields": gen_agent_fields,
        "env_file": lambda: "~/" + str(agents.ENV_FILE.relative_to(Path.home())),
        "sessions_file": lambda: "~/" + str(agents.SESSIONS_FILE.relative_to(Path.home())),
        "state_file": lambda: "~/" + str(protocol.STATE_FILE.relative_to(Path.home())),
-       "bid_timeout": lambda: str(protocol.BID_TIMEOUT)}
+       "bid_timeout": lambda: str(protocol.BID_TIMEOUT), "lead_read_budget": lambda: str(protocol.LEAD_READ_BUDGET)}
 
 
 # ---------------------------------------------------------------- page shell

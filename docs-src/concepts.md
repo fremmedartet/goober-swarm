@@ -29,8 +29,15 @@ new-task box.
 
 ## The lead {#lead}
 
-The lead **does the work itself by default**. Efficiency is the point: no busywork, no splitting work just to involve
-more agents. If nobody can be chosen, the first ready Goober in this order leads:
+The lead does **small, focused goals itself**: no busywork, no splitting work just to involve more agents. But it
+**coordinates rather than reads the codebase alone**: it orients with the repo tree and `@SEARCH`, and reads at most
+{{lead_read_budget}} files in a task (re-reading them, and the files the task changed, is free; printing files with
+`cat`, `sed -n`, `nl` or `head` in `@RUN` counts too). A goal that needs many files read, like a review, an audit or
+"go through the code", gets its reading split: each `@SPLIT` part is a group of files plus what to look for, helpers
+read in parallel and report their findings, and the lead combines them. Past the budget, a lead's reads are refused
+with that hint. The budget is lifted when no other Goober is available.
+
+If nobody can be chosen, the first ready Goober in this order leads:
 
 {{lead_order}}
 
