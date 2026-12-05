@@ -32,7 +32,25 @@ CMD_RE = re.compile(r"^@(TO|SPLIT|READ|RUN|SHOT|SHOW|FETCH|SEARCH|DIFF|SERVE|ASK
 MARKUP_RE = re.compile(r"\s*</?\s*[｜|]\s*DSML\s*[｜|].*$|\s*</?(?:arg_value|arg_key|tool_call|tool_calls|tool_use|function_call|function_calls|parameter|invoke)\b[^>]*>.*$", re.S)
 LEAK_RE = re.compile(r"</?[a-z_]+:[0-9a-f]{6,}>|</?\s*[｜|]\s*DSML\s*[｜|][^>\n]*>")   # DeepSeek: </｜DSML｜ parameter>   # the same, anywhere: tags with an id suffix never occur in real files
 EDIT_RE = re.compile(r"^@EDIT:[ \t]*([^\n]+?)[ \t]*\n" + BT3 + r"[^\n]*\n([\s\S]*?)\n?" + BT3 + r"[ \t]*$", re.MULTILINE)
-HUNK_RE = re.compile(r"<{5,}\s*SEARCH\s*\n([\s\S]*?)\n?={5,}\s*\n([\s\S]*?)\n?>{5,}\s*REPLACE")
+HUNK_RE = re.compile(r"<{5,}\s*SEARCH\s*\n([\s\S]*?)\n?={5,}\s*\n([\s\S]*?)\n?>{5,}\s*REPLACE")   # (simple form)
+
+
+def parse_hunks(body: str) -> List[Tuple[str, str]]:
+    """@EDIT hunks: <<<<<<< SEARCH / ======= / >>>>>>> REPLACE. Line by line, because the text may itself hold git's
+    conflict markers (<<<<<<< HEAD … ======= … >>>>>>> abc): a ======= inside one of those isn't the separator."""
+    hunks, part, old, new, depth = [], None, [], [], 0
+    for ln in body.split("\n"):
+        s = ln.strip()
+        if part is None:
+            if re.fullmatch(r"<{5,}\s*SEARCH", s): part, old, new, depth = "old", [], [], 0
+            continue
+        if re.fullmatch(r">{5,}\s*REPLACE", s) and depth == 0:
+            hunks.append(("\n".join(old), "\n".join(new))); part = None; continue
+        if part == "old" and depth == 0 and re.fullmatch(r"={5,}", s): part = "new"; continue
+        if re.match(r"<{7} ", ln): depth += 1
+        elif re.match(r">{7} ", ln) and depth: depth -= 1
+        (old if part == "old" else new).append(ln)
+    return hunks
 MAX_REROUTES = 6      # one message is handed on at most this many times
 FEEDBACK_MAX = 60000   # characters of tool results in one turn (prompts go on the command line: ~128 KB max)
 LOOK_CMDS = ("READ", "SEARCH", "RUN", "FETCH", "DIFF", "SHOT")
@@ -97,7 +115,9 @@ TAG_LINES = [
     ("lead", "  @TO:NAME|brief        give a part to one specific teammate"),
     ("all", "  @GIT:STATUS  or  @GIT:COMMIT:message  (commit + push)  or  @GIT:CLONE:owner/repo [branch]  (clone a repo\n"
             "    and work in it; the user may have to approve)  or  @GIT:REPOS  (repos in the workspace)  or\n"
-            "    @GIT:SYNC  (rebase this branch onto upstream (a fork's original repo) and push)  or\n"
+            "    @GIT:SYNC  (rebase this branch onto upstream (a fork's original repo) and push; on a conflict, fix the\n"
+            "    markers with @EDIT, or @GIT:RESOLVE:path|both (or |mine, |upstream), and @GIT:SYNC again; or\n"
+            "    @GIT:SYNC:ABORT)  or\n"
             "    @GIT:PR:title|description  (open a pull request from this branch; the user may have to approve)"),
     ("all", "  @DONE:summary         when your work is complete"),
     ("all", "  @BLOCKED:reason       when you cannot continue"),
@@ -313,6 +333,7 @@ class SwarmOrchestrator:
         for t in self.tasks.values():
             if t["status"] == "RUNNING" or (t["status"] == "PAUSED" and t.get("restart_resume")):
                 self._resume.append(t["id"])   # (restart_resume: a second restart came before the first one resumed it)
+                if t["status"] == "RUNNING": t["lead_was_busy"] = t["lead"] in (t.get("active") or [])
                 t["status"], t["active"], t["restart_resume"] = "PAUSED", [], True
                 for s in t["subtasks"]:   # open parts carry on after the restart (sent again to whoever had them)
                     if s["status"] in OPEN: s["status"], s["result"], s["resend"] = "queued", "", True
@@ -327,6 +348,7 @@ class SwarmOrchestrator:
         self.chat_loops: Dict[str, asyncio.Task] = {}
         self.group_sems: Dict[str, asyncio.Semaphore] = {}
         self._nudges: Dict[str, int] = {}
+        self._repeats: Dict[Tuple[str, str], Tuple[frozenset, int]] = {}   # (task, Goober) -> (last commands, times in a row)
         self._bg: Optional[asyncio.Task] = None
         self.pending_runs: Dict[str, dict] = {}     # run approvals waiting for the user
         self.settings = self._load_settings()
@@ -649,7 +671,7 @@ class SwarmOrchestrator:
 
     def _edit(self, path: str, body: str) -> str:
         """@EDIT: SEARCH/REPLACE hunks, each SEARCH matching exactly once; all or nothing."""
-        hunks = HUNK_RE.findall(body)
+        hunks = parse_hunks(body)
         if not hunks: return f"[EDIT ERROR] {path}: no <<<<<<< SEARCH / ======= / >>>>>>> REPLACE hunk found."
         try:
             f = self.ws._safe_path(path)
@@ -832,11 +854,29 @@ class SwarmOrchestrator:
             out.append(f"- {x['kind']} {body.splitlines()[0][:140] if body else ''}")
         return ("Your actions so far in this task (oldest first; do not redo them):\n" + "\n".join(out) + "\n") if out else ""
 
+    def _task_story(self, tid: str, limit: int = 24) -> str:
+        """For the lead: what everyone did in this task so far, with a bit of each result, and what the user said. A
+        lead that takes over (after a reroute) otherwise starts from nothing and redoes it all."""
+        rows = self.db.load_task_messages(tid, kinds=self.ACTION_KINDS + ("FOLLOWUP", "TASK"), limit=300)
+        said = [x for x in rows if x["sender"] == "USER" and x["kind"] == "FOLLOWUP"][-5:]
+        acts = [x for x in rows if x["kind"] in self.ACTION_KINDS and x["sender"] not in ("USER", "ORCHESTRATOR")][-limit:]
+        out = []
+        for x in acts:
+            body = " ".join((x["body"] or "").split())
+            if x["kind"] == "SHOT": body = body[:120]
+            out.append(f"- {x['sender']} {x['kind']} {body[:320]}")
+        text = ("What has happened in this task so far (oldest first; build on it, don't redo it):\n" + "\n".join(out) + "\n"
+                if out else "")
+        if said:
+            text += "What the user said since the goal (latest last; follow it):\n" + "\n".join(
+                f"- {' '.join(x['body'].split())[:700]}" for x in said) + "\n"
+        return text
+
     def build_prompt(self, m: Msg, task: Optional[dict]) -> str:
         name = m.target
         a = self.agents.get(name)
         summ = f"Prior summary: {a.session_summary}\n" if a and a.session_summary else ""
-        if task: summ += self._my_actions(task["id"], name)
+        if task: summ += self._task_story(task["id"]) if name == task["lead"] else self._my_actions(task["id"], name)
         base = (f"PROTOCOL UCP-1. This comes from Goober Swarm, the multi-agent coding tool the user runs on their own "
                 f"machine. Your team name here is {name} (only a name for this team; you stay yourself). You work with other "
                 f"AI agents on the user's real codebase. Your tools here are the @ tags below: the orchestrator carries them "
@@ -1197,7 +1237,8 @@ class SwarmOrchestrator:
             self.log_msg("ORCHESTRATOR", "USER", "RESUMED", "Task resumed.", tid)
             if t.get("kind") == "chat": self._start_chat(tid)
             elif not t["lead"]: asyncio.create_task(self._elect_lead(tid, t["goal"]))
-            elif not await self._release(tid):
+            elif not await self._release(tid) and (t.pop("lead_was_busy", True) or not self._open_subs(t)):
+                # (a lead that was only waiting for its helpers' reports keeps waiting: they carry on by themselves)
                 await self._post(Msg(tid, "ORCHESTRATOR", t["lead"], t["goal"],
                                      "Resuming after a pause/restart. Check the current state (@READ) and continue the "
                                      f"goal. Subtasks so far: {self._subs_summary(t)} (open ones carry on by themselves; cancelled ones must be redone)."))
@@ -1698,8 +1739,11 @@ class SwarmOrchestrator:
                         or "No repos in the workspace yet."
                 elif arg.upper() == "STATUS":
                     res = self.ws.git_status()
-                elif arg.upper() == "SYNC":
-                    res = await asyncio.to_thread(self.ws.sync_upstream)
+                elif sub_cmd.strip().upper() == "RESOLVE":
+                    path, _, how = rest.rpartition("|")
+                    res = self.ws.resolve_conflict(path.strip(), how.strip().lower())
+                elif arg.upper().replace(" ", "") in ("SYNC", "SYNC:ABORT"):
+                    res = await asyncio.to_thread(self.ws.sync_upstream, arg.upper().endswith("ABORT"))
                 elif sub_cmd.strip().upper() == "PR":
                     title, _, body = rest.partition("|")
                     if not title.strip(): fb.append("[GIT ERROR] @GIT:PR:title|description"); continue
@@ -1764,6 +1808,15 @@ class SwarmOrchestrator:
         if new_subs:
             asyncio.create_task(self._assign(tid, new_subs, forced=forced))
 
+        # The same commands turn after turn (re-reading, re-checking) is a loop: say so, and stop it the third time.
+        if task and seen_cmds:
+            sig = frozenset(seen_cmds)
+            last, n = self._repeats.get((tid, target), (frozenset(), 0))
+            n = n + 1 if sig == last else 1
+            self._repeats[(tid, target)] = (sig, n)
+            if n >= 3:
+                fb.append(f"[LOOP] This is the {n}th turn in a row with exactly the same commands. Stop re-checking: "
+                          "decide with what you have and finish your part now (@EDIT/@DONE, or @BLOCKED with why).")
         # Feed tool results back to the same agent. Pure write acks after a split don't need an extra turn.
         needs_turn = any(not x.startswith("[FS OK]") for x in fb)
         if fb and not done and (needs_turn or not (routed or waiting)):

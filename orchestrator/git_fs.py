@@ -140,9 +140,77 @@ class WorkspaceManager:
         if rc != 0 or not b.strip(): raise ValueError("Not on a branch (detached HEAD).")
         return b.strip()
 
-    def sync_upstream(self) -> str:
+    def _rebasing(self) -> str:
+        """The branch an unfinished @GIT:SYNC is rebasing ('' when none is)."""
+        _, gitdir = self._git(["rev-parse", "--git-dir"])
+        head = (self.active_repo / gitdir.strip() / "rebase-merge" / "head-name")
+        try: return head.read_text().strip().removeprefix("refs/heads/") if head.is_file() else ""
+        except OSError: return ""
+
+    def _conflicted(self) -> List[str]:
+        """Files that still have conflict markers (or that git still calls unmerged and haven't been fixed)."""
+        _, out = self._git(["diff", "--name-only", "--diff-filter=U"])
+        left = []
+        for f in out.split():
+            try: text = (self.active_repo / f).read_text(encoding="utf-8", errors="replace")
+            except OSError: continue
+            if re.search(r"^(<{7}|={7}|>{7})( |$)", text, re.M): left.append(f)
+        return left
+
+    def _conflict_report(self, branch: str, onto: str, files: List[str]) -> str:
+        return (f"[GIT CONFLICT] Syncing {branch} onto {onto} stopped at a conflict in: {', '.join(files)}. Those files now "
+                "contain both versions between <<<<<<< / ======= / >>>>>>> markers (ours and theirs). @READ them, keep what "
+                "both sides meant (usually both changes), remove the markers with @EDIT, then @GIT:SYNC again to carry on. "
+                "@GIT:SYNC:ABORT gives up and puts everything back.")
+
+    def resolve_conflict(self, rel_path: str, how: str) -> str:
+        """@GIT:RESOLVE:path|both|mine|upstream: settle every conflict block in a file one way. During a sync (a
+        rebase) git's first side is upstream and the second is the branch's own commit ("mine")."""
+        if how not in ("both", "mine", "upstream"): return "[GIT ERROR] @GIT:RESOLVE:path|both (or |mine, |upstream)"
+        try: f = self._safe_path(rel_path)
+        except PermissionError as e: return f"[GIT ERROR] {e}"
+        try: text = f.read_text(encoding="utf-8")
+        except OSError as e: return f"[GIT ERROR] {rel_path}: {e}"
+        out, side, a, b, n = [], None, [], [], 0
+        for ln in text.split("\n"):
+            if side is None and ln.startswith("<<<<<<< "): side, a, b = "a", [], []; continue
+            if side == "a" and re.fullmatch(r"\|{7}.*", ln): side = "base"; continue   # diff3 style: skip the base
+            if side in ("a", "base") and ln == "=======": side = "b"; continue
+            if side == "b" and ln.startswith(">>>>>>> "):
+                out += {"both": a + b, "upstream": a, "mine": b}[how]; side = None; n += 1; continue
+            if side == "a": a.append(ln)
+            elif side == "b": b.append(ln)
+            elif side is None: out.append(ln)
+        if side is not None: return f"[GIT ERROR] {rel_path}: a conflict block isn't closed; fix it with @EDIT or @WRITE."
+        if not n: return f"[GIT OK] {rel_path} has no conflict blocks."
+        f.write_text("\n".join(out), encoding="utf-8")
+        return (f"[GIT OK] {rel_path}: {n} conflict(s) settled ({how}). Check it reads right (@READ; with 'both', anything "
+                "added twice), then @GIT:SYNC to carry on.")
+
+    def _push_synced(self, gh: dict, branch: str, what: str) -> str:
+        protected = branch in (gh["default"], "main", "master")
+        rc, push = self._git(["push", "-u", "origin", branch] + ([] if protected else ["--force-with-lease"]), timeout=180)
+        return f"[GIT OK] {what}" + (f"; pushed.\n{push[-300:]}" if rc == 0 else f"; push failed: {push[-400:]}")
+
+    def sync_upstream(self, abort: bool = False) -> str:
         """@GIT:SYNC: bring the current branch up to date with where it will be merged (the fork's upstream, or the
-        repo's default branch) by rebasing onto it, then push. Never force-pushes a default branch."""
+        repo's default branch) by rebasing onto it, then push. Never force-pushes a default branch. A conflict stops
+        the rebase with markers in the files; @GIT:SYNC again continues once they're fixed, @GIT:SYNC:ABORT gives up."""
+        if branch := self._rebasing():
+            if abort:
+                self._git(["rebase", "--abort"])
+                return f"[GIT OK] Gave up the sync: {branch} is as it was before."
+            if left := self._conflicted(): return self._conflict_report(branch, "upstream", left)
+            self._git(["add", "-A"])
+            rc, out = self._git(["-c", "core.editor=true", "rebase", "--continue"])
+            if rc != 0:
+                if left := self._conflicted() or self._git(["diff", "--name-only", "--diff-filter=U"])[1].split():
+                    return self._conflict_report(branch, "upstream", left)
+                return f"[GIT ERROR] Continuing the sync failed: {out[-400:]}"
+            try: gh = self._github()
+            except ValueError as e: return f"[GIT ERROR] {e}"
+            return self._push_synced(gh, branch, f"Sync finished: {branch} is rebased with the conflicts resolved")
+        if abort: return "[GIT OK] No sync in progress."
         try: gh, branch = self._github(), self._branch()
         except ValueError as e: return f"[GIT ERROR] {e}"
         if self._git(["status", "--porcelain"])[1].strip():
@@ -162,18 +230,16 @@ class WorkspaceManager:
         rc, out = self._git(["rebase", f"{remote}/{base}"])
         if rc != 0:
             _, conflicts = self._git(["diff", "--name-only", "--diff-filter=U"])
-            self._git(["rebase", "--abort"])
-            if not conflicts.strip(): return f"[GIT ERROR] Rebasing {branch} onto {remote}/{base} failed; nothing changed: {out[-400:]}"
-            return (f"[GIT CONFLICT] Rebasing {branch} onto {remote}/{base} conflicts in: {', '.join(conflicts.split())}. "
-                    "Nothing changed. Resolve by hand: @READ those files, then merge their changes into yours.")
-        protected = branch in (gh["default"], "main", "master")
-        rc, push = self._git(["push", "-u", "origin", branch] + ([] if protected else ["--force-with-lease"]), timeout=180)
-        return (f"[GIT OK] Rebased {branch} onto {remote}/{base} ({behind.strip()} new commit(s) from there)"
-                + (f"; pushed.\n{push[-300:]}" if rc == 0 else f"; push failed: {push[-400:]}"))
+            if not conflicts.strip():
+                self._git(["rebase", "--abort"])
+                return f"[GIT ERROR] Rebasing {branch} onto {remote}/{base} failed; nothing changed: {out[-400:]}"
+            return self._conflict_report(branch, f"{remote}/{base}", conflicts.split())
+        return self._push_synced(gh, branch, f"Rebased {branch} onto {remote}/{base} ({behind.strip()} new commit(s) from there)")
 
     def open_pr(self, title: str, body: str) -> str:
         """@GIT:PR: open a pull request from the current branch: into the upstream repo for a fork, else into the
         repo's default branch. If one is open already, returns it."""
+        if self._rebasing(): return "[GIT ERROR] A @GIT:SYNC is unfinished: fix its conflicts and @GIT:SYNC again first."
         try: gh, branch = self._github(), self._branch()
         except ValueError as e: return f"[GIT ERROR] {e}"
         target = gh["parent"] or gh["slug"]
@@ -241,6 +307,7 @@ class WorkspaceManager:
         return out or "Clean working tree."
 
     def git_commit_and_push(self, msg: str, branch: str = "") -> str:
+        if self._rebasing(): return "[GIT ERROR] A @GIT:SYNC is unfinished: fix its conflicts and @GIT:SYNC again first."
         self._identity(self.active_repo)
         self._git(["add", "-A"])
         _, oc = self._git(["commit", "-m", msg])

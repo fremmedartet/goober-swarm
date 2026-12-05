@@ -55,9 +55,14 @@ class Tags(unittest.TestCase):
 
     def test_edit_tag_parses(self):
         reply = f"@EDIT:s.py\n{FENCE}python\n<<<<<<< SEARCH\na = 1\n=======\na = 10\n>>>>>>> REPLACE\n{FENCE}\n@DONE:ok"
-        edits = [(m.group(1), len(P.HUNK_RE.findall(m.group(2)))) for m in P.EDIT_RE.finditer(reply)]
+        edits = [(m.group(1), len(P.parse_hunks(m.group(2)))) for m in P.EDIT_RE.finditer(reply)]
         self.assertEqual(edits, [("s.py", 1)])
         self.assertEqual([c.group(1) for c in P.CMD_RE.finditer(reply)], ["DONE"])
+
+    def test_edit_can_fix_git_conflict_markers(self):
+        conflict = "<<<<<<< HEAD\nup = 1\n=======\nmine = 2\n>>>>>>> abc123 (msg)"
+        body = f"<<<<<<< SEARCH\n{conflict}\n=======\nup = 1\nmine = 2\n>>>>>>> REPLACE"
+        self.assertEqual(P.parse_hunks(body), [(conflict, "up = 1\nmine = 2")])
 
     def test_lead_read_counting(self):
         self.assertTrue(P.RUN_READ_RE.search("cat x.py"))
@@ -200,12 +205,32 @@ class Sync(unittest.TestCase):
         ws._git = local
         return s, ws
 
-    def test_conflict_changes_nothing(self):
+    def test_conflict_fix_and_continue(self):
         s, ws = self.fork("same.txt", "same.txt")
-        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=s / "work", capture_output=True, text=True).stdout
         self.assertIn("[GIT CONFLICT]", res := ws.sync_upstream())
         self.assertIn("same.txt", res)
+        self.assertIn("<<<<<<<", (s / "work" / "same.txt").read_text())
+        self.assertIn("unfinished", ws.git_commit_and_push("x"))
+        self.assertIn("[GIT CONFLICT]", ws.sync_upstream())          # markers still there: not yet
+        (s / "work" / "same.txt").write_text("theirs and mine")
+        self.assertIn("Sync finished", ws.sync_upstream())
+        self.assertEqual((s / "work" / "same.txt").read_text(), "theirs and mine")
+        self.assertEqual(ws._rebasing(), "")
+
+    def test_conflict_resolved_with_both(self):
+        s, ws = self.fork("same.txt", "same.txt")
+        self.assertIn("[GIT CONFLICT]", ws.sync_upstream())
+        self.assertIn("1 conflict(s) settled", ws.resolve_conflict("same.txt", "both"))
+        self.assertEqual((s / "work" / "same.txt").read_text().strip(), "theirs\nmine")
+        self.assertIn("Sync finished", ws.sync_upstream())
+
+    def test_conflict_abort_puts_it_back(self):
+        s, ws = self.fork("same.txt", "same.txt")
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=s / "work", capture_output=True, text=True).stdout
+        self.assertIn("[GIT CONFLICT]", ws.sync_upstream())
+        self.assertIn("Gave up", ws.sync_upstream(abort=True))
         self.assertEqual(subprocess.run(["git", "rev-parse", "HEAD"], cwd=s / "work", capture_output=True, text=True).stdout, head)
+        self.assertEqual((s / "work" / "same.txt").read_text(), "mine")
 
     def test_rebases_onto_upstream_and_pushes(self):
         s, ws = self.fork("mine.txt", "theirs.txt")
