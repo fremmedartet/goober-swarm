@@ -187,6 +187,8 @@
   .repolist div { display:flex; gap:8px; align-items:center; padding:4px 6px; border-radius:6px; font-size:12px; }
   .repolist div.on { background:#1f6feb22; border:1px solid #1f6feb55; }
   .repolist .u { color:#8b949e; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; }
+  #keydlg { position:fixed; inset:0; background:#000a; display:none; align-items:flex-start; justify-content:center; z-index:41; padding:80px 14px; }
+  #keydlg.open { display:flex; } #keydlg .box { background:#161b22; border:1px solid #30363d; border-radius:10px; padding:12px 16px; width:100%; }
   #setdlg { position:fixed; inset:0; background:#000a; display:none; align-items:flex-start; justify-content:center; z-index:40; padding:60px 14px; }
   #setdlg.open, #gitdlg.open { display:flex; } #setdlg .box, #gitdlg .box { background:#161b22; border:1px solid #30363d; border-radius:10px; padding:10px 16px; max-width:720px; width:100%; }
   .cm { position:relative; }
@@ -438,15 +440,14 @@
       <button class="sec" onclick="api('/api/probe',{}, 'Probing talents')">Probe Talents</button>
     </div>
   </div>
-  <div class="box"><h4>Keys &amp; models (stored in VM ~/.config/goober/.env) <a class="q" data-doc="configuration.html#keys"></a></h4>
+  <div class="box"><h4>Saved keys &amp; models (in the VM: ~/.config/goober/.env) <a class="q" data-doc="configuration.html#keys"></a></h4>
+    <div class="meta" style="font-size:11px">API keys are entered in each Goober's <b>Auth</b>. Model override:</div>
     <div class="row">
-      <select id="envk">
-        <option>OPENROUTER_API_KEY</option><option>ANTHROPIC_API_KEY</option><option>AMP_API_KEY</option><option>GROQ_API_KEY</option><option>MISTRAL_API_KEY</option><option>XAI_API_KEY</option><option>VENICE_API_KEY</option><option>OPENAI_API_KEY</option>
-      </select>
-      <input id="envv" type="password" placeholder="value (empty = delete)" />
+      <select id="envk"></select>
+      <input id="envv" placeholder="model id, e.g. opencode/hy4-flash-free (empty = default)" />
       <button onclick="saveEnv()">Save</button>
     </div>
-    <div id="envlist" style="color:#8b949e;font-size:10px;word-break:break-all"></div>
+    <div id="envlist" style="color:#8b949e;font-size:11px;display:flex;flex-direction:column;gap:2px"></div>
   </div>
 </div>
 
@@ -489,6 +490,10 @@
     <div class="meta">Start tasks, get told when they're done, answer your Goobers' questions and approve commands and
       Gooberverse requests from your phone. Only your own chat can use the bot.</div>
     <div id="tgbody" class="meta">…</div></div></div></div>
+<div id="keydlg" onclick="if(event.target===this)this.classList.remove('open')"><div class="box" style="max-width:560px">
+  <div style="display:flex;justify-content:space-between;align-items:center"><b id="keytitle"></b>
+    <button class="mini sec" onclick="$('keydlg').classList.remove('open')">Close</button></div>
+  <div id="keybody" style="display:flex;flex-direction:column;gap:8px;margin-top:10px"></div></div></div>
 <div id="lightbox" onclick="this.style.display='none'"><img id="lbimg"><div class="cap" id="lbcap"></div></div>
 <div id="toast"></div>
 
@@ -523,7 +528,32 @@ async function api(u, body, okMsg, method) {
   } catch (e) { toast(String(e), true); return null; }
 }
 function dm() { const m = v('dmi'); if (!m) return; $('dmi').value = ''; api('/api/message', {agent_name:v('dma'), message:m}, 'Message queued'); }
-async function saveEnv() { if (await api('/api/env', {key:v('envk'), value:v('envv')}, 'Saved')) $('envv').value = ''; }
+async function saveEnv() { if (await api('/api/env', {key:v('envk') + '_MODEL', value:v('envv')}, 'Saved')) $('envv').value = ''; }
+async function forgetEnv(k) { if (confirm(`Remove ${k}?`)) await api('/api/env', {key:k, value:''}, `Removed ${k}`); }
+// ---------- signing a Goober in: its CLI's login (terminal) and/or its API key (the one place keys are entered) ----------
+function authGoober(n) {
+  const a = (last && last.agents || []).find(x => x.name === n);
+  if (!a || !a.key_env) return agentAct(n, 'auth');
+  const saved = (last.env || {})[a.key_env], users = last.agents.filter(x => x.key_env === a.key_env).map(x => x.name);
+  $('keytitle').textContent = `🔑 Sign in ${n} (${a.provider})`;
+  $('keybody').innerHTML = `
+    <div class="meta">${a.key_only ? esc(a.auth_hint || '') : `Use an API key (<code>${esc(a.key_env)}</code>) instead of signing in with ${esc(a.provider)}'s login, e.g. to pay per use.`}</div>
+    ${saved ? `<div class="row"><span class="online">● ${esc(a.key_env)} saved</span> <code>${esc(saved)}</code>
+      <button class="mini sec" onclick="saveKey('${n}', true)">Remove</button></div>` : ''}
+    <div class="row"><input type="password" id="keyin" autocomplete="off" style="flex:1"
+        placeholder="${saved ? 'Paste a new key to replace it' : 'Paste the API key'}" onkeydown="if(event.key==='Enter')saveKey('${n}')">
+      <button class="mini" onclick="saveKey('${n}')">Save key</button></div>
+    <div class="meta">Saved only in this VM (~/.config/goober/.env), never shown to a Goober or a friend's swarm.
+      ${users.length > 1 ? `One key for ${users.map(esc).join(', ')}.` : ''}</div>
+    ${a.key_only ? '' : `<div class="row"><button class="mini sec" onclick="$('keydlg').classList.remove('open'); agentAct('${n}','auth')">Or sign in with ${esc(a.provider)}'s own login →</button></div>`}`;
+  $('keydlg').classList.add('open'); setTimeout(() => $('keyin') && $('keyin').focus(), 50);
+}
+async function saveKey(n, remove) {
+  if (remove && !confirm('Remove this key? Goobers that use it stop working until you add one again.')) return;
+  const key = remove ? '' : $('keyin').value.trim(); if (!remove && !key) return;
+  const d = await api(`/api/agents/${n}/key`, {key});
+  if (d) { $('keydlg').classList.remove('open'); if (!remove) toast(d.output + `: checking ${n}…`); }
+}
 async function git(u, body) {
   $('gout').textContent = 'Running git…';
   const d = await api(u, body); $('gout').textContent = d ? d.output : 'Failed.';
@@ -598,7 +628,7 @@ function makeCard(a) {
       <b><span id="nm-${n}"></span><span id="gg-${n}"></span> <span id="au-${n}"></span></b>
       <span id="st-${n}" style="color:#8b949e"></span>
       <span style="display:flex;gap:3px">
-        <button class="mini warn" title="Run this CLI's login flow" onclick="api('/api/agents/${n}/interactive/auth',{})">Auth</button>
+        <button class="mini warn" title="Sign this Goober in" onclick="authGoober('${n}')">Auth</button>
         ${a.has_tui ? `<button class="mini warn" title="Open the interactive UI on this agent's persistent conversation" onclick="api('/api/agents/${n}/interactive/tui',{})">TUI</button>` : ''}
         <button class="mini sec" title="Interactive bash in the workspace" onclick="api('/api/agents/${n}/interactive/shell',{})">Shell</button>
         <button class="mini" title="Send 'Reply OK' and update READY/NEEDS_AUTH" onclick="api('/api/agents/${n}/health',{},'Health ping ${n}')">Ping</button>
@@ -937,7 +967,7 @@ function renderDex(a, i) {
       ${a.last_error ? `<div class="err" title="${escA(a.last_error)}">Last error: ${esc(a.last_error.slice(0, 140))}</div>` : ''}
       <div class="dexbtns">
         <button class="mini ${open ? '' : 'sec'}" onclick="toggleTerm('${n}')">${open ? '▼ Hide terminal' : '▶ Terminal'}</button>
-        <button class="mini sec" title="Run this CLI's login flow" onclick="agentAct('${n}','auth')">Auth</button>
+        <button class="mini sec" title="Sign this Goober in" onclick="authGoober('${n}')">Auth</button>
         ${a.has_tui ? `<button class="mini sec" title="Open the interactive UI on this agent's persistent conversation" onclick="agentAct('${n}','tui')">TUI</button>` : ''}
         <button class="mini sec" title="Interactive bash in the workspace" onclick="agentAct('${n}','shell')">Shell</button>
         <button class="mini sec" title="Send 'Reply OK' and update READY/NEEDS_AUTH" onclick="api('/api/agents/${n}/health',{},'Health ping ${n}')">Ping</button>
@@ -1595,7 +1625,16 @@ async function tick() {
   $('readytab').textContent = `${nReady}/${d.agents.length}`;
   dexFilter();
   renderVerse(d.verse);
-  $('envlist').textContent = Object.entries(d.env || {}).map(([k, val]) => `${k}=${val}`).join('  ·  ') || 'No keys saved.';
+  const envKey = JSON.stringify([d.env, agentNames]);
+  if ($('envlist').dataset.key !== envKey) {
+    $('envlist').dataset.key = envKey;
+    $('envlist').innerHTML = Object.entries(d.env || {}).map(([k, val]) => {
+      const who = d.agents.filter(a => a.key_env === k || k === a.name + '_MODEL').map(a => a.name);
+      return `<div><code>${esc(k)}</code> ${esc(val)} ${who.length ? `<span>· ${esc(who.join(', '))}</span>` : ''}
+        <a href="#" style="color:#f85149" title="Remove" onclick="event.preventDefault(); forgetEnv('${escA(k)}')">✕</a></div>`;
+    }).join('') || 'Nothing saved yet.';
+    $('envk').innerHTML = agentNames.map(x => `<option value="${escA(x)}">${esc(x)}</option>`).join('');
+  }
 }
 const startHash = location.hash;
 if (startHash.startsWith('#task=')) openTask(startHash.slice(6));  // deep link to one task's chat

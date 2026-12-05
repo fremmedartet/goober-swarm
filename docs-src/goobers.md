@@ -20,7 +20,7 @@ Free tiers change often (this list was checked in December 2026). The provider's
 
 ## Model overrides {#model-overrides}
 
-Set `<NAME>_MODEL` in the keys panel (for example `SPLAT_MODEL=opencode/hy4-flash-free`) to give a Goober a different
+In **🧰 Swarm tools → Saved keys & models**, pick a Goober and enter a model id (saved as `<NAME>_MODEL`, for example `SPLAT_MODEL=opencode/hy4-flash-free`) to give a Goober a different
 model. If an OpenCode free model rotates out of the pool, the Goober automatically falls back to the next free one.
 
 **Groq's free tier** works too: save a `GROQ_API_KEY` (free at console.groq.com), then set for example

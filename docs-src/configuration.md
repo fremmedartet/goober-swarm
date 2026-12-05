@@ -1,7 +1,13 @@
 ## Keys {#keys}
 
-Keys are saved inside the VM in `{{env_file}}` (mode 0600), outside the workspace, so no Goober can read them. Add them
-in the keys panel or paste them into any Goober's input box: known prefixes are detected automatically.
+API keys are entered in one place: the Goober's **Auth**. Goobers that sign in with a key (VEEP, BLORP, the OpenRouter
+ones) open a key form; the others run their CLI's login and offer the key as an alternative. One key serves every
+Goober that uses it (one OpenRouter key for GLORP, WIBBLE and PLONK). A key whose prefix names another provider
+(`gsk_…` for Groq) is saved under that provider's name.
+
+Keys are saved inside the VM in `{{env_file}}` (mode 0600), outside the workspace, so no Goober can read them, and the
+Gooberverse guard never lets them out. Keys a CLI saved in its own file (Venice's `venice config init`, Vibe's setup)
+are moved there when the swarm starts. **🧰 Swarm tools → Saved keys & models** lists what is saved and removes it.
 
 {{env_keys}}
 

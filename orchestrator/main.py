@@ -396,6 +396,19 @@ async def api_save_env(req: EnvKeyReq):
     return {"ok": True}
 
 
+class AgentKeyReq(BaseModel): key: str = ""
+
+
+@app.post("/api/agents/{name}/key")
+async def api_agent_key(name: str, req: AgentKeyReq):
+    """Save the API key a Goober uses (from its Auth panel; empty = remove). Stored only in the VM's
+    ~/.config/goober/.env; every Goober using the same key is re-checked. Returns the key's name."""
+    _agent_or_404(name)
+    try: return {"output": f"Saved {agent_mgr.save_agent_key(name, req.key)}" if req.key.strip() else
+                 f"Removed {agent_mgr.save_agent_key(name, '')}"}
+    except ValueError as e: raise HTTPException(400, str(e))
+
+
 @app.post("/api/oauth-relay")
 async def api_oauth_relay(req: RelayReq):
     """Replay an OAuth redirect to http://localhost:PORT/... inside the VM, where the CLI's callback server listens."""

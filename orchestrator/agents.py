@@ -44,7 +44,8 @@ class AgentConfig:
     auth_group: str = ""                     # agents sharing one login: verifying after auth covers the whole group
     oc_session: bool = False                 # opencode: keep one session per agent (`run --format json -s <id>`)
     requires_env: str = ""                   # e.g. OPENROUTER_API_KEY: not routable until that key is saved
-    key_file: Tuple[str, str] = ("", "")     # or: the CLI's own login file (~-relative JSON path, field) holds the key
+    key_env: str = ""                        # the API key it can use (entered in its Auth panel); default: requires_env
+    key_only: bool = False                   # signing in IS pasting that key: Auth shows the key form, no CLI login
     logs_prompts: bool = False               # stealth/eval model: provider logs prompts; don't send secrets
     # (prompt text, reply) pairs answered automatically in interactive sessions, e.g. keychain fallbacks
     auto_answers: List[Tuple[str, str]] = field(default_factory=list)
@@ -56,6 +57,9 @@ class AgentConfig:
     tier: str = "free tier"
     tier_note: str = ""
 
+    @property
+    def api_key_env(self) -> str: return self.key_env or self.requires_env
+
 
 TIERS = ("free", "free tier", "paid")
 OC = ["opencode", "run", "-m", "{model}", "{prompt}"]   # one-shot form (health pings, talent probes)
@@ -63,7 +67,7 @@ OC_AUTH = ["opencode"]
 OC_TUI = ["opencode", "-m", "{model}"]
 OC_HINT = ("Optional: in the opencode TUI run /connect, choose OpenCode and approve the sign-in in your browser "
            "(one login covers every OpenCode Goober). Free models work without it.")
-OR_HINT = "Needs OPENROUTER_API_KEY: paste your sk-or-... key in this box or the keys panel (free OpenRouter models)."
+OR_HINT = "Paste your OpenRouter key (sk-or-…, free at openrouter.ai/keys; one key covers every OpenRouter Goober)."
 LOGS = " 🔍 logs prompts"
 # Fallbacks if a model rotates out of OpenCode's free pool (best first; zero-retention models preferred)
 OC_FALLBACK = ["opencode/deepseek-v4.1-flash-free", "opencode/hy4-flash-free", "opencode/mimo-v2.6-flash-free",
@@ -105,6 +109,7 @@ def oc(name, provider, talents, model, **kw):
                        oc_session=True, auth_group="opencode", max_turns=40, image_args=["-f", "{image}"],
                        auth_hint=OR_HINT if model.startswith("openrouter/") else OC_HINT,
                        requires_env="OPENROUTER_API_KEY" if model.startswith("openrouter/") else "",
+                       key_only=model.startswith("openrouter/"),
                        tier="free tier" if model.startswith("openrouter/") else "free",
                        tier_note="OpenRouter :free models (free key; daily request cap)" if model.startswith("openrouter/")
                        else "OpenCode's free model pool: no account or key", **kw)
@@ -150,8 +155,10 @@ ROSTER = [
                 auth_hint="Kilo free models need no login. Sign in (kilo auth login) for your Kilo account's models."),
     AgentConfig("BLORP", "Mistral Vibe", ["vibe", "-p", "{prompt}", "--max-turns", "8"], ["vibe", "--setup"],
                 "Fast Mistral/Devstral coding", tier="free tier", tier_note="Mistral API key on the free Experiment plan",
-                auth_hint="Save MISTRAL_API_KEY in the keys panel (free 'Experiment' plan at console.mistral.ai)."),
+                key_env="MISTRAL_API_KEY", key_only=True,
+                auth_hint="Paste a Mistral API key (free 'Experiment' plan at console.mistral.ai)."),
     AgentConfig("GRONK", "Grok Build (xAI)", ["grok", "-p", "{prompt}"], ["grok", "login", "--device-code"], "Grok reasoning & code generation",
+                key_env="XAI_API_KEY",
                 tier="free tier", tier_note="Grok Free (small, unpublished cap); SuperGrok or XAI_API_KEY for more",
                 auth_hint="Sign in with your xAI/Grok account (free tier works), or save XAI_API_KEY."),
     AgentConfig("SNOOT", "Atlassian Rovo Dev", ["acli", "rovodev", "run", "{prompt}"], ["acli", "rovodev", "auth", "login"],
@@ -167,23 +174,24 @@ ROSTER = [
     AgentConfig("SNARF", "Claude Code", ["claude", "-p", "{prompt}"], ["claude", "auth", "login"],
                 "Careful multi-file engineering & code review", tui_cmd=["claude"], max_turns=30,
                 tier="paid", tier_note="Claude Pro/Max subscription or Anthropic API credits; not on Claude Free",
+                key_env="ANTHROPIC_API_KEY",
                 auth_hint="Click Auth, open the link, sign in with a Claude Pro or Max account and paste the code it "
                           "shows back here. Or save ANTHROPIC_API_KEY (pay per token)."),
     AgentConfig("ZAPP", "Amp (Sourcegraph)", ["amp", "-x", "{prompt}"], ["amp", "login"],
                 "Agentic coding with frontier models", tui_cmd=["amp"],
                 tier="paid", tier_note="Amp credits, or your own ChatGPT/Claude/Grok plan or API key; no free tier",
+                key_env="AMP_API_KEY",
                 auth_hint="Click Auth and sign in at ampcode.com (paste the URL or code it shows here), "
                           "or save AMP_API_KEY."),
     # Venice: a chat CLI (no file tools of its own): it works through the swarm's @READ/@WRITE/@RUN commands.
     # Private models (no data retention on Venice's GPUs); pay per token. "--" so a prompt starting with "-" is text.
     AgentConfig("VEEP", "Venice CLI", ["venice", "chat", "-m", "{model}", "--no-stream", "--strip-thinking",
                                        "--no-venice-prompt", "-q", "-f", "raw", "--", "{prompt}"],
-                ["venice", "config", "init"], "Private open models (DeepSeek, Qwen, GLM), uncensored",
-                model="deepseek-v4-1-flash-1017", requires_env="VENICE_API_KEY", key_file=(".venice/config.json", "api_key"),
+                [], "Private open models (DeepSeek, Qwen, GLM), uncensored",
+                model="deepseek-v4-1-flash-1017", requires_env="VENICE_API_KEY", key_only=True,
                 tier="paid", tier_note="Venice API credits (pay per token, DIEM or USDC); no free tier",
-                auth_hint="Click Auth and paste your Venice API key, or save VENICE_API_KEY in the keys panel (create one "
-                          "at venice.ai/settings/api and add credits). "
-                          "Change the model with VEEP_MODEL (any id from `venice models`)."),
+                auth_hint="Paste your Venice API key (create one at venice.ai/settings/api and add credits). To change the "
+                          "model, set a model override for VEEP (any id from `venice models`)."),
 ]
 
 
@@ -266,6 +274,7 @@ class AgentState:
             "has_tui": bool(self.config.tui_cmd), "conversation_id": self.conversation_id,
             "session_live": bool(self.session and self.session.alive), "logs_prompts": self.config.logs_prompts,
             "tier": self.config.tier, "tier_note": self.config.tier_note,
+            "key_env": self.config.api_key_env, "key_only": self.config.key_only,
         }
 
 
@@ -279,6 +288,8 @@ def clean_output(raw: bytes, prompt: str = "") -> str:
     return s.strip()
 
 
+KEY_PREFIXES = (("sk-or-", "OPENROUTER_API_KEY"), ("sk-ant-", "ANTHROPIC_API_KEY"), ("gsk_", "GROQ_API_KEY"),
+                ("xai-", "XAI_API_KEY"))
 LOGIN_FLOW = re.compile(r"starting login flow|to log in, visit|/device\?user_code=", re.I)
 
 
@@ -505,6 +516,28 @@ class AgentManager:
             ENV_FILE.write_text(old.read_text())
             old.unlink()
         if ENV_FILE.exists(): ENV_FILE.chmod(0o600)
+        self._adopt_cli_keys()
+
+    def _adopt_cli_keys(self):
+        """One place for API keys: move keys that a CLI saved in its own file (Venice's `config init`, Vibe's setup)
+        into ~/.config/goober/.env. The CLIs read them from the environment, which every turn gets from that file."""
+        have = self.read_env_file()
+        for rel, env, kind in ((".venice/config.json", "VENICE_API_KEY", "json:api_key"), (".vibe/.env", "MISTRAL_API_KEY", "env")):
+            f = Path.home() / rel
+            try:
+                if not f.is_file(): continue
+                if kind.startswith("json:"):
+                    d = json.loads(f.read_text()); val = d.pop(kind[5:], "")
+                    rest = json.dumps(d, indent=2) + "\n"
+                else:
+                    lines = f.read_text().splitlines()
+                    val = next((ln.split("=", 1)[1].strip().strip('"\'') for ln in lines if ln.startswith(env + "=")), "")
+                    rest = "".join(ln + "\n" for ln in lines if not ln.startswith(env + "="))
+                if not val: continue
+                if not have.get(env): self.save_env_key(env, val, reverify=False)
+                f.write_text(rest)
+            except (OSError, ValueError) as e:
+                print(f"adopt {rel}: {e}")
 
     def read_env_file(self) -> Dict[str, str]:
         env: Dict[str, str] = {}
@@ -528,7 +561,7 @@ class AgentManager:
         """Key names with masked values (never return secrets to the UI)."""
         return {k: (v[:6] + "…" + v[-4:] if len(v) > 14 else "set") for k, v in self.read_env_file().items()}
 
-    def save_env_key(self, key: str, val: str):
+    def save_env_key(self, key: str, val: str, reverify: bool = True):
         key, val = key.strip().upper(), val.strip()
         if not ENV_KEY_RE.match(key): raise ValueError(f"Bad env key: {key}")
         if "\n" in val or "\r" in val: raise ValueError("Value must be a single line")
@@ -537,10 +570,12 @@ class AgentManager:
         if val: lines.append(f"{key}={val}")
         ENV_FILE.write_text("\n".join(lines) + "\n")
         ENV_FILE.chmod(0o600)
+        if not reverify: return          # at startup: nothing to re-check yet
         prefix = {"OPENROUTER_API_KEY": "openrouter/", "GROQ_API_KEY": "groq/"}.get(key)
         affected = [a.config.name for a in self.agents.values() if prefix and self.model_for(a).startswith(prefix)]
         if prefix: asyncio.create_task(self.refresh_models(force=True))  # new provider -> new models in the list
         if key.endswith("_MODEL") and self.get(key[:-6]): affected = [key[:-6]]
+        affected += [a.config.name for a in self.agents.values() if a.config.api_key_env == key and a.config.name not in affected]
         async def _reverify():
             await self.refresh_models(force=True)  # new provider keys change `opencode models`
             await asyncio.gather(*[self.verify(n) for n in affected], return_exceptions=True)
@@ -599,11 +634,7 @@ class AgentManager:
         return self.installed(a) and self.has_required_env(a)
 
     def has_required_env(self, a: AgentState) -> bool:
-        if not a.config.requires_env or self.read_env_file().get(a.config.requires_env): return True
-        path, field_ = a.config.key_file
-        if not path: return False
-        try: return bool(json.loads((Path.home() / path).read_text()).get(field_))
-        except (OSError, ValueError, AttributeError): return False
+        return not a.config.requires_env or bool(self.read_env_file().get(a.config.requires_env))
 
     def all_states(self) -> List[dict]:
         for a in self.agents.values(): a.is_available()
@@ -732,13 +763,25 @@ class AgentManager:
         if a: a.note(msg, "33")
         return msg
 
+    def save_agent_key(self, name: str, key: str) -> str:
+        """The one way to enter an API key: in a Goober's Auth panel. Saved to ~/.config/goober/.env (VM only) under
+        the Goober's own key name, unless the key's prefix says it belongs to another provider (gsk_ → GROQ_API_KEY).
+        Empty = remove. Every Goober using that key is re-checked."""
+        a = self.get(name)
+        if not a: raise KeyError(name)
+        t = key.strip()
+        env = next((k for p, k in KEY_PREFIXES if t.startswith(p)), "") or a.config.api_key_env
+        if not env: raise ValueError(f"{a.config.name} doesn't use an API key: click Auth to sign in with its CLI.")
+        if t and (len(t) < 16 or re.search(r"\s", t)): raise ValueError("That doesn't look like an API key.")
+        self.save_env_key(env, t)
+        return env
+
     async def submit_input(self, name: str, text: str) -> str:
         """Smart paste box: API keys go to .env, localhost callbacks get relayed, anything else is typed + Enter."""
         a = self.get(name)
         if not a: raise KeyError(name)
         t = text.strip()
-        for prefix, key in (("sk-or-", "OPENROUTER_API_KEY"), ("sk-ant-", "ANTHROPIC_API_KEY"), ("gsk_", "GROQ_API_KEY"),
-                            ("xai-", "XAI_API_KEY")):
+        for prefix, key in KEY_PREFIXES:
             if t.startswith(prefix):
                 self.save_env_key(key, t); return f"Saved {key}"
         if re.match(r"^http://(localhost|127\.0\.0\.1)(:\d+)?/", t):
@@ -767,7 +810,9 @@ class AgentManager:
         elif mode == "tui":
             cmd = [x.replace("{model}", self.model_for(a)) for x in a.config.tui_cmd]
             cmd += [a.config.resume_flag, a.conversation_id] if a.conversation_id else []
-        else: cmd = a.config.auth_cmd
+        else:
+            cmd = a.config.auth_cmd
+            if not cmd: raise ValueError(f"{a.config.name} signs in with an API key: paste it in its Auth panel.")
         a.status, a.interactive = "INTERACTIVE", True
         a.last_code, a._answered, a._answer_tail = "", set(), ""
         a.note(f"=== [INTERACTIVE {mode.upper()}: {' '.join(cmd)}] ===")

@@ -104,7 +104,7 @@ ID to everyone in it.
 
 | What | Becomes | How it's found |
 |---|---|---|
-| Every value in your keys panel | `‹SECRET_1›` | exact match |
+| Every saved API key | `‹SECRET_1›` | exact match |
 | API keys and tokens of well-known formats (OpenAI, Anthropic, GitHub, AWS, Google, Slack, xAI, Groq, Hugging Face, npm, Atlassian, JWTs, private keys…) | `‹SECRET_2›` | patterns |
 | Values of settings named like a secret (`API_KEY=`, `password:`, `token = "…"`) | `‹SECRET_3›` | patterns |
 | Passwords in URLs (`postgres://user:pass@host`) | `‹SECRET_4›` | patterns |
@@ -116,7 +116,7 @@ puts the real values back in, so the files you apply are complete. The request s
 ("Replaced before sending: 1 secret, 1 email").
 
 **Before anything goes out to a friend** (conversation messages, help results), your swarm also checks it against
-its own logins: the keys panel, each CLI's login file, your GitHub token and the swarm's own key. A plain copy is
+its own logins: your saved API keys, each CLI's login file, your GitHub token and the swarm's own key. A plain copy is
 replaced by `‹withheld›`; a disguised one (spaced out, reversed, base64, hex, or a piece of 14+ characters) stops
 the whole message, and you're told. So even a request written to trick a Goober into printing a key gets nothing.
 

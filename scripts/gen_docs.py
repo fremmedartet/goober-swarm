@@ -11,7 +11,7 @@ Reference sections are extracted from the source, so they can't drift from it:
   {{tags}}          UCP-1 tags (protocol.TAG_LINES)      {{limits}}        protocol/agents constants
   {{vm_commands}}   ./vm.sh usage                         {{ports}}         QEMU port forwards in vm.sh
   {{build_steps}}   provision.sh steps                    {{lead_order}}    protocol.LEAD_ORDER
-  {{env_keys}}      key prefixes + keys panel             {{chat_topics}}   protocol.CHAT_TOPICS
+  {{env_keys}}      API keys per Goober + prefixes               {{chat_topics}}   protocol.CHAT_TOPICS
 
 Usage: python3 scripts/gen_docs.py          (write the site's docs/docs/ and gallery)
        python3 scripts/gen_docs.py --check  (exit 1 if they are out of date)
@@ -287,16 +287,18 @@ def gen_build_steps() -> str:
 
 
 def gen_env_keys() -> str:
-    src = (ORCH / "agents.py").read_text()
-    prefixes = re.findall(r'\("([\w-]+)", "([A-Z_]+)"\)', src.split("def submit_input", 1)[1].split("def ", 1)[0])
-    panel = re.findall(r"<option>([A-Z_]+)</option>", (ORCH / "static" / "index.html").read_text())
-    used = {c.requires_env: c.name for c in agents.ROSTER if c.requires_env}
+    """Every API key a Goober can use (entered in its Auth panel), from the roster and agents.KEY_PREFIXES."""
+    prefixes = dict((k, p) for p, k in agents.KEY_PREFIXES)
+    users: dict = {}
+    for c in agents.ROSTER:
+        if c.api_key_env: users.setdefault(c.api_key_env, []).append(c)
     rows = []
-    for k in dict.fromkeys(panel + [k for _, k in prefixes]):
-        pre = next((p for p, kk in prefixes if kk == k), "")
-        rows.append(f"<tr><td><code>{k}</code></td><td>{f'<code>{pre}…</code>' if pre else ''}</td>"
-                    f"<td>{'required by ' + ', '.join(n for e, n in used.items() if e == k) if k in used else 'optional'}</td></tr>")
-    return ("<div class='tw'><table><thead><tr><th>Key</th><th>Auto-detected prefix</th><th>Used by</th></tr></thead>"
+    for k in dict.fromkeys(list(users) + list(prefixes)):
+        cs = users.get(k, [])
+        who = ", ".join(c.name + ("" if c.requires_env == k or c.key_only else " (instead of its login)") for c in cs)
+        rows.append(f"<tr><td><code>{k}</code></td><td>{f'<code>{prefixes[k]}…</code>' if k in prefixes else ''}</td>"
+                    f"<td>{who or 'OpenCode models whose id starts with groq/'}</td></tr>")
+    return ("<div class='tw'><table><thead><tr><th>Key</th><th>Recognised prefix</th><th>Used by</th></tr></thead>"
             "<tbody>" + "".join(rows) + "</tbody></table></div>")
 
 
