@@ -107,7 +107,10 @@ def ensure_slim_agent():
                           "follow each message's instructions and answer with its commands. Be brief."}
         # OpenCode Zen's free models hang when the agent's tool list is changed at all: keep the tools, deny their use
         goober = {"description": "A Goober in Goober Swarm (works through the swarm's @ tags)", "mode": "primary",
-                  "permission": {"edit": "deny", "bash": "deny", "webfetch": "deny", "external_directory": "deny"},
+                  # deny (the model is told no) rather than ask: an ask in a headless run is auto-rejected and ends
+                  # the turn with an error; doom_loop asks when a model retries a refused tool
+                  "permission": {"edit": "deny", "bash": "deny", "webfetch": "deny", "external_directory": "deny",
+                                 "doom_loop": "deny"},
                   "prompt": want["prompt"]}
         if (cfg.get("agent") or {}).get(SLIM_AGENT) == want and cfg["agent"].get(GOOBER_AGENT) == goober: return
         cfg.setdefault("agent", {})[SLIM_AGENT] = want

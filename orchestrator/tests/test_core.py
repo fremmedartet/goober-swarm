@@ -53,6 +53,13 @@ class Tags(unittest.TestCase):
         self.assertEqual(P.run_body(reply, c.end(), c.group(2)), "ls\nwc -l x")
         self.assertEqual(P.run_body("@RUN:ls\nmore", 7, "ls"), "ls")
 
+    def test_split_files_must_look_like_paths(self):
+        self.assertEqual(P.split_brief("Add tests|orchestrator/tests/test_x.py, orchestrator/x.py"),
+                         ("Add tests", "orchestrator/tests/test_x.py, orchestrator/x.py"))
+        self.assertEqual(P.split_brief("codex support|Inspect codex --help and change agents.py"),
+                         ("codex support|Inspect codex --help and change agents.py", ""))
+        self.assertEqual(P.split_brief("Just a brief"), ("Just a brief", ""))
+
     def test_edit_tag_parses(self):
         reply = f"@EDIT:s.py\n{FENCE}python\n<<<<<<< SEARCH\na = 1\n=======\na = 10\n>>>>>>> REPLACE\n{FENCE}\n@DONE:ok"
         edits = [(m.group(1), len(P.parse_hunks(m.group(2)))) for m in P.EDIT_RE.finditer(reply)]

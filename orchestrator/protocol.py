@@ -27,7 +27,7 @@ from scrub import SECRET_FILES, Guard, secrets_in_file
 
 BT3 = chr(96) * 3
 WRITE_RE = re.compile(r"^@WRITE:[ \t]*([^\n]+?)[ \t]*\n" + BT3 + r"[^\n]*\n([\s\S]*?)\n?" + BT3 + r"[ \t]*$", re.MULTILINE)
-CMD_RE = re.compile(r"^@(TO|SPLIT|READ|RUN|SHOT|SHOW|FETCH|SEARCH|DIFF|SERVE|ASK|GIT|DONE|BLOCKED):[ \t]*(.*)$", re.MULTILINE)
+CMD_RE = re.compile(r"^@(TO|SPLIT|CANCEL|READ|RUN|SHOT|SHOW|FETCH|SEARCH|DIFF|SERVE|ASK|GIT|DONE|BLOCKED):[ \t]*(.*)$", re.MULTILINE)
 # Some models leak their own tool-call markup after a tag ("@RUN:ls</arg_value:…></tool_call:…>"): cut it off.
 MARKUP_RE = re.compile(r"\s*</?\s*[｜|]\s*DSML\s*[｜|].*$|\s*</?(?:arg_value|arg_key|tool_call|tool_calls|tool_use|function_call|function_calls|parameter|invoke)\b[^>]*>.*$", re.S)
 LEAK_RE = re.compile(r"</?[a-z_]+:[0-9a-f]{6,}>|</?\s*[｜|]\s*DSML\s*[｜|][^>\n]*>")   # DeepSeek: </｜DSML｜ parameter>   # the same, anywhere: tags with an id suffix never occur in real files
@@ -112,6 +112,7 @@ TAG_LINES = [
     ("all", "  @FETCH:url            a web page (docs, references), rendered in a real browser, as markdown"),
     ("all", "  @ASK:question         ask the user something only they can answer; wait for the reply"),
     ("lead", "  @SPLIT:brief|files    one sizeable independent part; the orchestrator picks who does it (parallel)"),
+    ("lead", "  @CANCEL:s4,s5         stop parts you no longer need (e.g. before splitting the same work again)"),
     ("lead", "  @TO:NAME|brief        give a part to one specific teammate"),
     ("all", "  @GIT:STATUS  or  @GIT:COMMIT:message  (commit + push)  or  @GIT:CLONE:owner/repo [branch]  (clone a repo\n"
             "    and work in it; the user may have to approve)  or  @GIT:REPOS  (repos in the workspace)  or\n"
@@ -214,6 +215,17 @@ def run_body(reply: str, end: int, arg: str) -> str:
     if not arg and (f := re.match(r"\n" + BT3 + r"[^\n]*\n([\s\S]*?)\n" + BT3, rest)):
         return f.group(1)
     return arg
+
+
+def split_brief(arg: str) -> Tuple[str, str]:
+    """@SPLIT:brief|files -> (brief, files). When what follows the last | isn't a list of paths (leads put more
+    instructions there), it's all brief."""
+    brief, sep, files = arg.rpartition("|")
+    files = files.strip()
+    if sep and brief.strip() and files and all(re.fullmatch(r"[\w./*{}-]+", f) and ("/" in f or "." in f)
+                                               for f in re.split(r"[,\s]+", files) if f):
+        return brief.strip(), files
+    return arg.strip(), ""
 
 
 def split_search(arg: str):
@@ -836,7 +848,7 @@ class SwarmOrchestrator:
         if not t["subtasks"]: return "none"
         return "; ".join(f"{s['id']} {s.get('to') or '?'}: {s['status']}" for s in t["subtasks"][-12:])
 
-    ACTION_KINDS = ("READ", "WRITE", "RUN", "SHOT", "SEARCH", "DIFF", "FETCH", "APPROVE", "ASK", "DELEGATE", "SUBTASK", "GIT")
+    ACTION_KINDS = ("READ", "WRITE", "RUN", "SHOT", "SEARCH", "DIFF", "FETCH", "APPROVE", "ASK", "DELEGATE", "SUBTASK", "GIT", "CANCEL")
 
     def _my_actions(self, tid: str, name: str, limit: int = 14) -> str:
         """What this Goober already did in this task. CLIs without a persistent session start every turn from scratch;
@@ -1187,8 +1199,12 @@ class SwarmOrchestrator:
         return sid
 
     def _owner(self, t: dict, path: str, who: str) -> Optional[dict]:
-        """The open part (of someone else) that owns this file, if any: two Goobers must not write one file at once."""
+        """For the lead: the open part that owns this file, if any (the lead wrote a helper's file while the helper was
+        still on it). Helpers aren't stopped: their @EDITs change only their lines and fail safely if those moved."""
+        if who != t.get("lead"): return None
         path = path.strip().lstrip("./")
+        mine = [s for s in self._open_subs(t) if s.get("to") == who and path in (s.get("owns") or [])]
+        if mine: return None   # parts that share a file may each edit it (@EDIT changes only their lines)
         for s in self._open_subs(t):
             if s.get("to") != who and path in (s.get("owns") or []): return s
         return None
@@ -1607,6 +1623,12 @@ class SwarmOrchestrator:
         tid, sender, target, goal = m.tid, m.sender, m.target, m.goal
         task = self.tasks.get(tid)
         if task and task["status"] != "RUNNING": return  # finished/cancelled while queued
+        if task and m.sub and (self._sub(task, m.sub) or {}).get("status") == "cancelled": return   # its part was stopped
+        if task and task.get("kind") in ("work", "demo") and task["lead"] and target != task["lead"]:
+            s = self._sub(task, m.sub) if m.sub else None
+            if s is None or s.get("to") != target:   # meant for the lead (a report, a follow-up), queued before a reroute
+                if s is None or s.get("status") not in OPEN:   # …not a part this Goober is doing: the lead it is
+                    return await self._post(Msg(m.tid, m.sender, task["lead"], m.goal, m.body, m.sub, m.attempts, m.images))
 
         a = self.agents.get(target)
         if not self._usable(a):
@@ -1773,6 +1795,15 @@ class SwarmOrchestrator:
                               "CLONE:owner/repo or REPOS."); continue
                 self.log_msg(target, "ORCHESTRATOR", "GIT", f"{arg} -> {res}", tid)
                 fb.append(res)
+            elif cmd == "CANCEL":
+                if not task or is_helper: fb.append("[ROUTER] Only the lead cancels parts."); continue
+                gone = []
+                for sid in re.findall(r"s\d+", arg):
+                    s = self._sub(task, sid)
+                    if s and s["status"] in OPEN:
+                        self._set_sub(task, sid, "cancelled", f"cancelled by {target}"); gone.append(sid)
+                self.log_msg(target, "ORCHESTRATOR", "CANCEL", ", ".join(gone) or "nothing to cancel", tid)
+                fb.append(f"[CANCEL] Stopped: {', '.join(gone)}." if gone else "[CANCEL] None of those parts is open.")
             elif cmd in ("SPLIT", "TO"):
                 if not task or is_helper:
                     fb.append(f"[ROUTER] Only the lead{' (' + task['lead'] + ')' if task else ''} splits work. "
@@ -1786,10 +1817,12 @@ class SwarmOrchestrator:
                     sid = self._new_sub(task, target, peer, brief)
                     forced[sid] = peer
                 else:
-                    brief, _, files = arg.partition("|")
-                    owns = [f.strip().lstrip("./") for f in re.split(r"[,\s]+", files) if f.strip()]
-                    sid = self._new_sub(task, target, "", brief.strip() + (f"\nFiles you own: {files.strip()}" if files.strip() else ""),
-                                        owns=owns)
+                    if not new_subs and (still := self._open_subs(task)):   # once per reply: what's already running
+                        fb.append("[SPLIT] Still running (if you are replacing any, @CANCEL them): " + "; ".join(
+                            f"{s['id']} ({s.get('to') or 'unassigned'}): {' '.join(s['msg'].split())[:80]}" for s in still[:8]))
+                    brief, files = split_brief(arg)
+                    owns = [f.lstrip("./") for f in re.split(r"[,\s]+", files) if f.strip()]
+                    sid = self._new_sub(task, target, "", brief + (f"\nFiles you own: {files}" if files else ""), owns=owns)
                 new_subs.append(sid)
                 routed = True
             elif cmd == "DONE":
@@ -1892,6 +1925,7 @@ class SwarmOrchestrator:
 
     async def _report(self, task: dict, helper: str, sid: str, kind: str, text: str):
         """A helper finished (or gave up on) its part: mark the subtask and tell the lead."""
+        if (self._sub(task, sid) or {}).get("status") == "cancelled": return   # the lead stopped it: ignore late reports
         self._set_sub(task, sid, "done" if kind == "DONE" else "blocked", text)
         sub = self._sub(task, sid) or {}
         if sub.get("review"):
