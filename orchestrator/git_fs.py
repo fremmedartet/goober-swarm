@@ -71,7 +71,7 @@ class WorkspaceManager:
 
     def _safe_path(self, rel_path: str) -> Path:
         target = (self.active_repo / rel_path.strip().strip("`'\"").lstrip("/")).resolve()
-        if not target.is_relative_to(self.root):
+        if not target.is_relative_to(self.active_repo):
             raise PermissionError(f"Blocked path: {rel_path}")
         if any(part.startswith(self.HIDDEN) for part in target.relative_to(self.root).parts):
             raise PermissionError(f"Blocked path: {rel_path}")
