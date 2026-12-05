@@ -9,7 +9,11 @@ has a status:
 | `PAUSED` | Switched off by you (or by a restart). Nothing runs; messages wait. |
 | `DONE` | The lead finished and reported a summary. |
 | `CANCELLED` | You cancelled it. |
-| `FAILED` / `BLOCKED` / `STALLED` / `MAX_STEPS` | It couldn't finish; the result says why. |
+| `FAILED` / `BLOCKED` | It couldn't finish (for example, no Goober was able to work on it); the result says why. |
+
+There is no turn limit: a task runs until the lead reports it done or you stop it (**Cancel**, **⏸ Off**, or the swarm
+switch). If the lead keeps answering without tags, another Goober takes over as lead; if none is free, the task pauses
+until you resume it. The progress bar shows how many of its parts have finished.
 
 ## Choosing who works {#choosing}
 

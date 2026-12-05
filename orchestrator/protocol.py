@@ -28,7 +28,7 @@ BT3 = chr(96) * 3
 WRITE_RE = re.compile(r"^@WRITE:[ \t]*([^\n]+?)[ \t]*\n" + BT3 + r"[^\n]*\n([\s\S]*?)\n?" + BT3 + r"[ \t]*$", re.MULTILINE)
 CMD_RE = re.compile(r"^@(TO|SPLIT|READ|RUN|SHOT|SHOW|FETCH|SEARCH|DIFF|SERVE|ASK|GIT|DONE|BLOCKED):[ \t]*(.*)$", re.MULTILINE)
 WROTE_RE = re.compile(r"^\[FS OK\] Wrote \d+ bytes to (.+)$")
-MAX_STEPS = 60      # agent turns per work task before we stop it
+# No turn limit: a task runs until it is done or you stop it (Cancel, ⏸ Off, or the swarm switch).
 MAX_NUDGES = 2      # "please answer in UCP-1" retries per task
 FEED_SIZE = 500
 RUN_TIMEOUT = 180   # seconds for one @RUN command
@@ -794,7 +794,6 @@ class SwarmOrchestrator:
         if t["status"] != "RUNNING":
             t["status"], t["finished_at"], t["result"] = "RUNNING", None, ""
             self._nudges.pop(t["id"], None)
-        t["steps"] = min(t["steps"], MAX_STEPS - 15)  # give follow-up work room
         self._save(t)
 
     async def submit_task(self, goal: str, lead: Optional[str] = None, kind: str = "work", **extra) -> str:
@@ -1312,8 +1311,6 @@ class SwarmOrchestrator:
         tid, sender, target, goal = m.tid, m.sender, m.target, m.goal
         task = self.tasks.get(tid)
         if task and task["status"] != "RUNNING": return  # finished/cancelled while queued
-        if task and task["steps"] >= MAX_STEPS:
-            return self._finish(tid, "MAX_STEPS", f"Stopped after {MAX_STEPS} agent turns.")
 
         a = self.agents.get(target)
         if not self._usable(a):
@@ -1500,8 +1497,17 @@ class SwarmOrchestrator:
             elif task:
                 n = self._nudges[tid] = self._nudges.get(tid, 0) + 1
                 self.log_msg(target, "ORCHESTRATOR", "REPLY", reply[:1500], tid)
-                if n > MAX_NUDGES:
-                    self._finish(tid, "STALLED", f"{target} kept answering without UCP-1 tags. Last reply: {reply[:300]}")
+                if n > MAX_NUDGES:   # this Goober can't follow the protocol: another one leads (never give up on the task)
+                    self._nudges.pop(tid, None)
+                    cont = Msg(tid, "ORCHESTRATOR", target, goal,
+                               f"You take over as LEAD from {target}, who stopped answering in UCP-1 tags. Check the current "
+                               f"state (@READ, @DIFF) and continue the goal. Subtasks so far: {self._subs_summary(task)}.")
+                    if not await self._reroute(cont, task, "kept answering without UCP-1 tags"):
+                        task["status"], task["active"] = "PAUSED", []
+                        self._save(task)
+                        self.log_msg("ORCHESTRATOR", "USER", "PAUSED",
+                                     f"Paused: {target} keeps answering without UCP-1 tags and no other Goober is free to lead. "
+                                     "Press ▶ to resume when one is.", tid)
                 else:
                     await self._post(Msg(tid, "ORCHESTRATOR", target, goal,
                                          "Your last reply contained no UCP-1 tags. Continue using ONLY tags at the start "

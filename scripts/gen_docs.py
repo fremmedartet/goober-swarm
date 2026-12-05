@@ -242,8 +242,8 @@ def gen_tags() -> str:
 
 
 def gen_limits() -> str:
-    items = [("Agent turns per work task", protocol.MAX_STEPS, "protocol.MAX_STEPS"),
-             ("Nudges when a lead answers without tags", protocol.MAX_NUDGES, "protocol.MAX_NUDGES"),
+    items = [("Agent turns per work task", "no limit: until done or you stop it", "-"),
+             ("Nudges before another Goober takes over as lead", protocol.MAX_NUDGES, "protocol.MAX_NUDGES"),
              ("Feed messages kept in memory", protocol.FEED_SIZE, "protocol.FEED_SIZE"),
              ("Reroutes per message before giving up", 2, "SwarmOrchestrator._reroute"),
              ("Seconds one @RUN command may take", protocol.RUN_TIMEOUT, "protocol.RUN_TIMEOUT"),

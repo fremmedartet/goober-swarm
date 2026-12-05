@@ -1358,7 +1358,9 @@ const RUN_MODE_LABEL = {off:'⛔ commands off', ask:'✋ ask me', all:'⚠ allow
 function taskCard(t, d, full) {
   const now = Date.now() / 1000;
   const run = t.status === 'RUNNING', chat = t.kind === 'chat', live = run || t.status === 'PAUSED';
-  const pct = t.status === 'DONE' ? 100 : Math.min(100, Math.round(100 * t.steps / d.max_steps));
+  // No turn limit, so progress = parts finished (a running task without parts shows a full, moving bar).
+  const parts = (t.subtasks || []).filter(x => !x.review), fin = parts.filter(x => !['queued', 'running'].includes(x.status)).length;
+  const pct = t.status === 'DONE' ? 100 : parts.length ? Math.round(100 * fin / parts.length) : (run ? 100 : 0);
   const dur = fmtDur(((t.finished_at || now) - (t.created_at || now)));
   const subs = t.subtasks || [], cnt = st => subs.filter(s => s.status === st).length;
   const act = t.active || [], ppl = t.participants || [];

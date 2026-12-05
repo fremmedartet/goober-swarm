@@ -13,7 +13,7 @@ from link import Verse
 from agents import AgentManager
 from db import SwarmDB
 from git_fs import WorkspaceManager
-from protocol import MAX_STEPS, SwarmOrchestrator
+from protocol import SwarmOrchestrator
 
 log = logging.getLogger("goober")
 WS_ROOT = os.environ.get("GOOBER_WS_ROOT", "/home/aiuser/workspace")
@@ -181,7 +181,7 @@ async def api_status():
         a["doing"] = swarm.doing(a["name"])
     return {"active_repo": str(ws_mgr.active_repo), "git_status": ws_mgr.git_status(), "github": gh_state(), "verse": verse.state(), "agents": agents,
             "tasks": list(swarm.tasks.values())[-30:], "feed": [m.to_dict() for m in list(swarm.feed)[-300:]],
-            "max_steps": MAX_STEPS, "enabled": swarm.enabled, "settings": swarm.settings,
+            "enabled": swarm.enabled, "settings": swarm.settings,
             "pending_runs": list(swarm.pending_runs.values()),
             "env": agent_mgr.env_summary()}
 
