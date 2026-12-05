@@ -916,7 +916,8 @@ class SwarmOrchestrator:
                 "do NOT delegate, and do NOT do other parts. Finish with @DONE:what you did (files) and what you found\n"
                 "(it may continue on the following lines: the lead only sees this report), or @BLOCKED:reason.\n"
                 + tags_help("helper")
-                + f"OVERALL GOAL (context only): {m.goal}\nYOUR PART:\n{brief}{latest}")
+                + f"OVERALL GOAL (do only your part, but its rules and limits apply to you too): {m.goal}\n"
+                  f"YOUR PART:\n{brief}{latest}")
 
     # ---------- talents & background upkeep ----------
     async def _probe_one(self, name: str) -> bool:
@@ -1184,6 +1185,13 @@ class SwarmOrchestrator:
         self.log_msg("USER", "ORCHESTRATOR", "SUBTASK", f"retry {sid} (was {prev or '?'})", tid)
         asyncio.create_task(self._assign(tid, [sid], exclude=(prev,) if prev else ()))
         return sid
+
+    def _owner(self, t: dict, path: str, who: str) -> Optional[dict]:
+        """The open part (of someone else) that owns this file, if any: two Goobers must not write one file at once."""
+        path = path.strip().lstrip("./")
+        for s in self._open_subs(t):
+            if s.get("to") != who and path in (s.get("owns") or []): return s
+        return None
 
     def _new_sub(self, t: dict, frm: str, to: str, msg: str, **extra) -> str:
         sid = f"s{len(t['subtasks']) + 1}"
@@ -1650,6 +1658,10 @@ class SwarmOrchestrator:
         reply = LEAK_RE.sub("", reply)
         for w in WRITE_RE.finditer(reply):
             path = MARKUP_RE.sub("", w.group(1)).strip()
+            if task and (busy := self._owner(task, path, target)):
+                res = f"[OWNED] {path} belongs to part {busy['id']} ({busy.get('to') or '?'}), which is still working on it. " \
+                      "Wait for its report (or let it fix things) instead of writing it yourself."
+                self.log_msg(target, "ORCHESTRATOR", "WRITE", res, tid); fb.append(res); continue
             try: res = self.ws.write_file(path, w.group(2) + "\n")
             except Exception as e: res = f"[FS ERROR] {e}"
             self.log_msg(target, "ORCHESTRATOR", "WRITE", res, tid)
@@ -1658,7 +1670,10 @@ class SwarmOrchestrator:
             fb.append(res)
         for e in EDIT_RE.finditer(reply):
             path = MARKUP_RE.sub("", e.group(1)).strip()
-            res = self._edit(path, e.group(2))
+            if task and (busy := self._owner(task, path, target)):
+                res = f"[OWNED] {path} belongs to part {busy['id']} ({busy.get('to') or '?'}), which is still working on it. " \
+                      "Wait for its report instead of editing it yourself."
+            else: res = self._edit(path, e.group(2))
             self.log_msg(target, "ORCHESTRATOR", "WRITE", res, tid)
             if task and res.startswith("[FS OK]") and path not in task.setdefault("files", []): task["files"].append(path)
             fb.append(res)
@@ -1772,10 +1787,19 @@ class SwarmOrchestrator:
                     forced[sid] = peer
                 else:
                     brief, _, files = arg.partition("|")
-                    sid = self._new_sub(task, target, "", brief.strip() + (f"\nFiles you own: {files.strip()}" if files.strip() else ""))
+                    owns = [f.strip().lstrip("./") for f in re.split(r"[,\s]+", files) if f.strip()]
+                    sid = self._new_sub(task, target, "", brief.strip() + (f"\nFiles you own: {files.strip()}" if files.strip() else ""),
+                                        owns=owns)
                 new_subs.append(sid)
                 routed = True
             elif cmd == "DONE":
+                wrote = any(x.startswith(("[FS OK]", "[EDIT ERROR]", "[FS ERROR]")) for x in fb)
+                if is_helper and m.sub and wrote and not any(c.group(1) == "RUN" for c in CMD_RE.finditer(reply)) and \
+                        not (s := self._sub(task, m.sub) or {}).get("done_held"):
+                    s["done_held"] = True   # once: a part with nothing to run (docs) may report on its next turn
+                    fb.append("[DONE HELD] You changed files and ran nothing. Check your work first (@RUN the tests, or "
+                              "at least the file), fix what fails, then @DONE with the result.")
+                    continue
                 if looked and task:   # it asked to read/run things in this same turn: see those first
                     fb.append("[DONE HELD] Your @DONE came in the same turn as @READ/@SEARCH/@RUN, before their results. "
                               "The results are above: use them, finish what's left, then report with @DONE.")
@@ -1797,6 +1821,12 @@ class SwarmOrchestrator:
                 else:
                     self.log_msg(target, sender, "DONE", arg, tid)
             elif cmd == "BLOCKED":
+                acted = [c.group(1) for c in CMD_RE.finditer(reply) if c.group(1) not in ("BLOCKED", "DONE")]
+                if task and (acted or fb):   # it gave up in the same turn it did things: see how they went first
+                    fb.append(f"[BLOCKED HELD] You said you're blocked in the same turn as {', '.join(dict.fromkeys(acted)) or 'your edits'}, "
+                              "before their results. They are above: check them (they may have worked). If you're "
+                              "still blocked, say @BLOCKED again with why.")
+                    continue
                 if is_helper and m.sub:
                     self.log_msg(target, task["lead"], "BLOCKED", arg, tid)
                     await self._report(task, target, m.sub, "BLOCKED", arg)
