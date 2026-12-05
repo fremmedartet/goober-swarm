@@ -27,6 +27,13 @@ from git_fs import WorkspaceManager
 BT3 = chr(96) * 3
 WRITE_RE = re.compile(r"^@WRITE:[ \t]*([^\n]+?)[ \t]*\n" + BT3 + r"[^\n]*\n([\s\S]*?)\n?" + BT3 + r"[ \t]*$", re.MULTILINE)
 CMD_RE = re.compile(r"^@(TO|SPLIT|READ|RUN|SHOT|SHOW|FETCH|SEARCH|DIFF|SERVE|ASK|GIT|DONE|BLOCKED):[ \t]*(.*)$", re.MULTILINE)
+# Some models leak their own tool-call markup after a tag ("@RUN:ls</arg_value:…></tool_call:…>"): cut it off.
+MARKUP_RE = re.compile(r"\s*</?(?:arg_value|arg_key|tool_call|tool_calls|tool_use|function_call|function_calls|parameter|invoke)\b[^>]*>.*$", re.S)
+LEAK_RE = re.compile(r"</?[a-z_]+:[0-9a-f]{6,}>")   # the same, anywhere: tags with an id suffix never occur in real files
+EDIT_RE = re.compile(r"^@EDIT:[ \t]*([^\n]+?)[ \t]*\n" + BT3 + r"[^\n]*\n([\s\S]*?)\n?" + BT3 + r"[ \t]*$", re.MULTILINE)
+HUNK_RE = re.compile(r"<{5,}\s*SEARCH\s*\n([\s\S]*?)\n?={5,}\s*\n([\s\S]*?)\n?>{5,}\s*REPLACE")
+FEEDBACK_MAX = 60000   # characters of tool results in one turn (prompts go on the command line: ~128 KB max)
+LOOK_CMDS = ("READ", "SEARCH", "RUN", "FETCH", "DIFF", "SHOT")
 WROTE_RE = re.compile(r"^\[FS OK\] Wrote \d+ bytes to (.+)$")
 # No turn limit: a task runs until it is done or you stop it (Cancel, ⏸ Off, or the swarm switch).
 MAX_NUDGES = 2      # "please answer in UCP-1" retries per task
@@ -58,14 +65,19 @@ GROUP_CAP = {"opencode": 2, "openrouter": 2}   # max concurrent turns on one sha
 # The lead coordinates; it doesn't read the codebase alone. Over this many files (beyond the task's own changed files),
 # its @READs are refused with a hint to @SPLIT the reading, unless no other Goober is available.
 LEAD_READ_BUDGET = 6
-RUN_READ_RE = re.compile(r"(^|[;&|(]\s*)(cat|nl|head|tail|less|more|bat|awk|sed\s+-n|xxd)\b")
+RUN_READ_RE = re.compile(r"(^|[;&|(]\s*)(cat|nl|head|tail|less|more|bat|awk|sed\s+-n|xxd)\s+[^=\s]")  # `nl=chr(10)` isn't nl
 LEAD_ORDER = ["DERP", "CHONK", "HONK", "GRONK", "SPLAT", "ZONK", "BLORP", "KLONK", "SNOOT",
               "GLORP", "GOOBER", "DOOFUS", "WOBBLE", "SNORT", "WIBBLE", "PLONK", "PICKLE", "SQUONK", "BLOOP", "FIZZ"]  # fallback order
 
 # Example tags are indented on purpose so an echoed prompt can never be parsed as commands.
 TAG_LINES = [
-    ("all", "  @READ:path            file or directory; contents come back next turn"),
-    ("all", "  @WRITE:path           followed by a fenced code block with the FULL file content"),
+    ("all", "  @READ:path            file or directory; contents come back next turn. Big file: @READ:path:200-400\n"
+            "                        (those lines, numbered). Nobody sends you files: read what you need yourself."),
+    ("all", "  @EDIT:path            change part of a file: a fenced block with one or more hunks\n"
+            "                          <<<<<<< SEARCH\n                          exact existing lines\n"
+            "                          =======\n                          new lines\n                          >>>>>>> REPLACE\n"
+            "                        (SEARCH must match exactly once). Prefer it to @WRITE for existing files."),
+    ("all", "  @WRITE:path           followed by a fenced code block with the FULL file content (new or small files)"),
     ("all", "  @RUN:command          run a shell command in the repo (tests, builds); output comes back next turn"),
     ("all", "  @SEARCH:regex|glob    ripgrep the repo (glob optional, e.g. *.py); matching lines come back"),
     ("all", "  @DIFF:path            uncommitted changes (git diff; path optional)"),
@@ -85,6 +97,12 @@ TAG_LINES = [
     ("all", "  @DONE:summary         when your work is complete"),
     ("all", "  @BLOCKED:reason       when you cannot continue"),
 ]
+
+
+def split_range(arg: str):
+    """'path:10-80' / 'path#L10-L80' / 'path 10-80' -> (path, 10, 80); plain path -> (path, 0, 0)."""
+    m = re.match(r"^(.*?)(?:[:#]L?|\s+)(\d+)\s*-\s*L?(\d+)\s*$", arg.strip())
+    return (m.group(1).strip(), int(m.group(2)), int(m.group(3))) if m else (arg.strip(), 0, 0)
 
 
 def tags_help(role: str = "lead") -> str:
@@ -184,8 +202,8 @@ class SwarmOrchestrator:
             if t["status"] == "RUNNING":
                 self._resume.append(t["id"])
                 t["status"], t["active"] = "PAUSED", []
-                for s in t["subtasks"]:
-                    if s["status"] in OPEN: s["status"], s["result"] = "cancelled", "interrupted by restart"
+                for s in t["subtasks"]:   # open parts carry on after the restart (sent again to whoever had them)
+                    if s["status"] in OPEN: s["status"], s["result"], s["resend"] = "queued", "", True
                 self.db.save_task(t)
         self.stats: Dict[str, dict] = db.load_stats()
         self.queues: Dict[str, asyncio.Queue] = {}
@@ -461,10 +479,36 @@ class SwarmOrchestrator:
         a = self.agents.get(name)
         return bool(a and a.config.tier == "paid")
 
+    def _fit(self, fb: List[str]) -> str:
+        """Tool results for one turn, cut to FEEDBACK_MAX so the prompt stays under the command-line limit."""
+        text = "\n\n".join(fb)
+        if len(text) <= FEEDBACK_MAX: return text
+        each = max(1500, FEEDBACK_MAX // max(1, len(fb)))
+        out = [x if len(x) <= each else x[:each] + "\n…[cut: too much in one turn; read less at once, or use line ranges]"
+               for x in fb]
+        return "\n\n".join(out)[:FEEDBACK_MAX]
+
+    def _edit(self, path: str, body: str) -> str:
+        """@EDIT: SEARCH/REPLACE hunks, each SEARCH matching exactly once; all or nothing."""
+        hunks = HUNK_RE.findall(body)
+        if not hunks: return f"[EDIT ERROR] {path}: no <<<<<<< SEARCH / ======= / >>>>>>> REPLACE hunk found."
+        try:
+            f = self.ws._safe_path(path)
+            text = f.read_text(encoding="utf-8")
+        except (OSError, PermissionError) as e: return f"[EDIT ERROR] {path}: {e}"
+        for i, (old, new) in enumerate(hunks, 1):
+            n = text.count(old) if old else 0
+            if n != 1:
+                return (f"[EDIT ERROR] {path}: hunk {i}'s SEARCH matches {n} times (needs exactly 1; copy the lines exactly, "
+                        "with enough context to be unique). Nothing was changed.")
+            text = text.replace(old, new, 1)
+        res = self.ws.write_file(path, text)
+        return f"[FS OK] Edited {path} ({len(hunks)} change{'s' if len(hunks) > 1 else ''})" if res.startswith("[FS OK]") else res
+
     def _lead_may_read(self, task: dict, lead: str, path: str) -> bool:
         """Lead read budget: files the task changed, and files already read, are free; new ones count. Unlimited when
         nobody else could take a reading part."""
-        path = path.strip().lstrip("./")
+        path = split_range(path)[0].strip().lstrip("./")
         read = task.setdefault("lead_reads", [])
         if path in read or path in task.get("files", []): return True
         if len(read) >= LEAD_READ_BUDGET and self._candidates("", exclude=(lead,), n=1): return False
@@ -658,7 +702,9 @@ class SwarmOrchestrator:
         brief = sub["msg"] if sub else m.body
         latest = "" if sub and m.body == sub["msg"] else f"\nLATEST MESSAGE FROM {m.sender}:\n{m.body}"
         return (base + f"You were picked for ONE part of a larger goal led by {task['lead']}; others may be doing other\n"
-                "parts in parallel. Do your part yourself with @READ/@WRITE/@RUN, touch only the files your brief names,\n"
+                "parts in parallel. Do your part yourself with @READ/@EDIT/@WRITE/@RUN, touch only the files your brief names,\n"
+                "read the files yourself (nobody sends them; results come back next turn, so @DONE only after you've\n"
+                "seen them),\n"
                 "do NOT delegate, and do NOT do other parts. Finish with @DONE:what you did (files) and what you found\n"
                 "(it may continue on the following lines: the lead only sees this report), or @BLOCKED:reason.\n"
                 + tags_help("helper")
@@ -733,6 +779,12 @@ class SwarmOrchestrator:
             if t and t["status"] == "PAUSED":
                 self.log_msg("ORCHESTRATOR", "USER", "SYSTEM", "↻ The orchestrator restarted; picking up where we left off.", tid)
                 await self.toggle_task(tid)
+                again = [x for x in t["subtasks"] if x.pop("resend", False) and x["status"] == "queued"]
+                for x in [x for x in again if x.get("to")]:
+                    await self._post(Msg(tid, x["from"] if x["from"] in self.agents.agents else "ORCHESTRATOR", x["to"], t["goal"],
+                                         x["msg"], x["id"]))
+                if rest := [x["id"] for x in again if not x.get("to")]: asyncio.create_task(self._assign(tid, rest))
+                self._save(t)
 
     async def _background(self):
         """Upkeep: health-ping Goobers that aren't READY (hourly), un-bench recovered ones, and probe the talents of
@@ -979,7 +1031,7 @@ class SwarmOrchestrator:
             elif not await self._release(tid):
                 await self._post(Msg(tid, "ORCHESTRATOR", t["lead"], t["goal"],
                                      "Resuming after a pause/restart. Check the current state (@READ) and continue the "
-                                     f"goal. Subtasks so far: {self._subs_summary(t)} (cancelled ones must be redone)."))
+                                     f"goal. Subtasks so far: {self._subs_summary(t)} (open ones carry on by themselves; cancelled ones must be redone)."))
         return t["status"]
 
     async def _release(self, tid: str) -> bool:
@@ -1357,19 +1409,27 @@ class SwarmOrchestrator:
         new_subs: List[str] = []
         forced: Dict[str, str] = {}
         routed = done = waiting = False
+        reply = LEAK_RE.sub("", reply)
         for w in WRITE_RE.finditer(reply):
-            path = w.group(1).strip()
+            path = MARKUP_RE.sub("", w.group(1)).strip()
             try: res = self.ws.write_file(path, w.group(2) + "\n")
             except Exception as e: res = f"[FS ERROR] {e}"
             self.log_msg(target, "ORCHESTRATOR", "WRITE", res, tid)
             if task and (wm := WROTE_RE.match(res)) and wm.group(1) not in task.setdefault("files", []):
                 task["files"].append(wm.group(1))
             fb.append(res)
+        for e in EDIT_RE.finditer(reply):
+            path = MARKUP_RE.sub("", e.group(1)).strip()
+            res = self._edit(path, e.group(2))
+            self.log_msg(target, "ORCHESTRATOR", "WRITE", res, tid)
+            if task and res.startswith("[FS OK]") and path not in task.setdefault("files", []): task["files"].append(path)
+            fb.append(res)
+        looked = any(c.group(1) in LOOK_CMDS for c in CMD_RE.finditer(reply))
         for c in CMD_RE.finditer(reply):
-            cmd, arg = c.group(1), c.group(2).strip()
+            cmd, arg = c.group(1), MARKUP_RE.sub("", c.group(2)).strip()
             if cmd == "DONE":   # the report may run over several lines, up to the next tag
                 nxt = [x.start() for x in (*CMD_RE.finditer(reply, c.end()), *WRITE_RE.finditer(reply, c.end()))]
-                arg = reply[c.start(2):min(nxt) if nxt else len(reply)].strip()[:6000]
+                arg = MARKUP_RE.sub("", reply[c.start(2):min(nxt) if nxt else len(reply)]).strip()[:6000]
             if cmd == "READ":
                 if is_lead and not self._lead_may_read(task, target, arg):
                     fb.append(f"[READ LIMIT] Not read: {arg}. You've read {LEAD_READ_BUDGET} files in this task. Don't read "
@@ -1377,7 +1437,8 @@ class SwarmOrchestrator:
                               "helpers report findings), then combine their reports.")
                     self.log_msg(target, "ORCHESTRATOR", "READ", f"{arg} (refused: lead read budget; split the reading)", tid)
                     continue
-                fb.append(f"FILE {arg}:\n{BT3}\n{self.ws.read_file(arg)}\n{BT3}")
+                path, lo, hi = split_range(arg)
+                fb.append(f"FILE {arg}:\n{BT3}\n{self.ws.read_file(path, lo, hi)}\n{BT3}")
                 self.log_msg(target, "ORCHESTRATOR", "READ", arg, tid)
             elif cmd == "RUN":
                 if is_lead and (over := self._lead_run_reads(task, target, arg)):
@@ -1458,6 +1519,10 @@ class SwarmOrchestrator:
                 new_subs.append(sid)
                 routed = True
             elif cmd == "DONE":
+                if is_helper and m.sub and looked:   # it asked to read/run things in this same turn: see those first
+                    fb.append("[DONE HELD] Your @DONE came in the same turn as @READ/@SEARCH/@RUN, before their results. "
+                              "The results are above: use them, then report with @DONE.")
+                    continue
                 done = True
                 if is_helper and m.sub:
                     self.log_msg(target, task["lead"], "DONE", arg, tid)
@@ -1489,7 +1554,7 @@ class SwarmOrchestrator:
         # Feed tool results back to the same agent. Pure write acks after a split don't need an extra turn.
         needs_turn = any(not x.startswith("[FS OK]") for x in fb)
         if fb and not done and (needs_turn or not (routed or waiting)):
-            await self._post(Msg(tid, "ORCHESTRATOR", target, goal, "\n\n".join(fb), m.sub, images=tuple(shots[-6:])))
+            await self._post(Msg(tid, "ORCHESTRATOR", target, goal, self._fit(fb), m.sub, images=tuple(shots[-6:])))
         elif not (fb or routed or done or waiting):  # free-form answer with no tags
             if is_helper and m.sub:
                 self.log_msg(target, task["lead"], "REPLY", reply[:1500], tid)

@@ -23,7 +23,8 @@ AUTH_PATTERNS = ["not logged in", "please log in", "please login", "login requir
                  "no model configured", "/login", "no longer supported", "upgrade your plan"]
 RATE_PATTERNS = ["rate limit", "rate-limit", "quota exceeded", "429", "too many requests", "resource_exhausted",
                  "tokens per minute", "request too large",   # Groq: over the per-minute token cap: wait, or another Goober
-                 "insufficient usd or diem balance", "insufficient balance", "insufficient credits"]  # paid: out of credit
+                 "insufficient usd or diem balance", "insufficient balance", "insufficient credits",  # paid: out of credit
+                 "quota reached", "usage limit reached", "limit reached"]   # plan quota used up ("resets in 124h")
 CTX_PATTERNS = ["context length", "maximum context", "conversation is too long", "context window"]
 
 
@@ -291,6 +292,15 @@ def clean_output(raw: bytes, prompt: str = "") -> str:
 KEY_PREFIXES = (("sk-or-", "OPENROUTER_API_KEY"), ("sk-ant-", "ANTHROPIC_API_KEY"), ("gsk_", "GROQ_API_KEY"),
                 ("xai-", "XAI_API_KEY"))
 LOGIN_FLOW = re.compile(r"starting login flow|to log in, visit|/device\?user_code=", re.I)
+
+
+def reset_secs(out: str) -> int:
+    """'Resets in 124h19m19s' / 'try again in 3m' / 'retry after 20 minutes' -> seconds (0 if not said)."""
+    m = re.search(r"(?:resets?|try again|retry)(?: again)?(?: in| after)\s+((?:\d+\s*(?:d|h|m|s|days?|hours?|minutes?|mins?|seconds?|secs?)\s*)+)",
+                  out[-2000:], re.I)
+    if not m: return 0
+    unit = {"d": 86400, "h": 3600, "m": 60, "s": 1}
+    return sum(int(n) * unit[u[0].lower()] for n, u in re.findall(r"(\d+)\s*([a-zA-Z]+)", m.group(1)))
 
 
 def classify(code: Optional[int], out: str) -> str:
@@ -910,8 +920,8 @@ class AgentManager:
             a.auth_status, a.status = "READY", "IDLE"
         elif verdict == "AUTH":
             a.auth_status, a.status = "NEEDS_AUTH", "ERROR"
-        elif verdict == "RATE":
-            a.status, a.cooldown_until = "COOLDOWN", time.time() + 900
+        elif verdict == "RATE":   # wait as long as the provider says ("Resets in 124h19m"), else 15 minutes
+            a.status, a.cooldown_until = "COOLDOWN", time.time() + (reset_secs(out) or 900)
         elif verdict == "CONTEXT":
             self.reset_context(name, "Context exhausted; rolled over.")
             a.status = "IDLE"

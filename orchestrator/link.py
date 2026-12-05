@@ -74,6 +74,7 @@ class Verse:
         self._hi_sent: set = set()               # friends we told our post address this session
         self.peers: Dict[str, dict] = {}          # id -> {"online", "path", "rtt_ms", "seen"}
         self._refs: Dict[str, asyncio.Future] = {}
+        self._early: Dict[str, tuple] = {}         # peer -> (when, body): an "accepted" that beat our knock's reply
         self.log = log or (lambda *a: None)
         self.swarm = None                       # set by attach()
         self._replying: set = set()             # rooms where one of our Goobers is writing
@@ -197,8 +198,8 @@ class Verse:
             return {"t": "ok"}
         elif t == "accepted":       # they accepted our knock
             pend = self.s.get("joining", {}).pop(frm, None)
-            if pend is None:
-                asyncio.create_task(self._late_accept(frm, body))   # their auto-accept raced our knock's reply
+            if pend is None:   # it can beat our knock's reply (a swarm that invited us accepts at once): join() applies it
+                self._early[frm] = (time.time(), body)
                 return
             await self._accept(frm, body)
         elif t == "bye" and frm in self.s["friends"]:
@@ -226,12 +227,6 @@ class Verse:
         self._save(); await self._sync_friends()
         self.log(f"🌌 {clean_name(body.get('name'))} accepted: you're connected.")
 
-    async def _late_accept(self, frm: str, body: dict):
-        """Their acceptance arrived while join() was still waiting for the knock's reply (a swarm that invited us
-        accepts at once, so it can beat it). Give the join a moment to record itself, then apply."""
-        await asyncio.sleep(5)
-        if self.s.get("joining", {}).pop(frm, None) is None: return
-        await self._accept(frm, body)
 
     # ---------- shared ----------
     def attach(self, swarm):
@@ -770,18 +765,28 @@ class Verse:
             address, secret = m.groups()       # a CORVAX address: find the swarm behind it (works while it's offline)
             if self.me.get("cx") and address == self.me["cx"]["a"]: raise ValueError("That's your own invite link.")
             r = await self._resolve(address)
-            res = await self.send_full(r["id"], {**knock, "secret": secret}, post={"a": address, "x": r["x"]})
+            self.s.setdefault("joining", {})[r["id"]] = {"at": time.time()}   # before the knock: their reply may be quick
+            self._save(); await self._sync_friends()
+            try: res = await self.send_full(r["id"], {**knock, "secret": secret}, post={"a": address, "x": r["x"]})
+            except Exception:
+                self.s["joining"].pop(r["id"], None); self._save(); await self._sync_friends(); raise
         elif m := re.search(r"(endpoint[a-z2-7]+)\.([\w-]{8,40})\s*$", link):
             ticket, secret = m.groups()
             if self.me["ticket"] and ticket == self.me["ticket"]: raise ValueError("That's your own invite link.")
             res = await self.send_full(ticket, {**knock, "secret": secret})
         else: raise ValueError("That isn't a Gooberverse invite link.")
         reply, peer = res.get("reply") or {}, str(res.get("peer", ""))
-        if reply.get("t") != "ok": raise RuntimeError(reply.get("why") or "They didn't take the request.")
+        if reply.get("t") != "ok":
+            if self.s.get("joining", {}).pop(str(res.get("peer", "")), None) is not None: self._save(); await self._sync_friends()
+            raise RuntimeError(reply.get("why") or "They didn't take the request.")
         if peer in self.s["friends"]: return "You're already connected."
         # Remember who we knocked on, so only their "accepted" is believed (and the daemon lets it through).
         self.s.setdefault("joining", {})[peer] = {"at": time.time()}
         self._save(); await self._sync_friends()
+        at, body = self._early.pop(peer, (0, None))
+        if body is not None and time.time() - at < 120 and self.s["joining"].pop(peer, None) is not None:
+            await self._accept(peer, body)          # their "accepted" came before our knock's reply
+            return f"{clean_name(body.get('name'))} accepted: you're connected."
         if reply.get("posted"):
             return "Their swarm is offline: your request waits in its post box. You're connected once they accept."
         return "Request sent. You're connected as soon as they accept."

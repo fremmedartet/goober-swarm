@@ -22,10 +22,29 @@ def hello(name):
 @DONE:Added hello()
 ```
 
+`@EDIT` changes part of an existing file. Each hunk's SEARCH text must match exactly once; if any hunk doesn't, nothing
+is changed and the Goober is told why:
+
+```text
+@EDIT:src/hello.py
+‍```
+<<<<<<< SEARCH
+    return f"Hello, {name}!"
+=======
+    return f"Hello, {name}! 👋"
+>>>>>>> REPLACE
+‍```
+```
+
+`@READ:path` returns small files whole. A big file comes back as its first lines, numbered, with the line range to ask
+for next; `@READ:path:200-400` returns just those lines.
+
 ## What the orchestrator does {#execution}
 
 - `@READ`, `@SEARCH`, `@DIFF`, `@FETCH`, `@RUN`, `@SHOT` and `@GIT` results, and any write errors, come back to the
-  same Goober on its next turn.
+  same Goober on its next turn. One turn's results are capped at 60,000 characters. A helper's `@DONE` sent in the
+  same turn as its reads is held until it has seen their results.
+- Tool-call markup that some models leak after a tag (`</tool_call:…>` and the like) is removed before anything runs.
 - `@SPLIT` creates a [subtask](concepts.html#subtasks) and the orchestrator [chooses](concepts.html#choosing) who does
   it; `@TO` gives it to one named teammate. Helpers can't use either.
 - `@RUN` and `@SERVE` follow your [run permissions](concepts.html#running). Commands run in the repo inside the VM,

@@ -77,13 +77,27 @@ class WorkspaceManager:
             raise PermissionError(f"Blocked path: {rel_path}")
         return target
 
-    def read_file(self, rel_path: str) -> str:
+    READ_MAX = 24000
+
+    def read_file(self, rel_path: str, lo: int = 0, hi: int = 0) -> str:
+        """A file (or a directory listing). lo-hi: those lines, numbered. A file over READ_MAX characters comes back as
+        its first lines, numbered, with how to read the rest."""
         try: t = self._safe_path(rel_path)
         except PermissionError as e: return f"[FS ERROR] {e}"
         if not t.exists(): return f"[FS ERROR] Not found: {rel_path}"
         if t.is_dir(): return "\n".join(sorted(p.name + ("/" if p.is_dir() else "") for p in t.iterdir()))
-        txt = t.read_text(encoding="utf-8", errors="replace")
-        return txt[:24000] + ("\n...[TRUNCATED]..." if len(txt) > 24000 else "")
+        lines = t.read_text(encoding="utf-8", errors="replace").split("\n")
+        if not lo and sum(len(x) + 1 for x in lines) <= self.READ_MAX: return "\n".join(lines)
+        lo = max(1, lo or 1)
+        hi = min(len(lines), hi or len(lines))
+        out, size, end = [], 0, lo - 1
+        for i in range(lo - 1, hi):
+            row = f"{i + 1:>5}  {lines[i]}"
+            if size + len(row) > self.READ_MAX: break
+            out.append(row); size += len(row) + 1; end = i + 1
+        more = (f"\n[{len(lines)} lines in all; this shows {lo}-{end}. Read more with @READ:{rel_path}:{end + 1}-{min(len(lines), end + 400)}]"
+                if end < len(lines) else f"\n[{len(lines)} lines in all]")
+        return "\n".join(out) + more
 
     def write_file(self, rel_path: str, content: str) -> str:
         t = self._safe_path(rel_path)
@@ -130,14 +144,29 @@ class WorkspaceManager:
             return f"[GIT ERROR] {err[-600:]}"
         self.active_repo = dest; self._remember()
         self._git(["checkout", "-B", "ai-goober-swarm"], cwd=dest)
+        self._identity(dest)
         return (f"[GIT OK] Cloned {name} in {time.time() - t0:.0f}s; it's now the active repo, on branch "
                 "'ai-goober-swarm'. File paths are relative to it.")
+
+    def _identity(self, repo: Path):
+        """Commits need an author: the signed-in GitHub account (its private noreply address), else a neutral one."""
+        if self._git(["config", "user.email"], cwd=repo)[1].strip(): return
+        name, email = "Goober Swarm", "goober-swarm@users.noreply.github.com"
+        try:
+            p = subprocess.run(["gh", "api", "user", "--jq", '"\\(.id) \\(.login)"'], capture_output=True, text=True, timeout=20)
+            if p.returncode == 0 and len(p.stdout.split()) == 2:
+                uid, login = p.stdout.split()
+                name, email = login, f"{uid}+{login}@users.noreply.github.com"
+        except (OSError, subprocess.SubprocessError): pass
+        self._git(["config", "user.name", name], cwd=repo)
+        self._git(["config", "user.email", email], cwd=repo)
 
     def git_status(self) -> str:
         _, out = self._git(["status", "-s"])
         return out or "Clean working tree."
 
     def git_commit_and_push(self, msg: str, branch: str = "") -> str:
+        self._identity(self.active_repo)
         self._git(["add", "-A"])
         _, oc = self._git(["commit", "-m", msg])
         rc, current = self._git(["branch", "--show-current"])
