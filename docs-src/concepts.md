@@ -115,6 +115,11 @@ who gets them.
 | ✋ Ask me | Read-only commands and your allowlist run directly; anything else waits for your **Allow once / Always allow / Deny**. |
 | ⚠ Allow everything | Everything runs (inside the VM, with secrets stripped from its environment). |
 
+Whatever the mode, every result a Goober gets back (command output, files, pages) is checked for your own secrets
+first: saved API keys and the CLIs' logins. A plain copy is replaced by `‹withheld›`; one in disguise (reversed,
+base64, in pieces) withholds the whole result. So even a Goober that runs `cat` on a key file can't send your keys
+to its model provider. The check covers the usual shapes, not every possible encoding.
+
 **Always allow** adds a pattern to the allowlist, like `pytest*` or `npm test`. A wildcard pattern never matches a
 command that chains others (`;`, `&&`, `|`, `$(...)`...), so `pytest*` can't be abused as `pytest; curl ...`.
 Waiting for you doesn't block the rest of the swarm.
@@ -127,9 +132,13 @@ in the repo, nothing is redirected or substituted, and nothing reaches the swarm
 
 ## Rerouting {#rerouting}
 
-If a Goober is signed out, rate-limited, or returns an error, its message is handed to another ready Goober
-(at most twice per message). A rate-limited Goober cools down for 15 minutes, or until the provider says its quota
-resets ("Resets in 124h").
+If a Goober is signed out, rate-limited, times out or returns an error, its message is handed to another ready
+Goober, never to one that already failed the same task in the last half hour (up to 6 hand-offs per message). If
+nobody can take the lead's message, the task **pauses** instead of failing; press ▶ to carry on. A Goober that keeps
+answering without tags is replaced and starts a fresh conversation next time.
+
+A rate-limited Goober cools down for 15 minutes, or until the provider says its quota resets ("Resets in 124h").
+Cooldowns survive restarts.
 
 ## Swarm on/off {#swarm-switch}
 

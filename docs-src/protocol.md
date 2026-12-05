@@ -36,6 +36,9 @@ is changed and the Goober is told why:
 ‍```
 ```
 
+`@RUN` takes more than one line as a heredoc (`@RUN:python3 - <<'PY'`, the script, then `PY`) or as `@RUN:` followed
+by a fenced block.
+
 `@READ:path` returns small files whole. A big file comes back as its first lines, numbered, with the line range to ask
 for next; `@READ:path:200-400` returns just those lines.
 
