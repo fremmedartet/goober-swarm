@@ -651,7 +651,13 @@ class SwarmOrchestrator:
     def _prescore(self, name: str, text: str) -> float:
         paid = self.settings["paid"] == "last" and self._paid(name)   # spend subscriptions only when needed
         return (0.45 * self._talent_match(name, text) + 0.35 * self._reliability(name)
-                + 0.2 * (0 if self._busy(name) else 1) - (0.3 if self._group_full(name) else 0) - (1.0 if paid else 0))
+                + 0.2 / (1 + self._load(name)) - (0.3 if self._group_full(name) else 0) - (1.0 if paid else 0))
+
+    def _load(self, name: str) -> int:
+        """How much this Goober has on its plate: its open parts in live tasks, plus a turn running now."""
+        return (sum(1 for t in self.tasks.values() if t.get("status") in ("RUNNING", "PAUSED")
+                    for s in t.get("subtasks", []) if s["status"] in OPEN and s.get("to") == name)
+                + (1 if self._busy(name) else 0))
 
     def _paid(self, name: str) -> bool:
         a = self.agents.get(name)
@@ -786,7 +792,7 @@ class SwarmOrchestrator:
         """Pick a Goober per part: shortlist by talents/track record/load, then (full mode) one parallel bid round."""
         text = " ".join(t for _, t in parts)
         exclude = tuple(exclude) + self._not_for(self.tasks.get(tid))
-        cands = self._candidates(text, exclude, n=min(8, max(4, 2 * len(parts))))
+        cands = self._candidates(text, exclude, n=min(16, max(4, 2 * len(parts))))
         if not cands:
             alt = self.pick_lead(exclude=tuple(exclude))
             return {pid: alt for pid, _ in parts} if alt else {}
@@ -809,9 +815,12 @@ class SwarmOrchestrator:
         for (c, pid), sc in sorted(totals.items(), key=lambda kv: kv[1], reverse=True):  # greedy, one part each first
             if pid in assign or (c in used and len(used) < len(cands)): continue
             assign[pid] = c; used.add(c)
-        for pid, _ in parts:  # more parts than candidates: reuse the best
+        load = {c: self._load(c) for c in cands}
+        for c in assign.values(): load[c] += 1
+        for pid, _ in parts:  # more parts than candidates: spread them, least loaded first (one Goober got 15 at once)
             if pid not in assign:
-                assign[pid] = max(cands, key=lambda c: totals[(c, pid)])
+                assign[pid] = min(cands, key=lambda c: (load[c], -totals[(c, pid)]))
+                load[assign[pid]] += 1
         # Explain the decision in the task's thread
         lines = []
         for pid, _ in parts:
