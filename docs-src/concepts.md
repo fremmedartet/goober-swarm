@@ -112,17 +112,24 @@ who gets them.
 | Mode | What happens |
 |---|---|
 | ⛔ Off | Goobers can't run commands; they're told to do without. |
-| ✋ Ask me | Commands on your allowlist run directly; anything else waits for your **Allow once / Always allow / Deny**. |
+| ✋ Ask me | Read-only commands and your allowlist run directly; anything else waits for your **Allow once / Always allow / Deny**. |
 | ⚠ Allow everything | Everything runs (inside the VM, with secrets stripped from its environment). |
 
 **Always allow** adds a pattern to the allowlist, like `pytest*` or `npm test`. A wildcard pattern never matches a
 command that chains others (`;`, `&&`, `|`, `$(...)`...), so `pytest*` can't be abused as `pytest; curl ...`.
 Waiting for you doesn't block the rest of the swarm.
 
+In *Ask me*, **read-only commands never ask**: `git status/log/diff/show/branch/blame`, `ls`, `wc`, `grep`, `rg`,
+`find` (without `-exec`/`-delete`), `cat`/`head`/`tail`/`nl`, `sed -n '10,40p'`, `sort`, `uniq`, `diff`, `jq`, and
+syntax checks (`python3 -m py_compile`, `node --check`), chained with `&&`, `;` or `|`. They only count if every path stays
+in the repo, nothing is redirected or substituted, and nothing reaches the swarm's hidden files (`.env`, the database,
+`.goober/`). Anything else (installing, running tests or code, the network, writing) still asks.
+
 ## Rerouting {#rerouting}
 
 If a Goober is signed out, rate-limited, or returns an error, its message is handed to another ready Goober
-(at most twice per message). A rate-limited Goober cools down for 15 minutes.
+(at most twice per message). A rate-limited Goober cools down for 15 minutes, or until the provider says its quota
+resets ("Resets in 124h").
 
 ## Swarm on/off {#swarm-switch}
 
@@ -138,8 +145,8 @@ task for good.
 ## Restarts {#restarts}
 
 If the orchestrator restarts (an edit to its code, a VM reboot), running tasks **carry on by themselves**: a line in
-the chat says so, conversations continue, and the lead is asked to check the current state and redo what was
-mid-flight. Tasks you had switched off stay off.
+the chat says so, conversations continue, parts a helper was working on are sent to it again, and the lead is asked
+to check the current state. Tasks you had switched off stay off.
 
 ## Follow-ups {#followups}
 

@@ -93,10 +93,86 @@ TAG_LINES = [
     ("lead", "  @SPLIT:brief|files    one sizeable independent part; the orchestrator picks who does it (parallel)"),
     ("lead", "  @TO:NAME|brief        give a part to one specific teammate"),
     ("all", "  @GIT:STATUS  or  @GIT:COMMIT:message  (commit + push)  or  @GIT:CLONE:owner/repo [branch]  (clone a repo\n"
-            "    and work in it; the user may have to approve)  or  @GIT:REPOS  (repos in the workspace)"),
+            "    and work in it; the user may have to approve)  or  @GIT:REPOS  (repos in the workspace)  or\n"
+            "    @GIT:SYNC  (rebase this branch onto upstream (a fork's original repo) and push)  or\n"
+            "    @GIT:PR:title|description  (open a pull request from this branch; the user may have to approve)"),
     ("all", "  @DONE:summary         when your work is complete"),
     ("all", "  @BLOCKED:reason       when you cannot continue"),
 ]
+
+
+# Read-only commands that run without asking (run mode "ask"): they can't change files, run code, use the network or
+# read outside the repo. Each part of a chain (&&, ||, ;, |) must qualify; no substitution or redirection at all.
+SAFE_PROGS = {"ls", "pwd", "wc", "grep", "egrep", "rg", "cat", "head", "tail", "nl", "sort", "uniq", "cut", "tr", "jq",
+              "diff", "file", "stat", "du", "tree", "which", "echo", "printf", "true", "basename", "dirname", "find", "sed",
+              "git", "python3", "python", "node", "column", "fold", "comm", "md5sum", "sha256sum"}
+GIT_SAFE = {"status", "log", "diff", "show", "branch", "rev-parse", "ls-files", "blame", "grep", "describe", "shortlog",
+            "remote", "tag", "rev-list", "cat-file", "ls-tree", "merge-base"}
+
+
+HIDDEN_NAMES = (".goober_swarm.db", ".env", ".goober")      # as git_fs.WorkspaceManager.HIDDEN: never readable
+HIDDEN_ARG = re.compile(r"(^|[/:=])(\.env|\.goober)|(^|[/:=])\.[^/]*[*?\[]")   # …or reachable by a dotfile glob
+
+
+def hidden_under(repo, targets) -> bool:
+    """Does a recursive read of these targets reach a hidden file?"""
+    root = Path(repo).resolve()
+    for t in targets:
+        base = (root / t)
+        if not base.exists(): continue
+        if base.is_file(): base = base.parent
+        for d, dirs, files in os.walk(base):
+            dirs[:] = [x for x in dirs if x not in (".git", "node_modules", "__pycache__", ".venv")]
+            if any(n.startswith(HIDDEN_NAMES) for n in dirs + files): return True
+    return False
+
+
+def safe_readonly(cmd: str, repo) -> bool:
+    import shlex
+    if not cmd.strip() or re.search(r"[`$<>(){}\n\\]|\bsudo\b", cmd): return False
+    for seg in re.split(r"\s*(?:&&|\|\||;|\|)\s*", cmd.strip()):
+        try: toks = shlex.split(seg)
+        except ValueError: return False
+        if not toks or toks[0] not in SAFE_PROGS: return False
+        prog, args = toks[0], toks[1:]
+        for a in args:   # every path stays inside the repo (no /abs, ~, .., or symlinks pointing out), off hidden files
+            if a.startswith(("/", "~")) or ".." in a.split("/"): return False
+            if HIDDEN_ARG.search(a): return False
+            if not a.startswith("-"):
+                try:
+                    q = (Path(repo) / a)
+                    if q.exists() and not q.resolve().is_relative_to(Path(repo).resolve()): return False
+                except (OSError, ValueError): return False
+        opts = [a for a in args if a.startswith("-")]
+        if prog == "git":
+            if not args or args[0] not in GIT_SAFE: return False
+            if any(a.startswith(("-c", "--output", "--ext-diff", "--no-index", "--exec", "--upload", "--receive", "-o"))
+                   for a in args[1:]): return False
+            if args[0] == "branch":   # listing only: `git branch name`, -d, -m … change branches
+                flags = {x for x in args[1:] if x.startswith("-")}
+                if flags - {"-a", "-v", "-vv", "-r", "--all", "--list", "--show-current", "--contains", "--merged", "--no-merged"}:
+                    return False
+                if len(flags) < len(args) - 1 and not flags & {"--list", "--contains", "--merged", "--no-merged"}: return False
+            if args[0] == "remote" and len(args) > 1 and args[1] not in ("-v", "show", "get-url"): return False
+            if args[0] == "tag" and len(args) > 1 and not set(args[1:]) & {"-l", "--list"}: return False
+        elif prog == "sed":   # only printing line ranges or simple matches: sed -n '10,40p'
+            scripts = [a for a in args if not a.startswith("-")]
+            if opts != ["-n"] or not scripts or not re.fullmatch(r"(\d+(,\d+)?|/[^/]*/)p", scripts[0]): return False
+        elif prog in ("python3", "python"):
+            if args[:2] != ["-m", "py_compile"]: return False
+        elif prog == "node":
+            if not args or args[0] not in ("--check", "-c"): return False
+        elif prog == "find":
+            if any(a in ("-exec", "-execdir", "-delete", "-ok", "-okdir") or a.startswith("-fprint") or a == "-fls" for a in args):
+                return False
+        elif prog == "rg":   # rg skips dotfiles and ignored files unless told not to
+            if any(a.startswith(("--pre", "--hidden", "--no-ignore", "-u", "-.", "--follow", "-L")) for a in args): return False
+        if prog in ("grep", "egrep") and any(re.fullmatch(r"-\w*[rR]\w*|--recursive|--dereference-recursive|-d|--directories.*", a)
+                                            for a in args):
+            if hidden_under(repo, [a for a in args if not a.startswith("-")][1:] or ["."]): return False
+        elif prog in ("sort", "tree"):
+            if any(a.startswith(("-o", "--output")) for a in args): return False
+    return True
 
 
 def split_range(arg: str):
@@ -251,8 +327,10 @@ class SwarmOrchestrator:
 
     # ---------- @RUN permissions ----------
     def run_allowed(self, cmd: str) -> bool:
-        """Allowlisted? Exact match always counts; a wildcard pattern never matches commands with shell chaining."""
+        """Allowlisted? Exact match always counts; a wildcard pattern never matches commands with shell chaining.
+        Read-only commands that stay inside the repo (git status/log/diff, grep, wc, …) always run without asking."""
         cmd = cmd.strip()
+        if safe_readonly(cmd, self.ws.active_repo): return True
         for pat in self.settings["run_allow"]:
             if cmd == pat: return True
             if any(ch in pat for ch in "*?[") and not SHELL_META.search(cmd) and fnmatch.fnmatchcase(cmd, pat):
@@ -270,6 +348,9 @@ class SwarmOrchestrator:
             self.log_msg("USER", r["agent"], "RUN", f"✓ allowed: {r['cmd']}", r["tid"])
             if r.get("clone"):
                 res = await asyncio.to_thread(self.ws.clone_repo, *r["clone"])
+                self.log_msg(r["agent"], "ORCHESTRATOR", "GIT", res[:1500], r["tid"])
+            elif r.get("pr"):
+                res = await asyncio.to_thread(self.ws.open_pr, *r["pr"])
                 self.log_msg(r["agent"], "ORCHESTRATOR", "GIT", res[:1500], r["tid"])
             elif r.get("port"):
                 res = await self._serve(r["tid"], r["agent"], r["cmd"], r["port"])
@@ -297,6 +378,21 @@ class SwarmOrchestrator:
         rid = f"r{int(time.time() * 1000)}{random.randint(10, 99)}"
         self.pending_runs[rid] = {"id": rid, "tid": tid, "agent": agent, "cmd": cmd, "sub": sub, "ts": time.time(),
                                   "port": port}
+        self.log_msg(agent, "USER", "APPROVE", f"{rid}|{cmd}", tid)
+        return None
+
+    async def _request_pr(self, tid: str, agent: str, title: str, body: str, sub: str) -> Optional[str]:
+        """@GIT:PR follows the run mode: it publishes the branch as a pull request on GitHub."""
+        cmd = f"gh pr create: {title}"
+        mode = self.settings["run_mode"]
+        if mode == "off": return f"[GIT DISABLED] Running commands is turned off by the user, pull requests too."
+        if mode == "all" or self.run_allowed(cmd):
+            res = await asyncio.to_thread(self.ws.open_pr, title, body)
+            self.log_msg(agent, "ORCHESTRATOR", "GIT", res[:1500], tid)
+            return res
+        rid = f"r{int(time.time() * 1000)}{random.randint(10, 99)}"
+        self.pending_runs[rid] = {"id": rid, "tid": tid, "agent": agent, "cmd": cmd, "sub": sub, "ts": time.time(),
+                                  "port": 0, "pr": [title, body]}
         self.log_msg(agent, "USER", "APPROVE", f"{rid}|{cmd}", tid)
         return None
 
@@ -1496,9 +1592,20 @@ class SwarmOrchestrator:
                         or "No repos in the workspace yet."
                 elif arg.upper() == "STATUS":
                     res = self.ws.git_status()
+                elif arg.upper() == "SYNC":
+                    res = await asyncio.to_thread(self.ws.sync_upstream)
+                elif sub_cmd.strip().upper() == "PR":
+                    title, _, body = rest.partition("|")
+                    if not title.strip(): fb.append("[GIT ERROR] @GIT:PR:title|description"); continue
+                    res = await self._request_pr(tid, target, title.strip(), body.strip(), m.sub)
+                    if res is None:
+                        fb.append("[GIT] Opening the pull request needs the user's OK; you'll hear back."); waiting = True
+                        continue
+                elif sub_cmd.strip().upper() == "COMMIT":
+                    res = self.ws.git_commit_and_push(rest.strip() or f"Goober Swarm: {goal[:60]}")
                 else:
-                    msg = arg.split(":", 1)[1].strip() if ":" in arg else ""
-                    res = self.ws.git_commit_and_push(msg or f"Goober Swarm: {goal[:60]}")
+                    fb.append(f"[GIT ERROR] Unknown @GIT:{arg[:40]}. Use STATUS, COMMIT:message, SYNC, PR:title|description, "
+                              "CLONE:owner/repo or REPOS."); continue
                 self.log_msg(target, "ORCHESTRATOR", "GIT", f"{arg} -> {res}", tid)
                 fb.append(res)
             elif cmd in ("SPLIT", "TO"):

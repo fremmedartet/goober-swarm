@@ -113,9 +113,82 @@ class WorkspaceManager:
             if len(rel.parts) <= max_depth: lines.append(str(rel) + ("/" if p.is_dir() else ""))
         return "\n".join(lines[:150]) or "(empty workspace)"
 
-    def _git(self, args: list, cwd: Path = None) -> Tuple[int, str]:
-        p = subprocess.run(["git"] + args, cwd=str(cwd or self.active_repo), capture_output=True, text=True)
+    def _git(self, args: list, cwd: Path = None, timeout: int = 300) -> Tuple[int, str]:
+        try: p = subprocess.run(["git"] + args, cwd=str(cwd or self.active_repo), capture_output=True, text=True, timeout=timeout)
+        except subprocess.TimeoutExpired: return 124, f"git {args[0]} took over {timeout}s; gave up."
         return p.returncode, (p.stdout + "\n" + p.stderr).strip()
+
+    def _gh(self, args: list, timeout: int = 60) -> Tuple[int, str]:
+        try: p = subprocess.run(["gh"] + args, cwd=str(self.active_repo), capture_output=True, text=True, timeout=timeout)
+        except (OSError, subprocess.TimeoutExpired) as e: return 1, f"gh: {e}"
+        return p.returncode, (p.stdout + "\n" + p.stderr).strip()
+
+    def _github(self) -> dict:
+        """The active repo on GitHub: its slug, default branch, and the repo it was forked from (if any)."""
+        _, url = self._git(["remote", "get-url", "origin"])
+        m = re.search(r"github\.com[:/]([\w.-]+/[\w.-]+?)(?:\.git)?/?$", url.strip())
+        if not m: raise ValueError("The active repo's origin isn't on GitHub.")
+        slug = m.group(1)
+        rc, out = self._gh(["api", f"repos/{slug}", "--jq",
+                            '[.default_branch, (.parent.full_name // ""), (.parent.default_branch // "")] | @tsv'])
+        if rc != 0: raise ValueError(f"Couldn't ask GitHub about {slug} (is GitHub connected in the swarm?): {out[-300:]}")
+        default, parent, parent_default = (out.strip().split("\t") + ["", ""])[:3]
+        return {"slug": slug, "default": default, "parent": parent, "parent_default": parent_default}
+
+    def _branch(self) -> str:
+        rc, b = self._git(["branch", "--show-current"])
+        if rc != 0 or not b.strip(): raise ValueError("Not on a branch (detached HEAD).")
+        return b.strip()
+
+    def sync_upstream(self) -> str:
+        """@GIT:SYNC: bring the current branch up to date with where it will be merged (the fork's upstream, or the
+        repo's default branch) by rebasing onto it, then push. Never force-pushes a default branch."""
+        try: gh, branch = self._github(), self._branch()
+        except ValueError as e: return f"[GIT ERROR] {e}"
+        if self._git(["status", "--porcelain"])[1].strip():
+            return "[GIT ERROR] There are uncommitted changes: @GIT:COMMIT:message first, then @GIT:SYNC."
+        if gh["parent"]:
+            want = f"https://github.com/{gh['parent']}.git"
+            if self._git(["remote", "get-url", "upstream"])[0] != 0: self._git(["remote", "add", "upstream", want])
+            else: self._git(["remote", "set-url", "upstream", want])
+            remote, base = "upstream", gh["parent_default"]
+        else:
+            remote, base = "origin", gh["default"]
+        rc, out = self._git(["fetch", remote, base], timeout=180)
+        if rc != 0: return f"[GIT ERROR] fetch {remote}/{base}: {out[-400:]}"
+        _, behind = self._git(["rev-list", "--count", f"HEAD..{remote}/{base}"])
+        if behind.strip() == "0": return f"[GIT OK] {branch} already has everything from {remote}/{base}."
+        rc, out = self._git(["rebase", f"{remote}/{base}"])
+        if rc != 0:
+            _, conflicts = self._git(["diff", "--name-only", "--diff-filter=U"])
+            self._git(["rebase", "--abort"])
+            return (f"[GIT CONFLICT] Rebasing {branch} onto {remote}/{base} conflicts in: {conflicts.strip() or '?'}. "
+                    "Nothing changed. Resolve by hand: @READ those files, then merge their changes into yours.")
+        protected = branch in (gh["default"], "main", "master")
+        rc, push = self._git(["push", "-u", "origin", branch] + ([] if protected else ["--force-with-lease"]), timeout=180)
+        return (f"[GIT OK] Rebased {branch} onto {remote}/{base} ({behind.strip()} new commit(s) from there)"
+                + (f"; pushed.\n{push[-300:]}" if rc == 0 else f"; push failed: {push[-400:]}"))
+
+    def open_pr(self, title: str, body: str) -> str:
+        """@GIT:PR: open a pull request from the current branch: into the upstream repo for a fork, else into the
+        repo's default branch. If one is open already, returns it."""
+        try: gh, branch = self._github(), self._branch()
+        except ValueError as e: return f"[GIT ERROR] {e}"
+        target = gh["parent"] or gh["slug"]
+        base = gh["parent_default"] if gh["parent"] else gh["default"]
+        if not gh["parent"] and branch == base: return f"[GIT ERROR] You're on {base} itself: work on a branch to open a PR."
+        if self._git(["status", "--porcelain"])[1].strip():
+            return "[GIT ERROR] There are uncommitted changes: @GIT:COMMIT:message first."
+        rc, push = self._git(["push", "-u", "origin", branch], timeout=180)
+        if rc != 0: return f"[GIT ERROR] push: {push[-400:]}"
+        head = f"{gh['slug'].split('/')[0]}:{branch}" if gh["parent"] else branch
+        rc, out = self._gh(["pr", "create", "--repo", target, "--head", head, "--base", base, "--title", title[:200],
+                            "--body", (body.strip() + "\n\n" if body.strip() else "") + "_Opened by Goober Swarm._"], timeout=90)
+        if rc != 0:
+            if m := re.search(r"https://github\.com/\S+/pull/\d+", out): return f"[GIT OK] A pull request is already open: {m.group(0)}"
+            return f"[GIT ERROR] gh pr create: {out[-500:]}"
+        url = re.search(r"https://github\.com/\S+/pull/\d+", out)
+        return f"[GIT OK] Opened {url.group(0) if url else out.strip()[-200:]} ({head} → {target}:{base})"
 
     def clone_repo(self, url: str, branch: str = "") -> str:
         """Clone (or pull, if it's already here) and make it the active repo, on branch ai-goober-swarm."""

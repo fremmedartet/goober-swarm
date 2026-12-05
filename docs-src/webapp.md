@@ -225,3 +225,13 @@ The **🐙 GitHub** button in the header (it shows your GitHub name and the acti
 From the chat: `/clone owner/repo [branch]`, `/repo name` (alone: open this dialog) and `/push message`. Goobers can
 clone too, with [`@GIT:CLONE:owner/repo`](protocol.html); that follows your [run mode](concepts.html#running): off
 refuses, *ask me* shows an approval card, *allow all* (or an allowlisted `git clone …` pattern) just clones.
+
+Goobers can also bring their branch up to date and propose it:
+
+- `@GIT:SYNC` rebases the current branch onto where it will be merged (for a fork, the original repo's default
+  branch) and pushes it. On a conflict nothing changes and the Goober is told which files clash.
+- `@GIT:PR:title|description` pushes the branch and opens a pull request: from a fork into the original repo, else
+  into the repo's default branch. It follows your run mode like cloning, so in *ask me* you approve each one. The
+  swarm only opens pull requests; merging is yours.
+
+New repos get a commit author: the connected GitHub account, with its private noreply address.

@@ -1,0 +1,153 @@
+"""Core checks for the orchestrator: tag parsing, file reading and editing, the read-only command check, quota
+cooldowns and @GIT:SYNC. Standard library only:  python3 -m unittest discover -s orchestrator/tests -v"""
+import os, subprocess, sys, tempfile, unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import agents as A            # noqa: E402
+import git_fs                 # noqa: E402
+import protocol as P          # noqa: E402
+
+FENCE = "`" * 3
+
+
+def workspace(root: Path) -> git_fs.WorkspaceManager:
+    ws = git_fs.WorkspaceManager.__new__(git_fs.WorkspaceManager)
+    ws.root = ws.active_repo = root.resolve()
+    return ws
+
+
+class Holder:   # the bits of SwarmOrchestrator that _edit and _fit use
+    def __init__(self, ws): self.ws = ws
+
+
+class Tags(unittest.TestCase):
+    def test_leaked_markup_is_cut(self):
+        self.assertEqual(P.MARKUP_RE.sub("", "git log -1</arg_value:6124c78e></tool_call:6124c78e>"), "git log -1")
+        self.assertEqual(P.MARKUP_RE.sub("", 'echo "a<b>c"'), 'echo "a<b>c"')
+        reply = P.LEAK_RE.sub("", f"@WRITE:a.txt\n{FENCE}\nhi\n{FENCE}</arg_value:6124c78e>\n")
+        self.assertEqual([m.group(1) for m in P.WRITE_RE.finditer(reply)], ["a.txt"])
+
+    def test_line_ranges(self):
+        self.assertEqual(P.split_range("a.py"), ("a.py", 0, 0))
+        self.assertEqual(P.split_range("a.py:10-20"), ("a.py", 10, 20))
+        self.assertEqual(P.split_range("a.py#L10-L20"), ("a.py", 10, 20))
+        self.assertEqual(P.split_range("x:y.py"), ("x:y.py", 0, 0))
+
+    def test_edit_tag_parses(self):
+        reply = f"@EDIT:s.py\n{FENCE}python\n<<<<<<< SEARCH\na = 1\n=======\na = 10\n>>>>>>> REPLACE\n{FENCE}\n@DONE:ok"
+        edits = [(m.group(1), len(P.HUNK_RE.findall(m.group(2)))) for m in P.EDIT_RE.finditer(reply)]
+        self.assertEqual(edits, [("s.py", 1)])
+        self.assertEqual([c.group(1) for c in P.CMD_RE.finditer(reply)], ["DONE"])
+
+    def test_lead_read_counting(self):
+        self.assertTrue(P.RUN_READ_RE.search("cat x.py"))
+        self.assertTrue(P.RUN_READ_RE.search("git log | head -5"))
+        self.assertFalse(P.RUN_READ_RE.search('python3 -c "p=1; nl=chr(10)"'))
+        self.assertFalse(P.RUN_READ_RE.search("wc -l x"))
+
+
+class Files(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.ws = workspace(self.root)
+
+    def test_big_file_is_numbered_with_next_range(self):
+        (self.root / "big.py").write_text("\n".join(f"line {i} " + "x" * 80 for i in range(1, 1001)))
+        out = self.ws.read_file("big.py")
+        self.assertTrue(out.startswith("    1  line 1 "))
+        self.assertIn("Read more with @READ:big.py:", out)
+        out = self.ws.read_file("big.py", 500, 502)
+        self.assertEqual(out.splitlines()[0][:14], "  500  line 50")
+        self.assertIn("this shows 500-502", out)
+
+    def test_small_file_is_whole(self):
+        (self.root / "s.txt").write_text("a\nb\n")
+        self.assertEqual(self.ws.read_file("s.txt"), "a\nb\n")
+
+    def test_hidden_and_outside_are_blocked(self):
+        (self.root / ".env").write_text("K=1")
+        self.assertIn("FS ERROR", self.ws.read_file(".env"))
+        self.assertIn("FS ERROR", self.ws.read_file("../etc/passwd"))
+
+    def test_edit(self):
+        (self.root / "s.py").write_text("a = 1\nb = 2\nc = 3\n")
+        h = Holder(self.ws)
+        body = ("<<<<<<< SEARCH\nb = 2\n=======\nb = 20\n>>>>>>> REPLACE\n"
+                "<<<<<<< SEARCH\nc = 3\n=======\nc = 30\n>>>>>>> REPLACE")
+        self.assertTrue(P.SwarmOrchestrator._edit(h, "s.py", body).startswith("[FS OK]"))
+        self.assertEqual((self.root / "s.py").read_text(), "a = 1\nb = 20\nc = 30\n")
+        res = P.SwarmOrchestrator._edit(h, "s.py", "<<<<<<< SEARCH\nzzz\n=======\nq\n>>>>>>> REPLACE")
+        self.assertIn("matches 0 times", res)
+        self.assertIn("EDIT ERROR", P.SwarmOrchestrator._edit(h, "../x.py", body))
+
+    def test_feedback_is_capped(self):
+        self.assertLessEqual(len(P.SwarmOrchestrator._fit(Holder(self.ws), ["x" * 50000, "y" * 50000])), P.FEEDBACK_MAX)
+
+
+class ReadOnlyCommands(unittest.TestCase):
+    def setUp(self):
+        self.repo = Path(tempfile.mkdtemp())
+        (self.repo / "a.py").write_text("x")
+        (self.repo / "src").mkdir()
+        (self.repo / "src" / "b.py").write_text("y")
+        os.symlink(os.path.expanduser("~"), self.repo / "home")
+
+    def test_safe(self):
+        for c in ["git status --short", "git log --oneline -10 && git diff --stat", "grep -n 'def ' a.py | head -50",
+                  "wc -l src/*.py", "sed -n '10,40p' a.py", "python3 -m py_compile a.py", "git branch -a",
+                  "git remote -v", "rg -n foo", "find . -name '*.py'", "cat .gitignore", "grep -rn foo src",
+                  "node --check x.js"]:
+            self.assertTrue(P.safe_readonly(c, self.repo), c)
+
+    def test_unsafe(self):
+        (self.repo / ".env").write_text("K=1")
+        for c in ["rm -rf x", "git push", "git commit -m x", "cat /etc/passwd", "cat ~/.bashrc", "cat ../x",
+                  "ls home", "echo hi > a.py", "sed -i 's/a/b/' a.py", "sed -n 'w out' a.py", "python3 x.py",
+                  "python3 -c 'import os'", "git branch new", "git branch -D x", "git -c core.pager=sh log",
+                  "git log --output=x", "find . -delete", "find . -exec rm {} ;", "rg --pre sh x", "sort -o a.py a.py",
+                  "curl http://x", "git fetch", "echo $(id)", "ls `id`", "git remote add x y", "git tag v1",
+                  "npm test", "sudo ls", "cat .env", "cat .e*", "git show HEAD:.env", "rg --hidden KEY", "rg -uu KEY",
+                  "grep -r KEY .", "ls .goober/shots", "cat a.py\\\nrm -rf /"]:
+            self.assertFalse(P.safe_readonly(c, self.repo), c)
+
+
+class Quotas(unittest.TestCase):
+    def test_quota_is_a_cooldown_for_as_long_as_said(self):
+        out = "Individual quota reached. Please upgrade your subscription. Resets in 124h19m19s."
+        self.assertEqual(A.classify(1, out), "RATE")
+        self.assertEqual(A.reset_secs(out), 124 * 3600 + 19 * 60 + 19)
+        self.assertEqual(A.reset_secs("rate limit, try again in 3m"), 180)
+        self.assertEqual(A.reset_secs("boom"), 0)
+
+
+def git(cwd, *args):
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=cwd, check=True, capture_output=True)
+
+
+class Sync(unittest.TestCase):
+    def test_rebases_onto_upstream_and_pushes(self):
+        s = Path(tempfile.mkdtemp())
+        git(s, "init", "-q", "-b", "main", "up"); git(s / "up", "commit", "-q", "--allow-empty", "-m", "base")
+        git(s, "clone", "-q", "--bare", "up", "fork.git"); git(s, "clone", "-q", "fork.git", "work")
+        git(s / "work", "checkout", "-q", "-b", "ai-goober-swarm")
+        (s / "work" / "mine.txt").write_text("mine"); git(s / "work", "add", "."); git(s / "work", "commit", "-q", "-m", "mine")
+        (s / "up" / "theirs.txt").write_text("theirs"); git(s / "up", "add", "."); git(s / "up", "commit", "-q", "-m", "theirs")
+        ws = workspace(s / "work")
+        ws._github = lambda: {"slug": "me/x", "default": "main", "parent": "them/x", "parent_default": "main"}
+        real = ws._git
+
+        def local(args, cwd=None, timeout=300):   # 'upstream' is the local repo, not GitHub
+            if args[:2] in (["remote", "add"], ["remote", "set-url"]) and args[2] == "upstream":
+                args = args[:3] + [str(s / "up")]
+            return real(args, cwd, timeout)
+        ws._git = local
+        self.assertIn("Rebased ai-goober-swarm onto upstream/main", ws.sync_upstream())
+        self.assertIn("already has everything", ws.sync_upstream())
+        self.assertTrue((s / "work" / "theirs.txt").exists())
+        (s / "work" / "dirty.txt").write_text("x")
+        self.assertIn("uncommitted", ws.sync_upstream())
+
+
+if __name__ == "__main__":
+    unittest.main()
