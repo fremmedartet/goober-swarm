@@ -175,6 +175,17 @@ def safe_readonly(cmd: str, repo) -> bool:
     return True
 
 
+def split_search(arg: str):
+    """'regex|*.py' -> (regex, '*.py'). A '|' is also regex alternation ('foo|bar'), so the last part is a glob only if
+    it looks like one: has a * or a /, or is a dotted file name."""
+    pattern, sep, last = arg.rpartition("|")
+    last = last.strip()
+    if sep and pattern.strip() and re.fullmatch(r"[\w./*?{},!\[\]-]+", last) and \
+            ("*" in last or "/" in last or re.fullmatch(r"[\w-]+\.\w+", last)):
+        return pattern.strip(), last
+    return arg.strip(), ""
+
+
 def split_range(arg: str):
     """'path:10-80' / 'path#L10-L80' / 'path 10-80' -> (path, 10, 80); plain path -> (path, 0, 0)."""
     m = re.match(r"^(.*?)(?:[:#]L?|\s+)(\d+)\s*-\s*L?(\d+)\s*$", arg.strip())
@@ -188,8 +199,12 @@ def tags_help(role: str = "lead") -> str:
 
 REVIEW_BRIEF = """Review the work on this goal before it is marked done.
 Files changed: {files}
-@READ them (and @RUN the tests if the repo has any). Fix only clear bugs, directly with @WRITE.
-Then reply @DONE:APPROVED <what you checked/fixed> if it is good, or @DONE:CHANGES NEEDED <what the lead must fix>."""
+The lead's report: {report}
+1. Is EVERYTHING the goal asks for done (every step it names: tests run, commit, pull request, ...)? Check, don't
+   trust the report: @GIT:STATUS, @DIFF, and @READ the changed files.
+2. @RUN the tests if the repo has any. Fix only clear bugs yourself, with @EDIT.
+Then reply @DONE:APPROVED <what you checked/fixed> if it is all done and good, or
+@DONE:CHANGES NEEDED <exactly what is missing or wrong>."""
 
 DEMO_GOAL = """Build a fun, good-looking animated web page in {d}/ that runs by opening {d}/index.html
 (plain HTML/CSS/JS, no libraries, no network, no build step). Theme: {theme}.
@@ -275,9 +290,9 @@ class SwarmOrchestrator:
         self.tasks: Dict[str, dict] = db.load_tasks()
         self._resume: List[str] = []   # running when the server stopped: picked up again once the loop runs
         for t in self.tasks.values():
-            if t["status"] == "RUNNING":
-                self._resume.append(t["id"])
-                t["status"], t["active"] = "PAUSED", []
+            if t["status"] == "RUNNING" or (t["status"] == "PAUSED" and t.get("restart_resume")):
+                self._resume.append(t["id"])   # (restart_resume: a second restart came before the first one resumed it)
+                t["status"], t["active"], t["restart_resume"] = "PAUSED", [], True
                 for s in t["subtasks"]:   # open parts carry on after the restart (sent again to whoever had them)
                     if s["status"] in OPEN: s["status"], s["result"], s["resend"] = "queued", "", True
                 self.db.save_task(t)
@@ -357,6 +372,7 @@ class SwarmOrchestrator:
             else:
                 res = await self._run(r["cmd"])
                 self.log_msg(r["agent"], "ORCHESTRATOR", "RUN", res[:1500], r["tid"])
+                self._note_run(r["tid"], r["sub"], r["cmd"], res)
         else:
             self.log_msg("USER", r["agent"], "RUN", f"✗ denied: {r['cmd']}", r["tid"])
             res = f"[RUN DENIED] The user did not allow `{r['cmd']}`. Continue without it."
@@ -374,12 +390,22 @@ class SwarmOrchestrator:
             if port: return await self._serve(tid, agent, cmd, port)
             res = await self._run(cmd)
             self.log_msg(agent, "ORCHESTRATOR", "RUN", res[:1500], tid)
+            self._note_run(tid, sub, cmd, res)
             return res
         rid = f"r{int(time.time() * 1000)}{random.randint(10, 99)}"
         self.pending_runs[rid] = {"id": rid, "tid": tid, "agent": agent, "cmd": cmd, "sub": sub, "ts": time.time(),
                                   "port": port}
         self.log_msg(agent, "USER", "APPROVE", f"{rid}|{cmd}", tid)
         return None
+
+    def _note_run(self, tid: str, sid: str, cmd: str, res: str):
+        """Remember what a subtask really ran (shown with a review's verdict, so a claimed test run can be checked)."""
+        t = self.tasks.get(tid)
+        sub = self._sub(t, sid) if t and sid else None
+        if sub is None: return
+        code = m.group(1) if (m := re.search(r"-> exit (\S+)", res[:len(cmd) + 40])) else "?"
+        sub.setdefault("ran", []).append(f"`{cmd[:120]}` → exit {code}")
+        del sub["ran"][:-12]
 
     async def _request_pr(self, tid: str, agent: str, title: str, body: str, sub: str) -> Optional[str]:
         """@GIT:PR follows the run mode: it publishes the branch as a pull request on GitHub."""
@@ -771,8 +797,11 @@ class SwarmOrchestrator:
         a = self.agents.get(name)
         summ = f"Prior summary: {a.session_summary}\n" if a and a.session_summary else ""
         if task: summ += self._my_actions(task["id"], name)
-        base = (f"PROTOCOL UCP-1. You are {name}, in a swarm of coding agents doing real work on a real codebase. "
-                f"The orchestrator executes your tags; do NOT use your own file/shell tools.\n"
+        base = (f"PROTOCOL UCP-1. This comes from Goober Swarm, the multi-agent coding tool the user runs on their own "
+                f"machine. Your team name here is {name} (only a name for this team; you stay yourself). You work with other "
+                f"AI agents on the user's real codebase. Your tools here are the @ tags below: the orchestrator carries them "
+                f"out and sends you the results. They are the user's own setup, so use them; do NOT use your own file/shell "
+                f"tools.\n"
                 f"Repo tree:\n{self.ws.list_tree()}\n{self.tools_line}{summ}")
         if not task:
             return base + tags_help("helper") + f"FROM {m.sender}:\n{m.body}"
@@ -872,7 +901,7 @@ class SwarmOrchestrator:
         await asyncio.sleep(3)
         for tid in tids:
             t = self.tasks.get(tid)
-            if t and t["status"] == "PAUSED":
+            if t and t["status"] == "PAUSED" and t.pop("restart_resume", False):
                 self.log_msg("ORCHESTRATOR", "USER", "SYSTEM", "↻ The orchestrator restarted; picking up where we left off.", tid)
                 await self.toggle_task(tid)
                 again = [x for x in t["subtasks"] if x.pop("resend", False) and x["status"] == "queued"]
@@ -1112,6 +1141,7 @@ class SwarmOrchestrator:
         """Per-task on/off: pause stops its running turns and holds its messages; resume releases them."""
         t = self.tasks.get(tid)
         if not t: raise ValueError(f"Unknown task: {tid}")
+        t.pop("restart_resume", None)   # the user decides now
         if t["status"] == "RUNNING":
             t["status"] = "PAUSED"
             self._save(t)
@@ -1366,8 +1396,8 @@ class SwarmOrchestrator:
         return browser.fetch_text(url, res)
 
     async def _search(self, tid: str, agent: str, arg: str) -> str:
-        pattern, _, glob = arg.partition("|")
-        pattern, glob = pattern.strip(), glob.strip()
+        pattern, glob = split_search(arg)
+        if glob.endswith("/"): glob += "**"
         if not pattern: return "[SEARCH ERROR] give a pattern: @SEARCH:regex|*.py"
         if shutil.which("rg"):
             cmd = ["rg", "-n", "--no-heading", "--max-columns", "220", "--max-count", "30", "-g", "!.goober*",
@@ -1521,8 +1551,12 @@ class SwarmOrchestrator:
             if task and res.startswith("[FS OK]") and path not in task.setdefault("files", []): task["files"].append(path)
             fb.append(res)
         looked = any(c.group(1) in LOOK_CMDS for c in CMD_RE.finditer(reply))
+        seen_cmds: Set[Tuple[str, str]] = set()
         for c in CMD_RE.finditer(reply):
             cmd, arg = c.group(1), MARKUP_RE.sub("", c.group(2)).strip()
+            if cmd != "DONE":   # the same tag twice in one reply (models repeat themselves) runs once
+                if (cmd, arg) in seen_cmds: continue
+                seen_cmds.add((cmd, arg))
             if cmd == "DONE":   # the report may run over several lines, up to the next tag
                 nxt = [x.start() for x in (*CMD_RE.finditer(reply, c.end()), *WRITE_RE.finditer(reply, c.end()))]
                 arg = MARKUP_RE.sub("", reply[c.start(2):min(nxt) if nxt else len(reply)]).strip()[:6000]
@@ -1626,9 +1660,9 @@ class SwarmOrchestrator:
                 new_subs.append(sid)
                 routed = True
             elif cmd == "DONE":
-                if is_helper and m.sub and looked:   # it asked to read/run things in this same turn: see those first
+                if looked and task:   # it asked to read/run things in this same turn: see those first
                     fb.append("[DONE HELD] Your @DONE came in the same turn as @READ/@SEARCH/@RUN, before their results. "
-                              "The results are above: use them, then report with @DONE.")
+                              "The results are above: use them, finish what's left, then report with @DONE.")
                     continue
                 done = True
                 if is_helper and m.sub:
@@ -1671,6 +1705,8 @@ class SwarmOrchestrator:
                 self.log_msg(target, "ORCHESTRATOR", "REPLY", reply[:1500], tid)
                 if n > MAX_NUDGES:   # this Goober can't follow the protocol: another one leads (never give up on the task)
                     self._nudges.pop(tid, None)
+                    # its conversation now holds the off-protocol answers it would keep repeating: start it fresh
+                    self.agents.reset_context(target, "Kept answering without UCP-1 tags; starting fresh.")
                     cont = Msg(tid, "ORCHESTRATOR", target, goal,
                                f"You take over as LEAD from {target}, who stopped answering in UCP-1 tags. Check the current "
                                f"state (@READ, @DIFF) and continue the goal. Subtasks so far: {self._subs_summary(task)}.")
@@ -1683,7 +1719,7 @@ class SwarmOrchestrator:
                 else:
                     await self._post(Msg(tid, "ORCHESTRATOR", target, goal,
                                          "Your last reply contained no UCP-1 tags. Continue using ONLY tags at the start "
-                                         "of lines (@READ/@WRITE/@RUN/@SHOT/@SPLIT/@ASK/@DONE/@BLOCKED)."))
+                                         "of lines (@READ/@EDIT/@WRITE/@RUN/@SHOT/@SPLIT/@ASK/@DONE/@BLOCKED)."))
             else:
                 self.log_msg(target, sender, "REPLY", reply[:1500])
 
@@ -1694,7 +1730,7 @@ class SwarmOrchestrator:
 
     async def _start_review(self, task: dict, summary: str):
         task["reviewed"], task["pending_done"] = True, summary
-        sid = self._new_sub(task, task["lead"], "", REVIEW_BRIEF.format(files=", ".join(task["files"][-40:])), review=True)
+        sid = self._new_sub(task, task["lead"], "", REVIEW_BRIEF.format(files=", ".join(task["files"][-40:]), report=" ".join(summary.split())[:1200]), review=True)
         self.log_msg("ORCHESTRATOR", "USER", "SYSTEM", f"🔍 {task['lead']} says done; a second Goober reviews first ({sid}).",
                      task["id"])
         await self._assign(task["id"], [sid])
@@ -1704,6 +1740,8 @@ class SwarmOrchestrator:
         self._set_sub(task, sid, "done" if kind == "DONE" else "blocked", text)
         sub = self._sub(task, sid) or {}
         if sub.get("review"):
+            ran = "; ".join(sub.get("ran", [])) or "none"
+            text = f"{text}\n(Commands the reviewer actually ran: {ran}.)"
             if kind == "DONE" and text.strip().upper().startswith("APPROVED"):
                 self.log_msg(helper, "USER", "DONE", f"{task.get('pending_done', '')}\n\n✓ Reviewed by {helper}: {text}", task["id"])
                 return self._finish(task["id"], "DONE", f"{task.get('pending_done', '')} (✓ reviewed by {helper})")

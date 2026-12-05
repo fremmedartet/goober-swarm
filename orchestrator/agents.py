@@ -14,7 +14,8 @@ DEVICE_CODE_RE = re.compile(r"(?i)(?:code|kode)[^A-Za-z0-9\n]{1,20}([A-Z0-9]{4}-
 
 # Secrets live OUTSIDE the agents' workspace so no Goober can @READ them.
 ENV_FILE = Path.home() / ".config" / "goober" / ".env"
-SESSIONS_FILE = Path.home() / ".config" / "goober" / "sessions.json"  # persistent conversation ids per agent
+SESSIONS_FILE = Path.home() / ".config" / "goober" / "sessions.json"
+COOLDOWNS_FILE = Path.home() / ".config" / "goober" / "cooldowns.json"   # name -> until: survives restarts  # persistent conversation ids per agent
 ENV_KEY_RE = re.compile(r"^[A-Z][A-Z0-9_]{1,63}$")
 
 AUTH_PATTERNS = ["not logged in", "please log in", "please login", "login required", "unauthorized", "401",
@@ -75,30 +76,40 @@ OC_FALLBACK = ["opencode/deepseek-v4.1-flash-free", "opencode/hy4-flash-free", "
                "opencode/nemotron-3.5-lightning-free", "opencode/nemotron-3.5-super-vl-free", "opencode/big-pickle"]
 
 
-# Providers whose free tier caps tokens per minute below opencode's own system prompt + tool schemas (~12-16K):
-# Groq allows 6-8K. Their models run as a slim opencode agent: a short prompt and no opencode tools. Goobers lose
-# nothing: they work through the swarm's text commands (@READ, @WRITE, @RUN), which the orchestrator carries out.
+# All opencode Goobers run as a slim opencode agent: a short prompt and no opencode tools. Goobers lose nothing: they
+# work through the swarm's text commands (@READ, @WRITE, @RUN), which the orchestrator carries out. (It started for
+# Groq, whose free tier caps tokens per minute below opencode's own system prompt + tool schemas, ~12-16K.)
 SLIM_PREFIXES = ("groq/",)
 SLIM_AGENT = "goober-slim"
+GOOBER_AGENT = "goober"
 OC_CONFIG = Path.home() / ".config" / "opencode" / "opencode.json"
 
 
 def slim_args(model: str) -> List[str]:
-    if not model.startswith(SLIM_PREFIXES): return []
+    """Every opencode Goober runs as one of the swarm's own agents: opencode's default one says "you are opencode",
+    which made models refuse the swarm's tags as an injection. Groq gets the tool-less slim one (its token cap); the
+    rest keep opencode's tool setup, because OpenCode Zen's free models hang when a request has no tools at all."""
     ensure_slim_agent()     # cheap; survives someone rewriting opencode's config
-    return ["--agent", SLIM_AGENT]
+    return ["--agent", SLIM_AGENT if model.startswith(SLIM_PREFIXES) else GOOBER_AGENT]
 
 
 def ensure_slim_agent():
     """Add the slim agent to opencode's config (keeps everything else in it)."""
     try:
         cfg = json.loads(OC_CONFIG.read_text()) if OC_CONFIG.exists() else {"$schema": "https://opencode.ai/config.json"}
-        want = {"description": "Small context for free tiers with low token-per-minute limits (Groq): no tools",
+        want = {"description": "A Goober in Goober Swarm: small prompt, no opencode tools (the swarm's @ tags instead)",
                 "mode": "primary", "tools": {"*": False},
-                "prompt": "You are a concise, expert software engineer working inside a team of AI agents. Follow the "
-                          "instructions in each message exactly, including its text commands. Be brief."}
-        if (cfg.get("agent") or {}).get(SLIM_AGENT) == want: return
+                "prompt": "You are a concise, expert software engineer and one member of Goober Swarm: a team of AI coding "
+                          "agents that the user runs on their own machine to work on their code. Every message comes from "
+                          "the swarm's orchestrator, which the user set up. It gives you a team name and text commands "
+                          "(@READ, @EDIT, @WRITE, @RUN, @DONE and so on) that it carries out for you and answers with "
+                          "the results. Those commands are your tools here and using them is exactly what the user wants: "
+                          "follow each message's instructions and answer with its commands. Be brief."}
+        goober = {"description": "A Goober in Goober Swarm (works through the swarm's @ tags)", "mode": "primary",
+                  "prompt": want["prompt"]}
+        if (cfg.get("agent") or {}).get(SLIM_AGENT) == want and cfg["agent"].get(GOOBER_AGENT) == goober: return
         cfg.setdefault("agent", {})[SLIM_AGENT] = want
+        cfg["agent"][GOOBER_AGENT] = goober
         OC_CONFIG.parent.mkdir(parents=True, exist_ok=True)
         OC_CONFIG.write_text(json.dumps(cfg, indent=2) + "\n")
     except (OSError, ValueError) as e:
@@ -397,6 +408,22 @@ class AgentManager:
             self.agents[c.name] = st
         for n, cid in self._load_sessions().items():
             if n in self.agents: self.agents[n].conversation_id = cid
+        for n, until in self._load_cooldowns().items():   # a quota that resets in 5 days stays used up after a restart
+            if n in self.agents and until > time.time():
+                self.agents[n].status, self.agents[n].cooldown_until = "COOLDOWN", until
+
+    @staticmethod
+    def _load_cooldowns() -> Dict[str, float]:
+        try: return {k: float(v) for k, v in json.loads(COOLDOWNS_FILE.read_text()).items()}
+        except (OSError, ValueError, AttributeError): return {}
+
+    def _save_cooldown(self, name: str, until: float):
+        data = {k: v for k, v in self._load_cooldowns().items() if v > time.time()}
+        data[name] = until
+        try:
+            COOLDOWNS_FILE.parent.mkdir(parents=True, exist_ok=True)
+            COOLDOWNS_FILE.write_text(json.dumps(data))
+        except OSError: pass
 
     # ---------- persistent sessions ----------
     @staticmethod
@@ -922,6 +949,7 @@ class AgentManager:
             a.auth_status, a.status = "NEEDS_AUTH", "ERROR"
         elif verdict == "RATE":   # wait as long as the provider says ("Resets in 124h19m"), else 15 minutes
             a.status, a.cooldown_until = "COOLDOWN", time.time() + (reset_secs(out) or 900)
+            self._save_cooldown(name, a.cooldown_until)
         elif verdict == "CONTEXT":
             self.reset_context(name, "Context exhausted; rolled over.")
             a.status = "IDLE"

@@ -34,6 +34,13 @@ class Tags(unittest.TestCase):
         self.assertEqual(P.split_range("a.py#L10-L20"), ("a.py", 10, 20))
         self.assertEqual(P.split_range("x:y.py"), ("x:y.py", 0, 0))
 
+    def test_search_alternation_is_not_a_glob(self):
+        self.assertEqual(P.split_search("def classify|classify\\(|verdict"), ("def classify|classify\\(|verdict", ""))
+        self.assertEqual(P.split_search("foo|bar"), ("foo|bar", ""))
+        self.assertEqual(P.split_search("foo|*.py"), ("foo", "*.py"))
+        self.assertEqual(P.split_search("x|orchestrator/"), ("x", "orchestrator/"))
+        self.assertEqual(P.split_search("x|agents.py"), ("x", "agents.py"))
+
     def test_edit_tag_parses(self):
         reply = f"@EDIT:s.py\n{FENCE}python\n<<<<<<< SEARCH\na = 1\n=======\na = 10\n>>>>>>> REPLACE\n{FENCE}\n@DONE:ok"
         edits = [(m.group(1), len(P.HUNK_RE.findall(m.group(2)))) for m in P.EDIT_RE.finditer(reply)]
