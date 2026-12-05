@@ -1,6 +1,6 @@
 Goober Swarm runs {{n_goobers}} AI coding command-line tools ("Goobers") side by side in a disposable KVM virtual
 machine. You give it real work; a lead Goober does it, handing genuinely independent parts to teammates whose talents
-fit, and those parts are built **in parallel**. Almost everything runs on free tiers; the few paid-only CLIs (Claude Code, Amp) are optional and, by default, only used when no free Goober fits. See [Free or paid](goobers.html#cost).
+fit, and those parts are built **in parallel**. Almost everything runs on free tiers; the few paid-only CLIs (Claude Code, Amp, Venice) are optional and, by default, only used when no free Goober fits. See [Free or paid](goobers.html#cost).
 
 > Looking for the friendly tour? See the [project page](../index.html). These docs are the manual.
 

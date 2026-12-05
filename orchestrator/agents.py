@@ -172,6 +172,15 @@ ROSTER = [
                 tier="paid", tier_note="Amp credits, or your own ChatGPT/Claude/Grok plan or API key; no free tier",
                 auth_hint="Click Auth and sign in at ampcode.com (paste the URL or code it shows here), "
                           "or save AMP_API_KEY."),
+    # Venice: a chat CLI (no file tools of its own): it works through the swarm's @READ/@WRITE/@RUN commands.
+    # Private models (no data retention on Venice's GPUs); pay per token. "--" so a prompt starting with "-" is text.
+    AgentConfig("VEEP", "Venice CLI", ["venice", "chat", "-m", "{model}", "--no-stream", "--strip-thinking",
+                                       "--no-venice-prompt", "-q", "-f", "raw", "--", "{prompt}"],
+                ["venice", "config", "init"], "Private open models (DeepSeek, Qwen, GLM), uncensored",
+                model="deepseek-v4-1-flash-1017", requires_env="VENICE_API_KEY",
+                tier="paid", tier_note="Venice API credits (pay per token, DIEM or USDC); no free tier",
+                auth_hint="Save VENICE_API_KEY in the keys panel (create one at venice.ai/settings/api and add credits). "
+                          "Change the model with VEEP_MODEL (any id from `venice models`)."),
 ]
 
 

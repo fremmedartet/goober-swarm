@@ -116,8 +116,8 @@ python3 -c "import fastapi, uvicorn, websockets, pydantic; from mcp.server.mcpse
 echo "==> [STEP 6/9] Installing Free AI CLIs Globally"
 # One package per npm call so a single failure doesn't skip the rest.
 # opencode-ai provides the `opencode` launcher; @xai-official/grok is xAI's Grok Build (published by xai-security).
-# Paid-only (optional, unused until signed in): @anthropic-ai/claude-code, @sourcegraph/amp
-for pkg in @openai/codex opencode-ai @github/copilot @kilocode/cli @xai-official/grok @anthropic-ai/claude-code @sourcegraph/amp; do
+# Paid-only (optional, unused until signed in): @anthropic-ai/claude-code, @sourcegraph/amp, veniceai-cli
+for pkg in @openai/codex opencode-ai @github/copilot @kilocode/cli @xai-official/grok @anthropic-ai/claude-code @sourcegraph/amp veniceai-cli; do
   sudo npm install -g "$pkg" || echo "[!] npm install $pkg failed"
 done
 # Mistral Vibe (Python): shared, world-readable tool dir so aiuser can run it (not root's ~/.local)
@@ -128,7 +128,7 @@ sudo chmod -R a+rX /opt/uv-tools; [ -d /opt/uv-python ] && sudo chmod -R a+rX /o
 curl -fsSLo /tmp/acli "https://acli.atlassian.com/linux/latest/acli_linux_amd64/acli" \
   && sudo install -o root -g root -m 0755 /tmp/acli /usr/local/bin/acli && rm -f /tmp/acli \
   || echo "[!] acli install failed"
-for bin in codex opencode copilot kilo grok vibe acli claude amp; do
+for bin in codex opencode copilot kilo grok vibe acli claude amp venice; do
   command -v "$bin" >/dev/null || echo "[!] MISSING CLI: $bin"
 done
 

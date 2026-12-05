@@ -15,7 +15,7 @@ with every Goober in a Pokédex-style **Goober-dex** (mood, talents, stats, fuel
 terminal one click away.
 
 - 🆓 **Free tiers first**: Codex, Antigravity, Copilot, Grok, OpenCode, Mistral Vibe, Kilo, Rovo Dev and more. Paid-only CLIs
-  (Claude Code, Amp) are optional: sign in and they help out when no free Goober fits. [Which is which](https://goober-swarm.github.io/docs/goobers.html#cost).
+  (Claude Code, Amp, Venice) are optional: sign in and they help out when no free Goober fits. [Which is which](https://goober-swarm.github.io/docs/goobers.html#cost).
 - ⚡ **Really parallel**: real work, split only where it makes sense, no busywork.
 - 👁 **They can see**: Goobers screenshot what they build in a headless browser and iterate on the design while you
   watch the screenshots land in the chat.
