@@ -1065,6 +1065,8 @@ class SwarmOrchestrator:
         return t
 
     def _reopen(self, t: dict):
+        """The user asked for more: whatever comes of it gets its own review (task 4's fix to a reviewed PR had none)."""
+        t.pop("reviewed", None)
         if t["status"] != "RUNNING":
             t["status"], t["finished_at"], t["result"] = "RUNNING", None, ""
             self._nudges.pop(t["id"], None)
