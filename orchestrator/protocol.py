@@ -856,7 +856,13 @@ class SwarmOrchestrator:
 
     def _subs_summary(self, t: dict) -> str:
         if not t["subtasks"]: return "none"
-        return "; ".join(f"{s['id']} {s.get('to') or '?'}: {s['status']}" for s in t["subtasks"][-12:])
+        # every open part (a lead of 43 parts couldn't see the queued ones when only the last 12 were shown), then the
+        # most recent finished ones
+        shown = [s for s in t["subtasks"] if s["status"] in OPEN]
+        rest = [s for s in t["subtasks"] if s["status"] not in OPEN][-8:]
+        more = len(t["subtasks"]) - len(shown) - len(rest)
+        return "; ".join(f"{s['id']} {s.get('to') or '?'}: {s['status']}" for s in rest + shown) + (
+            f" (and {more} earlier finished)" if more > 0 else "")
 
     ACTION_KINDS = ("READ", "WRITE", "RUN", "SHOT", "SEARCH", "DIFF", "FETCH", "APPROVE", "ASK", "DELEGATE", "SUBTASK", "GIT", "CANCEL")
 
