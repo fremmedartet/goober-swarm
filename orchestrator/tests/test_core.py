@@ -25,6 +25,8 @@ class Tags(unittest.TestCase):
     def test_leaked_markup_is_cut(self):
         self.assertEqual(P.MARKUP_RE.sub("", "git log -1</arg_value:6124c78e></tool_call:6124c78e>"), "git log -1")
         self.assertEqual(P.MARKUP_RE.sub("", 'echo "a<b>c"'), 'echo "a<b>c"')
+        self.assertEqual(P.MARKUP_RE.sub("", 'vibe -p "hi" | head -40</｜DSML｜ parameter>'), 'vibe -p "hi" | head -40')
+        self.assertEqual(P.LEAK_RE.sub("", "x</｜DSML｜ parameter>\ny"), "x\ny")
         reply = P.LEAK_RE.sub("", f"@WRITE:a.txt\n{FENCE}\nhi\n{FENCE}</arg_value:6124c78e>\n")
         self.assertEqual([m.group(1) for m in P.WRITE_RE.finditer(reply)], ["a.txt"])
 
@@ -88,8 +90,21 @@ class Files(unittest.TestCase):
         self.assertIn("matches 0 times", res)
         self.assertIn("EDIT ERROR", P.SwarmOrchestrator._edit(h, "../x.py", body))
 
+    def test_secrets_never_reach_a_model(self):
+        h = Holder(self.ws)
+        key = "sk-or-v1-" + "a1b2c3d4" * 6
+        h._guard = lambda: P.Guard([key])
+        out = P.SwarmOrchestrator._fit(h, [f"RUN cat .env -> exit 0\nOPENROUTER_API_KEY={key}", "fine"])
+        self.assertNotIn(key, out)
+        self.assertIn("fine", out)
+        out = P.SwarmOrchestrator._fit(h, [f"RUN rev -> exit 0\n{key[::-1]}"])
+        self.assertIn("[WITHHELD]", out)
+        self.assertNotIn(key[::-1], out)
+
     def test_feedback_is_capped(self):
-        self.assertLessEqual(len(P.SwarmOrchestrator._fit(Holder(self.ws), ["x" * 50000, "y" * 50000])), P.FEEDBACK_MAX)
+        h = Holder(self.ws)
+        h._guard = lambda: P.Guard([])
+        self.assertLessEqual(len(P.SwarmOrchestrator._fit(h, ["x" * 50000, "y" * 50000])), P.FEEDBACK_MAX)
 
 
 class ReadOnlyCommands(unittest.TestCase):

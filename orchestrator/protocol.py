@@ -23,15 +23,17 @@ import browser
 from agents import AgentManager
 from db import SwarmDB
 from git_fs import WorkspaceManager
+from scrub import SECRET_FILES, Guard, secrets_in_file
 
 BT3 = chr(96) * 3
 WRITE_RE = re.compile(r"^@WRITE:[ \t]*([^\n]+?)[ \t]*\n" + BT3 + r"[^\n]*\n([\s\S]*?)\n?" + BT3 + r"[ \t]*$", re.MULTILINE)
 CMD_RE = re.compile(r"^@(TO|SPLIT|READ|RUN|SHOT|SHOW|FETCH|SEARCH|DIFF|SERVE|ASK|GIT|DONE|BLOCKED):[ \t]*(.*)$", re.MULTILINE)
 # Some models leak their own tool-call markup after a tag ("@RUN:ls</arg_value:…></tool_call:…>"): cut it off.
-MARKUP_RE = re.compile(r"\s*</?(?:arg_value|arg_key|tool_call|tool_calls|tool_use|function_call|function_calls|parameter|invoke)\b[^>]*>.*$", re.S)
-LEAK_RE = re.compile(r"</?[a-z_]+:[0-9a-f]{6,}>")   # the same, anywhere: tags with an id suffix never occur in real files
+MARKUP_RE = re.compile(r"\s*</?\s*[｜|]\s*DSML\s*[｜|].*$|\s*</?(?:arg_value|arg_key|tool_call|tool_calls|tool_use|function_call|function_calls|parameter|invoke)\b[^>]*>.*$", re.S)
+LEAK_RE = re.compile(r"</?[a-z_]+:[0-9a-f]{6,}>|</?\s*[｜|]\s*DSML\s*[｜|][^>\n]*>")   # DeepSeek: </｜DSML｜ parameter>   # the same, anywhere: tags with an id suffix never occur in real files
 EDIT_RE = re.compile(r"^@EDIT:[ \t]*([^\n]+?)[ \t]*\n" + BT3 + r"[^\n]*\n([\s\S]*?)\n?" + BT3 + r"[ \t]*$", re.MULTILINE)
 HUNK_RE = re.compile(r"<{5,}\s*SEARCH\s*\n([\s\S]*?)\n?={5,}\s*\n([\s\S]*?)\n?>{5,}\s*REPLACE")
+MAX_REROUTES = 6      # one message is handed on at most this many times
 FEEDBACK_MAX = 60000   # characters of tool results in one turn (prompts go on the command line: ~128 KB max)
 LOOK_CMDS = ("READ", "SEARCH", "RUN", "FETCH", "DIFF", "SHOT")
 WROTE_RE = re.compile(r"^\[FS OK\] Wrote \d+ bytes to (.+)$")
@@ -377,7 +379,7 @@ class SwarmOrchestrator:
             self.log_msg("USER", r["agent"], "RUN", f"✗ denied: {r['cmd']}", r["tid"])
             res = f"[RUN DENIED] The user did not allow `{r['cmd']}`. Continue without it."
         if t and t["status"] in ("RUNNING", "PAUSED"):
-            await self._post(Msg(r["tid"], "ORCHESTRATOR", r["agent"], t["goal"], res, r["sub"]))
+            await self._post(Msg(r["tid"], "ORCHESTRATOR", r["agent"], t["goal"], self._fit([res]), r["sub"]))
         return decision
 
     async def _request_run(self, tid: str, agent: str, cmd: str, sub: str, port: int = 0) -> Optional[str]:
@@ -601,8 +603,24 @@ class SwarmOrchestrator:
         a = self.agents.get(name)
         return bool(a and a.config.tier == "paid")
 
+    def _guard(self) -> Guard:
+        """The user's own secrets (saved keys, CLI logins), refreshed every minute."""
+        if time.time() - getattr(self, "_guard_at", 0) > 60:
+            vals = [v for k, v in self.agents.read_env_file().items() if not k.endswith("_MODEL")]
+            for rel in SECRET_FILES: vals += secrets_in_file(Path.home() / rel)
+            self._guard_obj, self._guard_at = Guard(vals), time.time()
+        return self._guard_obj
+
     def _fit(self, fb: List[str]) -> str:
-        """Tool results for one turn, cut to FEEDBACK_MAX so the prompt stays under the command-line limit."""
+        """Tool results for one turn, cut to FEEDBACK_MAX so the prompt stays under the command-line limit, and with
+        the user's secrets taken out: a Goober that @RUNs `cat ~/.config/goober/.env` must not send the keys to its
+        model provider."""
+        guard, safe = self._guard(), []
+        for x in fb:
+            x, disguised = guard.check(x)
+            safe.append("[WITHHELD] This result contained one of the user's secrets (keys, logins), so it isn't shown. "
+                        "Don't read secret files." if disguised else x)
+        fb = safe
         text = "\n\n".join(fb)
         if len(text) <= FEEDBACK_MAX: return text
         each = max(1500, FEEDBACK_MAX // max(1, len(fb)))
@@ -644,12 +662,15 @@ class SwarmOrchestrator:
         root = Path(self.ws.active_repo)
         files = []
         for tok in re.findall(r"[\w./*-]+", cmd):
+            if tok.startswith("/") or ".." in tok.split("/"): continue   # outside the repo: not its files
             if "/" in tok or "." in tok:
                 try:
                     if (root / tok).is_file(): files.append(tok)
                 except OSError: pass
-                for g in (root.glob(tok) if "*" in tok else []):
-                    if g.is_file(): files.append(str(g.relative_to(root)))
+                try:
+                    for g in (root.glob(tok) if "*" in tok else []):
+                        if g.is_file(): files.append(str(g.relative_to(root)))
+                except (OSError, ValueError, NotImplementedError): pass
         return [f for f in dict.fromkeys(files) if not self._lead_may_read(task, lead, f)]
 
     def _candidates(self, text: str, exclude=(), n: int = 6) -> List[str]:
@@ -1259,7 +1280,16 @@ class SwarmOrchestrator:
             except Exception as e:
                 traceback.print_exc()
                 self.log_msg("ORCHESTRATOR", "ALL", "ERROR", f"{type(e).__name__}: {e}", m.tid)
-                if m.tid in self.tasks: self._finish(m.tid, "FAILED", f"Orchestrator error: {e}")
+                t = self.tasks.get(m.tid)
+                if t and t["status"] == "RUNNING":   # our bug, not the Goober's: tell it and carry on (a few times)
+                    t["errors"] = t.get("errors", 0) + 1
+                    if t["errors"] <= 3:
+                        await self._post(Msg(m.tid, "ORCHESTRATOR", m.target, m.goal,
+                                             f"[ORCHESTRATOR ERROR] Handling your last reply failed ({type(e).__name__}: {e}). "
+                                             "Some of its tags may not have run: check the state and carry on, perhaps "
+                                             "in a different way.", m.sub))
+                    else:
+                        self._stall(t, m, f"the orchestrator kept failing ({type(e).__name__}: {e})")
             finally:
                 self._mark(t, name, False)
 
@@ -1270,9 +1300,16 @@ class SwarmOrchestrator:
         return tuple(n for n, a in list(self.agents.agents.items()) if a.config.logs_prompts)
 
     async def _reroute(self, m: Msg, task: Optional[dict], why: str) -> bool:
-        if m.attempts >= 2: return False
+        """Hand a message another Goober couldn't handle to someone else: never one that already failed this task in
+        the last half hour (BLORP got its own failed message back)."""
+        now = time.time()
+        if task is not None:
+            failed = task.setdefault("failed", {})
+            failed[m.target] = now
+            for n in [n for n, at in failed.items() if now - at > 1800]: failed.pop(n)
+        if m.attempts >= MAX_REROUTES: return False
         text = (self._sub(task, m.sub) or {}).get("msg") or (task or {}).get("goal") or m.body
-        ex = (m.target, m.sender) + self._not_for(task)
+        ex = (m.target, m.sender) + self._not_for(task) + tuple((task or {}).get("failed", {}))
         cands = self._candidates(text, exclude=ex, n=1)
         alt = cands[0] if cands else self.pick_lead(exclude=ex)
         if not alt: return False
@@ -1282,6 +1319,16 @@ class SwarmOrchestrator:
         self._save(task)
         await self._post(Msg(m.tid, m.sender, alt, m.goal, m.body, m.sub, m.attempts + 1, m.images))
         return True
+
+    def _stall(self, task: dict, m: Msg, why: str):
+        """Nobody could take the lead's message: pause (keeping it) instead of failing; ▶ carries on, with whoever is
+        free then (the failed list is forgotten after half an hour)."""
+        task["status"], task["active"] = "PAUSED", []
+        if len(task.get("failed", {})) > 6: task.pop("failed")   # most have failed: give everyone another chance
+        self.parked.setdefault(task["id"], []).append(Msg(m.tid, m.sender, m.target, m.goal, m.body, m.sub, 0, m.images))
+        self._save(task)
+        self.log_msg("ORCHESTRATOR", "USER", "PAUSED", f"Paused: {why}, and no other Goober could take over just now. "
+                                                      "Press ▶ to carry on.", task["id"])
 
     async def _run(self, cmd: str) -> str:
         """@RUN: a shell command in the active repo, inside the VM, with a timeout and no secrets in its env."""
@@ -1493,9 +1540,10 @@ class SwarmOrchestrator:
         a = self.agents.get(target)
         if not self._usable(a):
             if await self._reroute(m, task, f"is unavailable ({a.status}/{a.auth_status})"): return
+            if task and not m.sub: return self._stall(task, m, f"{target} is unavailable")
             self._set_sub(task, m.sub, "blocked", f"{target} unavailable")
-            return self._finish(tid, "FAILED", f"{target} unavailable and no other Goober is ready.") if task else \
-                self.log_msg("ORCHESTRATOR", sender, "BLOCKED", f"{target} unavailable")
+            if task: return await self._report(task, target, m.sub, "BLOCKED", f"{target} unavailable, nobody else free")
+            return self.log_msg("ORCHESTRATOR", sender, "BLOCKED", f"{target} unavailable")
 
         self._mark(task, target, True)
         self._set_sub(task, m.sub, "running", to=target)
@@ -1524,9 +1572,10 @@ class SwarmOrchestrator:
         if not ok:
             self.log_msg(target, "ORCHESTRATOR", "BLOCKED", self.why(target, verdict, reply, 180, self.agents.model_for(a)), tid)
             if await self._reroute(m, task, f"returned {verdict}"): return
+            if task and not m.sub: return self._stall(task, m, f"{target} returned {verdict}")
             self._set_sub(task, m.sub, "blocked", f"{target} returned {verdict}")
             if task and m.sub: return await self._report(task, target, m.sub, "BLOCKED", f"{target} returned {verdict}")
-            return self._finish(tid, "FAILED", f"{target} returned {verdict}") if task else None
+            return None
 
         is_lead = bool(task) and task["lead"] == target
         is_helper = bool(task) and not is_lead
