@@ -71,7 +71,7 @@ class WorkspaceManager:
 
     def _safe_path(self, rel_path: str) -> Path:
         target = (self.active_repo / rel_path.strip().strip("`'\"").lstrip("/")).resolve()
-        if not target.is_relative_to(self.root):
+        if not target.is_relative_to(self.active_repo):
             raise PermissionError(f"Blocked path: {rel_path}")
         if any(part.startswith(self.HIDDEN) for part in target.relative_to(self.root).parts):
             raise PermissionError(f"Blocked path: {rel_path}")
@@ -137,8 +137,10 @@ class WorkspaceManager:
         _, out = self._git(["status", "-s"])
         return out or "Clean working tree."
 
-    def git_commit_and_push(self, msg: str, branch: str = "ai-goober-swarm") -> str:
+    def git_commit_and_push(self, msg: str, branch: str = "") -> str:
         self._git(["add", "-A"])
         _, oc = self._git(["commit", "-m", msg])
-        _, op = self._git(["push", "-u", "origin", branch])
+        rc, current = self._git(["branch", "--show-current"])
+        target = branch or (current.strip() if rc == 0 else "") or "HEAD"
+        _, op = self._git(["push", "-u", "origin", target])
         return f"[COMMIT] {oc}\n[PUSH] {op}"
