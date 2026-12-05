@@ -1846,6 +1846,10 @@ class SwarmOrchestrator:
                     sid = self._new_sub(task, target, "", brief + (f"\nFiles you own: {files}" if files else ""), owns=owns)
                 new_subs.append(sid)
                 routed = True
+            elif cmd == "DONE" and re.match(r"\s*`*@[A-Z]+", arg):
+                # "@DONE:@RUN npm install …": the command never ran and the lead got no findings (task 7, s2 and s13)
+                fb.append("[DONE HELD] Your report is a command, not a result. Put each command on its own line "
+                          "(@RUN:cmd), read what comes back, then @DONE with what you found.")
             elif cmd == "DONE":
                 wrote = any(x.startswith(("[FS OK]", "[EDIT ERROR]", "[FS ERROR]")) for x in fb)
                 if is_helper and m.sub and wrote and not any(c.group(1) == "RUN" for c in CMD_RE.finditer(reply)) and \

@@ -25,6 +25,19 @@ class HandlingTests(unittest.IsolatedAsyncioTestCase):
             await h.handle(fb[0])
             self.assertEqual(t["status"], "DONE")
 
+    async def test_done_whose_report_is_a_command_is_held(self):
+        """'@DONE:@RUN npm install x' never ran the command: hold it, the Goober must run it and report."""
+        async with Harness(scripts={"BLOOP": ["@DONE:@RUN npm install x", "@DONE:installed, it works"]}) as h:
+            tid = h.task()
+            t = h.swarm.tasks[tid]
+            await h.handle(tid, "BLOOP", "do it")
+            self.assertEqual(t["status"], "RUNNING")
+            fb = h.queued("BLOOP")
+            self.assertEqual(len(fb), 1)
+            self.assertIn("is a command, not a result", fb[0].body)
+            await h.handle(fb[0])
+            self.assertEqual(t["status"], "DONE")
+
     async def test_followup_on_reviewed_task_gets_a_new_review(self):
         """A user follow-up reopens a reviewed task; the next @DONE starts a fresh review."""
         async with Harness(scripts={
