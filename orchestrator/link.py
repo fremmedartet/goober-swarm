@@ -197,11 +197,10 @@ class Verse:
             return {"t": "ok"}
         elif t == "accepted":       # they accepted our knock
             pend = self.s.get("joining", {}).pop(frm, None)
-            if pend is None: return
-            self.s["friends"][frm] = {"name": clean_name(body.get("name")), "color": clean_color(body.get("color")),
-                                      "since": time.time(), "cx": clean_cx(body.get("cx"))}
-            self._save(); await self._sync_friends()
-            self.log(f"🌌 {clean_name(body.get('name'))} accepted: you're connected.")
+            if pend is None:
+                asyncio.create_task(self._late_accept(frm, body))   # their auto-accept raced our knock's reply
+                return
+            await self._accept(frm, body)
         elif t == "bye" and frm in self.s["friends"]:
             name = self.s["friends"].pop(frm)["name"]
             self.peers.pop(frm, None); self._save(); await self._sync_friends()
@@ -220,11 +219,25 @@ class Verse:
         elif t == "help_status":
             self._on_help_status(frm, body)
 
+    async def _accept(self, frm: str, body: dict):
+        """An accepted knock: they're a friend now (we already checked they're the swarm we knocked on)."""
+        self.s["friends"][frm] = {"name": clean_name(body.get("name")), "color": clean_color(body.get("color")),
+                                  "since": time.time(), "cx": clean_cx(body.get("cx"))}
+        self._save(); await self._sync_friends()
+        self.log(f"🌌 {clean_name(body.get('name'))} accepted: you're connected.")
+
+    async def _late_accept(self, frm: str, body: dict):
+        """Their acceptance arrived while join() was still waiting for the knock's reply (a swarm that invited us
+        accepts at once, so it can beat it). Give the join a moment to record itself, then apply."""
+        await asyncio.sleep(5)
+        if self.s.get("joining", {}).pop(frm, None) is None: return
+        await self._accept(frm, body)
+
     # ---------- shared ----------
     def attach(self, swarm):
         self.swarm = swarm
         swarm.on_finish.append(self._task_done)
-        asyncio.get_event_loop().create_task(self._here_loop())
+        asyncio.get_running_loop().create_task(self._here_loop())
 
     async def _here_loop(self):
         while True:
