@@ -22,7 +22,8 @@ AUTH_PATTERNS = ["not logged in", "please log in", "please login", "login requir
                  "authenticate", "credentials", "llm not set", "no provider", "sign in", "run /auth",
                  "no model configured", "/login", "no longer supported", "upgrade your plan"]
 RATE_PATTERNS = ["rate limit", "rate-limit", "quota exceeded", "429", "too many requests", "resource_exhausted",
-                 "tokens per minute", "request too large"]   # Groq: over the per-minute token cap: wait, or another Goober
+                 "tokens per minute", "request too large",   # Groq: over the per-minute token cap: wait, or another Goober
+                 "insufficient usd or diem balance", "insufficient balance", "insufficient credits"]  # paid: out of credit
 CTX_PATTERNS = ["context length", "maximum context", "conversation is too long", "context window"]
 
 
@@ -43,6 +44,7 @@ class AgentConfig:
     auth_group: str = ""                     # agents sharing one login: verifying after auth covers the whole group
     oc_session: bool = False                 # opencode: keep one session per agent (`run --format json -s <id>`)
     requires_env: str = ""                   # e.g. OPENROUTER_API_KEY: not routable until that key is saved
+    key_file: Tuple[str, str] = ("", "")     # or: the CLI's own login file (~-relative JSON path, field) holds the key
     logs_prompts: bool = False               # stealth/eval model: provider logs prompts; don't send secrets
     # (prompt text, reply) pairs answered automatically in interactive sessions, e.g. keychain fallbacks
     auto_answers: List[Tuple[str, str]] = field(default_factory=list)
@@ -177,9 +179,10 @@ ROSTER = [
     AgentConfig("VEEP", "Venice CLI", ["venice", "chat", "-m", "{model}", "--no-stream", "--strip-thinking",
                                        "--no-venice-prompt", "-q", "-f", "raw", "--", "{prompt}"],
                 ["venice", "config", "init"], "Private open models (DeepSeek, Qwen, GLM), uncensored",
-                model="deepseek-v4-1-flash-1017", requires_env="VENICE_API_KEY",
+                model="deepseek-v4-1-flash-1017", requires_env="VENICE_API_KEY", key_file=(".venice/config.json", "api_key"),
                 tier="paid", tier_note="Venice API credits (pay per token, DIEM or USDC); no free tier",
-                auth_hint="Save VENICE_API_KEY in the keys panel (create one at venice.ai/settings/api and add credits). "
+                auth_hint="Click Auth and paste your Venice API key, or save VENICE_API_KEY in the keys panel (create one "
+                          "at venice.ai/settings/api and add credits). "
                           "Change the model with VEEP_MODEL (any id from `venice models`)."),
 ]
 
@@ -272,6 +275,7 @@ def clean_output(raw: bytes, prompt: str = "") -> str:
     if prompt:
         s = s.replace(prompt.replace("\r\n", "\n"), "")  # some CLIs (codex) echo the prompt back
     s = re.sub(r"(?m)^\s*> [\w-]+ · \S+\s*$\n?", "", s)   # opencode/kilo one-shot banner: "> build · big-pickle"
+    s = re.sub(r"[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏✔✖] Thinking\.\.\.", "", s)       # venice's spinner frames (it runs in a PTY)
     return s.strip()
 
 
@@ -595,7 +599,11 @@ class AgentManager:
         return self.installed(a) and self.has_required_env(a)
 
     def has_required_env(self, a: AgentState) -> bool:
-        return not a.config.requires_env or bool(self.read_env_file().get(a.config.requires_env))
+        if not a.config.requires_env or self.read_env_file().get(a.config.requires_env): return True
+        path, field_ = a.config.key_file
+        if not path: return False
+        try: return bool(json.loads((Path.home() / path).read_text()).get(field_))
+        except (OSError, ValueError, AttributeError): return False
 
     def all_states(self) -> List[dict]:
         for a in self.agents.values(): a.is_available()
@@ -880,8 +888,8 @@ class AgentManager:
         a.turns_used = max(0, a.turns_used - 1)  # health pings don't count against context
         if verdict == "OK" and "ok" not in out.lower():
             verdict = "ERROR"
-        if verdict in ("OK", "AUTH"):
-            a.auth_status = "READY" if verdict == "OK" else "NEEDS_AUTH"
+        if verdict in ("OK", "AUTH", "RATE"):    # RATE: the provider took the login (a limit or no credit; cooling down)
+            a.auth_status = "NEEDS_AUTH" if verdict == "AUTH" else "READY"
         elif verdict == "ERROR" and a.auth_status == "UNKNOWN":
             a.auth_status = "NEEDS_AUTH"
         self.persist(a)

@@ -76,7 +76,7 @@ SECRET_FILES = [".config/goober/link.key", ".config/gh/hosts.yml", ".local/share
                 ".local/share/kilo/auth.json", ".codex/auth.json", ".gemini/antigravity-cli/antigravity-oauth-token",
                 ".gemini/google_accounts.json", ".config/antigravity/credential-user-scope", ".copilot/config.json",
                 ".grok/auth.json", ".vibe/.env", ".config/acli/global_auth_config.yaml", ".claude/.credentials.json",
-                ".local/share/amp/secrets.json", ".config/goober/telegram.json"]
+                ".local/share/amp/secrets.json", ".config/goober/telegram.json", ".venice/config.json"]
 TOKENISH = re.compile(r"[A-Za-z0-9_\-./+=]{20,}")
 
 
