@@ -126,13 +126,14 @@ def git(cwd, *args):
 
 
 class Sync(unittest.TestCase):
-    def test_rebases_onto_upstream_and_pushes(self):
+    def fork(self, mine: str, theirs: str):
+        """upstream 'up' with a commit to theirs.txt, a fork with a commit to `mine` on ai-goober-swarm."""
         s = Path(tempfile.mkdtemp())
         git(s, "init", "-q", "-b", "main", "up"); git(s / "up", "commit", "-q", "--allow-empty", "-m", "base")
         git(s, "clone", "-q", "--bare", "up", "fork.git"); git(s, "clone", "-q", "fork.git", "work")
         git(s / "work", "checkout", "-q", "-b", "ai-goober-swarm")
-        (s / "work" / "mine.txt").write_text("mine"); git(s / "work", "add", "."); git(s / "work", "commit", "-q", "-m", "mine")
-        (s / "up" / "theirs.txt").write_text("theirs"); git(s / "up", "add", "."); git(s / "up", "commit", "-q", "-m", "theirs")
+        (s / "work" / mine).write_text("mine"); git(s / "work", "add", "."); git(s / "work", "commit", "-q", "-m", "mine")
+        (s / "up" / theirs).write_text("theirs"); git(s / "up", "add", "."); git(s / "up", "commit", "-q", "-m", "theirs")
         ws = workspace(s / "work")
         ws._github = lambda: {"slug": "me/x", "default": "main", "parent": "them/x", "parent_default": "main"}
         real = ws._git
@@ -142,6 +143,17 @@ class Sync(unittest.TestCase):
                 args = args[:3] + [str(s / "up")]
             return real(args, cwd, timeout)
         ws._git = local
+        return s, ws
+
+    def test_conflict_changes_nothing(self):
+        s, ws = self.fork("same.txt", "same.txt")
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=s / "work", capture_output=True, text=True).stdout
+        self.assertIn("[GIT CONFLICT]", res := ws.sync_upstream())
+        self.assertIn("same.txt", res)
+        self.assertEqual(subprocess.run(["git", "rev-parse", "HEAD"], cwd=s / "work", capture_output=True, text=True).stdout, head)
+
+    def test_rebases_onto_upstream_and_pushes(self):
+        s, ws = self.fork("mine.txt", "theirs.txt")
         self.assertIn("Rebased ai-goober-swarm onto upstream/main", ws.sync_upstream())
         self.assertIn("already has everything", ws.sync_upstream())
         self.assertTrue((s / "work" / "theirs.txt").exists())

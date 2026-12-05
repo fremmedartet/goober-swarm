@@ -158,11 +158,13 @@ class WorkspaceManager:
         if rc != 0: return f"[GIT ERROR] fetch {remote}/{base}: {out[-400:]}"
         _, behind = self._git(["rev-list", "--count", f"HEAD..{remote}/{base}"])
         if behind.strip() == "0": return f"[GIT OK] {branch} already has everything from {remote}/{base}."
+        self._identity(self.active_repo)   # rebasing writes commits: it needs an author
         rc, out = self._git(["rebase", f"{remote}/{base}"])
         if rc != 0:
             _, conflicts = self._git(["diff", "--name-only", "--diff-filter=U"])
             self._git(["rebase", "--abort"])
-            return (f"[GIT CONFLICT] Rebasing {branch} onto {remote}/{base} conflicts in: {conflicts.strip() or '?'}. "
+            if not conflicts.strip(): return f"[GIT ERROR] Rebasing {branch} onto {remote}/{base} failed; nothing changed: {out[-400:]}"
+            return (f"[GIT CONFLICT] Rebasing {branch} onto {remote}/{base} conflicts in: {', '.join(conflicts.split())}. "
                     "Nothing changed. Resolve by hand: @READ those files, then merge their changes into yours.")
         protected = branch in (gh["default"], "main", "master")
         rc, push = self._git(["push", "-u", "origin", branch] + ([] if protected else ["--force-with-lease"]), timeout=180)
