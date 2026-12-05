@@ -49,7 +49,11 @@ for next; `@READ:path:200-400` returns just those lines.
   same turn as its reads is held until it has seen their results.
 - Tool-call markup that some models leak after a tag (`</tool_call:…>` and the like) is removed before anything runs.
 - `@SPLIT` creates a [subtask](concepts.html#subtasks) and the orchestrator [chooses](concepts.html#choosing) who does
-  it; `@TO` gives it to one named teammate. Helpers can't use either.
+  it; `@TO` gives it to one named teammate. Helpers can't use either. A lead that splits again while parts are
+  running is told which are still open; `@CANCEL:s4,s5` stops the ones it no longer needs (their late reports are
+  ignored). Messages meant for the lead follow it when the lead changes.
+- Changing how a Goober's CLI is run? `@RUN` the exact command with a trivial prompt before proposing it: a flag
+  that appears in `--help` can still reject the value you give it.
 - `@RUN` and `@SERVE` follow your [run permissions](concepts.html#running). Commands run in the repo inside the VM,
   with secrets stripped from the environment. Servers stop when the task ends.
 - `@SHOT` screenshots a repo file or `http://localhost:PORT` ([seeing the work](concepts.html#seeing)); `@FETCH`
