@@ -23,6 +23,14 @@ class Holder:   # the bits of SwarmOrchestrator that _edit and _fit use
 
 
 class Tags(unittest.TestCase):
+    def test_blaming_own_tools_is_recognised(self):
+        """A Goober whose CLI tools are off (on purpose) mustn't give up: such a @BLOCKED is held with a hint."""
+        for s in ("Shell access was denied for all five investigations", "I have no shell access",
+                  "permission to run the command was rejected"):
+            self.assertTrue(P.OWN_TOOLS_RE.search(s), s)
+        for s in ("The npm package was not found", "tests failed", "iFlow shut down in April"):
+            self.assertFalse(P.OWN_TOOLS_RE.search(s), s)
+
     def test_leaked_markup_is_cut(self):
         self.assertEqual(P.MARKUP_RE.sub("", "git log -1</arg_value:6124c78e></tool_call:6124c78e>"), "git log -1")
         self.assertEqual(P.MARKUP_RE.sub("", 'echo "a<b>c"'), 'echo "a<b>c"')
