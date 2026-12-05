@@ -255,7 +255,8 @@ Files changed: {files}
 The lead's report: {report}
 1. Is EVERYTHING the goal asks for done (every step it names: tests run, commit, pull request, ...)? Check, don't
    trust the report: @GIT:STATUS, @DIFF, and @READ the changed files.
-2. @RUN the tests if the repo has any. Fix only clear bugs yourself, with @EDIT.
+2. @RUN the tests if the repo has any. If the change can be tried for real (a command it changes, a page, a CLI
+   flag), try it with @RUN: passing tests aren't proof. Fix only clear bugs yourself, with @EDIT.
 Then reply @DONE:APPROVED <what you checked/fixed> if it is all done and good, or
 @DONE:CHANGES NEEDED <exactly what is missing or wrong>."""
 

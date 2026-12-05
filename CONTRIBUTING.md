@@ -8,6 +8,9 @@ Goober Swarm is developed partly by Goober Swarm. Whether you're a person or a G
 - **Change only what the task needs.** Prefer `@EDIT` (search/replace) to rewriting whole files.
 - **Test.** `python3 -m unittest discover -s orchestrator/tests -v` must pass. Add a test for what you fix or build
   to `orchestrator/tests/`; tests use the standard library only and nothing outside a temporary folder.
+- **Try it for real when you can.** Changed how a Goober's CLI is run (orchestrator/agents.py)? @RUN that exact
+  command with a trivial prompt (the CLIs are signed in inside the VM) and put what came back in the PR. A flag that
+  appears in `--help` can still reject the value you give it.
 - **Never commit secrets**: no API keys, tokens, IP addresses or personal details, in code, tests or messages.
 - **Propose, don't merge.** Commit with a clear message (`@GIT:COMMIT:message`), then `@GIT:PR:title|what and why`.
   A person reviews and merges.
