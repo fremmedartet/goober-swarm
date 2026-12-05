@@ -187,6 +187,14 @@
   .repolist div { display:flex; gap:8px; align-items:center; padding:4px 6px; border-radius:6px; font-size:12px; }
   .repolist div.on { background:#1f6feb22; border:1px solid #1f6feb55; }
   .repolist .u { color:#8b949e; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; }
+  #askdlg { position:fixed; inset:0; background:#000b; display:none; align-items:flex-start; justify-content:center; z-index:60; padding:110px 14px; }
+  #askdlg.open { display:flex; }
+  #askdlg .box { background:#161b22; border:1px solid #30363d; border-radius:10px; padding:16px 18px; width:100%; max-width:460px;
+    display:flex; flex-direction:column; gap:10px; box-shadow:0 12px 40px #000a; }
+  #askdlg #asktext { color:#c9d1d9; font-size:13px; line-height:1.5; white-space:pre-line; }
+  #askdlg #askin { display:none; font-family:inherit; } #askdlg.input #askin { display:block; }
+  #askdlg .btns { display:flex; justify-content:flex-end; gap:8px; margin-top:4px; }
+  #askdlg .btns button { padding:6px 14px; font-size:12px; } #askdlg #askyes.danger { background:#da3633; border-color:#f85149; }
   #keydlg { position:fixed; inset:0; background:#000a; display:none; align-items:flex-start; justify-content:center; z-index:41; padding:80px 14px; }
   #keydlg.open { display:flex; } #keydlg .box { background:#161b22; border:1px solid #30363d; border-radius:10px; padding:12px 16px; width:100%; }
   #setdlg { position:fixed; inset:0; background:#000a; display:none; align-items:flex-start; justify-content:center; z-index:40; padding:60px 14px; }
@@ -490,6 +498,10 @@
     <div class="meta">Start tasks, get told when they're done, answer your Goobers' questions and approve commands and
       Gooberverse requests from your phone. Only your own chat can use the bot.</div>
     <div id="tgbody" class="meta">…</div></div></div></div>
+<div id="askdlg"><div class="box" role="dialog" aria-modal="true" aria-labelledby="asktitle">
+  <b id="asktitle"></b><div id="asktext"></div>
+  <input id="askin" autocomplete="off" spellcheck="false">
+  <div class="btns"><button class="mini sec" id="askno">Cancel</button><button class="mini" id="askyes">OK</button></div></div></div>
 <div id="keydlg" onclick="if(event.target===this)this.classList.remove('open')"><div class="box" style="max-width:560px">
   <div style="display:flex;justify-content:space-between;align-items:center"><b id="keytitle"></b>
     <button class="mini sec" onclick="$('keydlg').classList.remove('open')">Close</button></div>
@@ -529,7 +541,26 @@ async function api(u, body, okMsg, method) {
 }
 function dm() { const m = v('dmi'); if (!m) return; $('dmi').value = ''; api('/api/message', {agent_name:v('dma'), message:m}, 'Message queued'); }
 async function saveEnv() { if (await api('/api/env', {key:v('envk') + '_MODEL', value:v('envv')}, 'Saved')) $('envv').value = ''; }
-async function forgetEnv(k) { if (confirm(`Remove ${k}?`)) await api('/api/env', {key:k, value:''}, `Removed ${k}`); }
+// ---------- our own confirm/prompt (never the browser's popups) ----------
+// ask({title, text, ok, danger, value}) → true/false; with `value` (a string) it asks for text → the text or null.
+function ask({title = 'Are you sure?', text = '', ok = 'OK', cancel = 'Cancel', danger = false, value} = {}) {
+  return new Promise(done => {
+    const dlg = $('askdlg'), inp = $('askin'), yes = $('askyes'), no = $('askno'), input = typeof value === 'string';
+    $('asktitle').textContent = title; $('asktext').textContent = text;
+    yes.textContent = ok; no.textContent = cancel; yes.classList.toggle('danger', danger);
+    dlg.classList.toggle('input', input); inp.value = input ? value : '';
+    const before = document.activeElement;
+    const end = res => { dlg.classList.remove('open'); document.removeEventListener('keydown', key, true);
+      dlg.onclick = yes.onclick = no.onclick = null; if (before && before.focus) before.focus(); done(res); };
+    const key = e => { if (e.key === 'Escape') { e.preventDefault(); end(input ? null : false); }
+      else if (e.key === 'Enter' && (input || document.activeElement !== no)) { e.preventDefault(); end(input ? inp.value : true); } };
+    yes.onclick = () => end(input ? inp.value : true); no.onclick = () => end(input ? null : false);
+    dlg.onclick = e => { if (e.target === dlg) end(input ? null : false); };
+    document.addEventListener('keydown', key, true);
+    dlg.classList.add('open'); setTimeout(() => (input ? inp : danger ? no : yes).focus(), 30);
+  });
+}
+async function forgetEnv(k) { if (await ask({title: `Remove ${k}?`, text: 'Goobers that use it stop working until it is saved again.', ok: 'Remove', danger: true})) await api('/api/env', {key:k, value:''}, `Removed ${k}`); }
 // ---------- signing a Goober in: its CLI's login (terminal) and/or its API key (the one place keys are entered) ----------
 function authGoober(n) {
   const a = (last && last.agents || []).find(x => x.name === n);
@@ -549,7 +580,7 @@ function authGoober(n) {
   $('keydlg').classList.add('open'); setTimeout(() => $('keyin') && $('keyin').focus(), 50);
 }
 async function saveKey(n, remove) {
-  if (remove && !confirm('Remove this key? Goobers that use it stop working until you add one again.')) return;
+  if (remove && !await ask({title: 'Remove this key?', text: 'Goobers that use it stop working until you add one again.', ok: 'Remove', danger: true})) return;
   const key = remove ? '' : $('keyin').value.trim(); if (!remove && !key) return;
   const d = await api(`/api/agents/${n}/key`, {key});
   if (d) { $('keydlg').classList.remove('open'); if (!remove) toast(d.output + `: checking ${n}…`); }
@@ -852,7 +883,7 @@ async function verseSay(rid) {
   el.value = ''; el.blur();
   await api(`/api/verse/rooms/${rid}/say`, {text}); roomsKey = '';
 }
-async function verseCloseRoom(rid) { if (confirm('Remove this conversation here?')) { await api(`/api/verse/rooms/${rid}`, {}, null, 'DELETE'); roomsKey = ''; } }
+async function verseCloseRoom(rid) { if (await ask({title: 'Remove this conversation?', text: 'It disappears from your Gooberverse page.', ok: 'Remove', danger: true})) { await api(`/api/verse/rooms/${rid}`, {}, null, 'DELETE'); roomsKey = ''; } }
 async function verseAsk() {
   const brief = $('vhbrief').value.trim(); if (!brief) return toast('Say what you need help with');
   const files = v('vhfiles').split(/[,\s]+/).filter(Boolean);
@@ -860,7 +891,7 @@ async function verseAsk() {
   if (d) { $('vhbrief').value = ''; $('vhfiles').value = ''; $('vhwhole').checked = false; $('vhfiles').disabled = false; helpKey = ''; }
 }
 async function verseHelp(req, accept) { await api(`/api/verse/help/${req}`, {accept}); helpKey = ''; }
-async function verseApply(req) { if (confirm('Write the files they sent back into your repo?')) { await api(`/api/verse/asks/${req}/apply`, {}); helpKey = ''; } }
+async function verseApply(req) { if (await ask({title: 'Apply their work?', text: 'The files they sent back are written into your repo.', ok: 'Apply'})) { await api(`/api/verse/asks/${req}/apply`, {}); helpKey = ''; } }
 async function verseDismiss(kind, req) { await api(`/api/verse/list/${kind}/${req}`, {}, null, 'DELETE'); helpKey = ''; }
 async function verseAskFiles(req, el) {
   const d = askFiles[req] || await fetch(`/api/verse/asks/${req}`).then(r => r.json()).catch(() => null);
@@ -888,7 +919,7 @@ async function verseJoin(link) {
 }
 async function verseCancelJoin(id) { await api(`/api/verse/joining/${id}`, {}, null, 'DELETE'); verseKey = ''; }
 async function verseDecide(id, accept) { await api(`/api/verse/requests/${id}`, {accept}); verseKey = ''; }
-async function verseRemove(id, name) { if (confirm(`Disconnect from ${name}?`)) { await api(`/api/verse/friends/${id}`, {}, null, 'DELETE'); verseKey = ''; } }
+async function verseRemove(id, name) { if (await ask({title: `Disconnect from ${name}?`, text: 'You stop being friends; connecting again needs a new invite.', ok: 'Disconnect', danger: true})) { await api(`/api/verse/friends/${id}`, {}, null, 'DELETE'); verseKey = ''; } }
 
 // ---------- Goober-dex ----------
 let dexFilt = 'all';
@@ -1059,7 +1090,7 @@ const SUB_COL = {queued:'#8b949e', running:'#d29922', done:'#3fb950', blocked:'#
 
 async function newTask() {
   const t = v('taskin'); if (!t) return;
-  if (CHATTY.test(t) && confirm('This sounds like a conversation, not work.\nStart a 🗣 Conversation with this topic instead?')) return newChat();
+  if (CHATTY.test(t) && await ask({title: 'Start a conversation instead?', text: 'This sounds like a conversation, not work. Start a 🗣 Conversation with this topic?', ok: 'Start conversation', cancel: 'No, a task'})) return newChat();
   askNotify();
   const d = await api('/api/tasks', {goal:t, lead_agent:v('lead') || null}, 'Task started');
   if (d) { $('taskin').value = ''; openTask(d.task_id); }
@@ -1090,14 +1121,15 @@ async function newTemplate(tpl) {
 async function deleteTask(tid, ev) {
   if (ev) ev.stopPropagation();
   const t = last && last.tasks.find(x => x.id === tid);
-  if (!confirm(`Delete this task${t && ['RUNNING', 'PAUSED'].includes(t.status) ? ' (it will be cancelled)' : ''} and its messages?\nFiles the swarm wrote stay in the workspace.`)) return;
+  if (!await ask({title: `Delete this task${t && ['RUNNING', 'PAUSED'].includes(t.status) ? ' (it will be cancelled)' : ''}?`,
+                  text: 'Its messages are deleted too. Files the swarm wrote stay in the workspace.', ok: 'Delete', danger: true})) return;
   const r = await fetch(`/api/tasks/${tid}`, {method:'DELETE'});
   if (!r.ok) return toast('Delete failed', true);
   if (selTask === tid) { selTask = null; showTab('tasks'); }
   toast('Task deleted'); tick();
 }
 async function clearFinished() {
-  if (!confirm('Delete every finished task and its messages?')) return;
+  if (!await ask({title: 'Delete every finished task?', text: 'Their messages are deleted too. Files stay in the workspace.', ok: 'Delete all', danger: true})) return;
   const d = await api('/api/tasks/clear-finished', {}); if (d) toast(`Deleted ${d.deleted} task(s)`);
 }
 function retryTask(tid, ev) { ev.stopPropagation(); api(`/api/tasks/${tid}/retry`, {}, 'Handing it to a different lead'); }
@@ -1106,8 +1138,9 @@ async function decideRun(rid, decision, cmd) {
   let pattern = '';
   if (decision === 'always') {
     const meta = /[;&|`$<>(){}\n]/.test(cmd), first = cmd.trim().split(/\s+/)[0];
-    pattern = prompt('Always allow commands matching (the exact command, or a pattern with *).\nPatterns never match commands that chain with ; && | etc.',
-                     meta ? cmd : (cmd.trim() === first ? cmd.trim() : first + ' *'));
+    pattern = await ask({title: 'Always allow commands like this', ok: 'Always allow',
+      text: 'The exact command, or a pattern with * (e.g. "pytest *"). Patterns never match commands that chain with ; && | and the like.',
+      value: meta ? cmd : (cmd.trim() === first ? cmd.trim() : first + ' *')});
     if (pattern === null) return;
   }
   api(`/api/runs/${rid}`, {decision, pattern}, decision === 'deny' ? 'Denied' : 'Allowed');
@@ -1126,7 +1159,7 @@ function renderTg(d) {
   const b = $('tgbody'), key = JSON.stringify(d);
   if (b.dataset.key === key || b.contains(document.activeElement)) return;
   b.dataset.key = key;
-  const off = `<button class="mini sec" onclick="if(confirm('Disconnect Telegram? The bot forgets your chat and its token.'))tgForget()">Disconnect</button>`;
+  const off = `<button class="mini sec" onclick="ask({title: 'Disconnect Telegram?', text: 'The bot forgets your chat and its token.', ok: 'Disconnect', danger: true}).then(y => y && tgForget())">Disconnect</button>`;
   if (d.paired) {
     b.innerHTML = `<div class="row" style="flex-wrap:wrap"><span class="online">● Paired with ${esc(d.who)}</span> via <b>@${esc(d.bot)}</b>
       ${d.running ? '' : `<span class="offline">· not reaching Telegram${d.error ? ': ' + esc(d.error) : ''}</span>`}</div>
@@ -1174,7 +1207,7 @@ function renderTs(d) {
       ${d.ip_url && d.ip_url !== d.url ? `<div>or <code>${esc(d.ip_url)}</code> (if the name doesn't resolve: turn on MagicDNS on that device)</div>` : ''}
       <div>⚠ The swarm has no password: everyone and every device on this tailnet can use it. Keep the tailnet to your own devices.</div>
       <div class="row"><button class="mini sec" onclick="tsDo('down')" title="Leave the tailnet for now; Connect again needs no sign-in">Disconnect</button>
-        <button class="mini sec" onclick="if(confirm('Sign this VM out of Tailscale?'))tsDo('logout')">Sign out</button></div>`;
+        <button class="mini sec" onclick="ask({title: 'Sign this VM out of Tailscale?', text: 'Other devices can no longer open the swarm until you sign in again.', ok: 'Sign out', danger: true}).then(y => y && tsDo('logout'))">Sign out</button></div>`;
     return;
   }
   if (d.state === 'NeedsLogin' && d.auth_url) {
@@ -1641,7 +1674,7 @@ if (startHash.startsWith('#task=')) openTask(startHash.slice(6));  // deep link 
 else if (startHash.startsWith('#join=')) {   // from goober-swarm.github.io/join.html: someone's invite
   showTab('verse'); $('vjoin').value = 'https://goober-swarm.github.io/join.html#' + decodeURIComponent(startHash.slice(6));
   history.replaceState(null, '', '#verse');
-  setTimeout(() => { if (confirm('Join this swarm\'s Gooberverse?\nThey get a request, and you\'re connected once they accept.')) verseJoin(); }, 600);
+  setTimeout(async () => { if (await ask({title: 'Join this swarm\'s Gooberverse?', text: 'They get a request, and you\'re connected once they accept.', ok: 'Ask to join'})) verseJoin(); }, 600);
 }
 else showTab(['#chat', '#terms', '#verse'].includes(startHash) ? startHash.slice(1) : startHash === '#goobers' ? 'terms' : 'tasks');
 tick(); setInterval(tick, 1500);
