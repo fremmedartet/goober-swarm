@@ -80,7 +80,8 @@ TAG_LINES = [
             "                          =======\n                          new lines\n                          >>>>>>> REPLACE\n"
             "                        (SEARCH must match exactly once). Prefer it to @WRITE for existing files."),
     ("all", "  @WRITE:path           followed by a fenced code block with the FULL file content (new or small files)"),
-    ("all", "  @RUN:command          run a shell command in the repo (tests, builds); output comes back next turn"),
+    ("all", "  @RUN:command          run a shell command in the repo (tests, builds); output comes back next turn.\n"
+            "                        Several lines: a heredoc (python3 - <<'PY' … PY) or @RUN: then a fenced block"),
     ("all", "  @SEARCH:regex|glob    ripgrep the repo (glob optional, e.g. *.py); matching lines come back"),
     ("all", "  @DIFF:path            uncommitted changes (git diff; path optional)"),
     ("all", "  @SHOT:target size | steps   SEE a page: target = repo file (page.html) or http://localhost:PORT;\n"
@@ -175,6 +176,24 @@ def safe_readonly(cmd: str, repo) -> bool:
         elif prog in ("sort", "tree"):
             if any(a.startswith(("-o", "--output")) for a in args): return False
     return True
+
+
+HEREDOC_RE = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_]\w*)\1")
+
+
+def run_body(reply: str, end: int, arg: str) -> str:
+    """@RUN takes more than its line when it has to: a heredoc (`python3 - <<'PY'` … `PY`) gets the lines up to its
+    end marker, and a bare `@RUN:` followed by a fenced block runs the block."""
+    rest = reply[end:]
+    if m := HEREDOC_RE.search(arg):
+        lines, body = rest.split("\n")[1:], []
+        for ln in lines:
+            body.append(ln)
+            if ln.strip() == m.group(2): return arg + "\n" + "\n".join(body)
+        return arg   # no end marker: leave it (the shell will say so)
+    if not arg and (f := re.match(r"\n" + BT3 + r"[^\n]*\n([\s\S]*?)\n" + BT3, rest)):
+        return f.group(1)
+    return arg
 
 
 def split_search(arg: str):
@@ -840,8 +859,11 @@ class SwarmOrchestrator:
                     "  can be built AT THE SAME TIME, describe each with @SPLIT:brief|files it owns. The orchestrator\n"
                     "  picks the best-suited teammate for each part and they run in parallel. Briefs must be complete and\n"
                     "  self-contained. Never split trivial work or split just to involve more agents.\n"
+                    "- Investigating something? Keep it short: once a few probes have shown the answer, act on it (tests and\n"
+                    "  the reviewer catch mistakes). Don't keep digging for certainty; if you truly can't tell, @ASK.\n"
                     "- Results come back to you: review them (@READ, @RUN tests), integrate and fix.\n"
-                    "- @DONE only when the goal is complete and every part has reported back.\n"
+                    "- Do EVERY step the goal names (tests, commit, pull request, ...). @DONE only when all of them are done\n"
+                    "  and every part has reported back.\n"
                     + tags_help("lead")
                     + f"GOAL: {m.goal}\n{files}Subtasks so far: {self._subs_summary(task)}\nFROM {m.sender}:\n{m.body}")
         sub = self._sub(task, m.sub)
@@ -1603,6 +1625,7 @@ class SwarmOrchestrator:
         seen_cmds: Set[Tuple[str, str]] = set()
         for c in CMD_RE.finditer(reply):
             cmd, arg = c.group(1), MARKUP_RE.sub("", c.group(2)).strip()
+            if cmd == "RUN": arg = run_body(reply, c.end(), arg)
             if cmd != "DONE":   # the same tag twice in one reply (models repeat themselves) runs once
                 if (cmd, arg) in seen_cmds: continue
                 seen_cmds.add((cmd, arg))

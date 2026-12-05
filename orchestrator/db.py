@@ -2,7 +2,8 @@ import json, sqlite3, time
 from pathlib import Path
 from typing import Dict, List
 
-META_KEYS = ("kind", "view", "participants", "files", "reviewed", "pending_done", "asking")  # extra task fields kept in the JSON `meta` column
+META_KEYS = ("kind", "view", "participants", "files", "reviewed", "pending_done", "asking", "lead_reads", "failed",
+             "restart_resume", "errors")  # extra task fields kept in the JSON `meta` column
 
 # Columns added after the first release: (table, column, DDL). Applied automatically to existing databases.
 MIGRATIONS = [

@@ -5,6 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import agents as A            # noqa: E402
+import db as DB               # noqa: E402
 import git_fs                 # noqa: E402
 import protocol as P          # noqa: E402
 
@@ -42,6 +43,15 @@ class Tags(unittest.TestCase):
         self.assertEqual(P.split_search("foo|*.py"), ("foo", "*.py"))
         self.assertEqual(P.split_search("x|orchestrator/"), ("x", "orchestrator/"))
         self.assertEqual(P.split_search("x|agents.py"), ("x", "agents.py"))
+
+    def test_run_takes_heredocs_and_blocks(self):
+        reply = "@RUN:python3 - <<'PY'\nimport sys\nprint(1)\nPY\n@DONE:x"
+        c = next(P.CMD_RE.finditer(reply))
+        self.assertEqual(P.run_body(reply, c.end(), c.group(2)), "python3 - <<'PY'\nimport sys\nprint(1)\nPY")
+        reply = f"@RUN:\n{FENCE}bash\nls\nwc -l x\n{FENCE}\n"
+        c = next(P.CMD_RE.finditer(reply))
+        self.assertEqual(P.run_body(reply, c.end(), c.group(2)), "ls\nwc -l x")
+        self.assertEqual(P.run_body("@RUN:ls\nmore", 7, "ls"), "ls")
 
     def test_edit_tag_parses(self):
         reply = f"@EDIT:s.py\n{FENCE}python\n<<<<<<< SEARCH\na = 1\n=======\na = 10\n>>>>>>> REPLACE\n{FENCE}\n@DONE:ok"
@@ -147,6 +157,16 @@ class Quotas(unittest.TestCase):
         self.assertEqual(A.reset_secs(out), 124 * 3600 + 19 * 60 + 19)
         self.assertEqual(A.reset_secs("rate limit, try again in 3m"), 180)
         self.assertEqual(A.reset_secs("boom"), 0)
+
+
+class TaskState(unittest.TestCase):
+    def test_what_a_restart_needs_is_saved(self):
+        d = DB.SwarmDB(os.path.join(tempfile.mkdtemp(), "t.db"))
+        t = {"id": "t1", "goal": "g", "lead": "A", "status": "PAUSED", "steps": 0, "result": "", "subtasks": [],
+             "active": [], "failed": {"X": 1.0}, "restart_resume": True, "lead_reads": ["a.py"], "errors": 2}
+        d.save_task(t)
+        u = d.load_tasks()["t1"]
+        for k in ("failed", "restart_resume", "lead_reads", "errors"): self.assertEqual(u.get(k), t[k], k)
 
 
 def git(cwd, *args):
