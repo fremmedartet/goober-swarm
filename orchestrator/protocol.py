@@ -29,7 +29,7 @@ BT3 = chr(96) * 3
 WRITE_RE = re.compile(r"^@WRITE:[ \t]*([^\n]+?)[ \t]*\n" + BT3 + r"[^\n]*\n([\s\S]*?)\n?" + BT3 + r"[ \t]*$", re.MULTILINE)
 OWN_TOOLS_RE = re.compile(r"(shell|bash|terminal|tool|command|permission)s?\b[^.\n]{0,60}\b(denied|rejected|blocked|"
                           r"not (?:available|allowed|permitted))|(?:no|without) (?:shell|terminal|tool) access", re.I)
-CMD_RE = re.compile(r"^@(TO|SPLIT|CANCEL|READ|RUN|SHOT|SHOW|FETCH|SEARCH|DIFF|SERVE|ASK|GIT|DONE|BLOCKED):[ \t]*(.*)$", re.MULTILINE)
+CMD_RE = re.compile(r"^@(TO|SPLIT|CANCEL|WAIT|READ|RUN|SHOT|SHOW|FETCH|SEARCH|DIFF|SERVE|ASK|GIT|DONE|BLOCKED):[ \t]*(.*)$", re.MULTILINE)
 # Some models leak their own tool-call markup after a tag ("@RUN:ls</arg_value:…></tool_call:…>"): cut it off.
 MARKUP_RE = re.compile(r"\s*</?\s*[｜|]\s*DSML\s*[｜|].*$|\s*</?(?:arg_value|arg_key|tool_call|tool_calls|tool_use|function_call|function_calls|parameter|invoke)\b[^>]*>.*$", re.S)
 LEAK_RE = re.compile(r"</?[a-z_]+:[0-9a-f]{6,}>|</?\s*[｜|]\s*DSML\s*[｜|][^>\n]*>")   # DeepSeek: </｜DSML｜ parameter>   # the same, anywhere: tags with an id suffix never occur in real files
@@ -115,6 +115,7 @@ TAG_LINES = [
     ("all", "  @ASK:question         ask the user something only they can answer; wait for the reply"),
     ("lead", "  @SPLIT:brief|files    one sizeable independent part; the orchestrator picks who does it (parallel)"),
     ("lead", "  @CANCEL:s4,s5         stop parts you no longer need (e.g. before splitting the same work again)"),
+    ("lead", "  @WAIT                 nothing to do until your running parts report: end your turn (their reports wake you)"),
     ("lead", "  @TO:NAME|brief        give a part to one specific teammate"),
     ("all", "  @GIT:STATUS  or  @GIT:COMMIT:message  (commit + push)  or  @GIT:CLONE:owner/repo [branch]  (clone a repo\n"
             "    and work in it; the user may have to approve)  or  @GIT:REPOS  (repos in the workspace)  or\n"
@@ -1873,6 +1874,14 @@ class SwarmOrchestrator:
                         self._finish(tid, "DONE", arg)
                 else:
                     self.log_msg(target, sender, "DONE", arg, tid)
+            elif cmd == "WAIT" or (cmd == "BLOCKED" and task and is_lead and not is_helper and self._open_subs(task)
+                                   and not [c for c in CMD_RE.finditer(reply) if c.group(1) not in ("BLOCKED", "WAIT")]):
+                # a lead waiting for its parts isn't blocked (FIZZ ended task 7 with "@BLOCKED waiting for s1, s3, s5")
+                open_ = [s["id"] for s in self._open_subs(task)] if task else []
+                if open_ and is_lead:
+                    self.log_msg(target, "ORCHESTRATOR", "SYSTEM", f"⏳ {target} waits for {', '.join(open_)}", tid)
+                else:
+                    fb.append("[WAIT] None of your parts is running: carry on, or @DONE / @BLOCKED.")
             elif cmd == "BLOCKED":
                 acted = [c.group(1) for c in CMD_RE.finditer(reply) if c.group(1) not in ("BLOCKED", "DONE")]
                 if task and (acted or fb):   # it gave up in the same turn it did things: see how they went first
