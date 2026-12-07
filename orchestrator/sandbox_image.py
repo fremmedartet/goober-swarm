@@ -171,5 +171,6 @@ def validate_sandbox_manifest(manifest_path, artifact_path, rootfs, *,
         "image_id": image_id if isinstance(image_id, str) else None,
         "architecture": architecture if isinstance(architecture, str) else None,
         "artifact_digest_verified": digest_verified,
+        "runtime_executables": list(executables) if valid_executables else [],
         "image_readiness": image_report,
     }
