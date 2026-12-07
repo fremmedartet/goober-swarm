@@ -85,8 +85,15 @@ The first discovery increment is deliberately read-only with respect to the acti
   or model availability.
 - Candidates appear in the registry summary as `discovered_models`; they are not added to the
   active Goober roster and cannot be selected as free models.
-- This is a manual catalogue import, not the scheduled Goober Scout. Verification, capability
-  probes, benchmarks, approvals, audit history, and configurable scheduling remain future work.
+- This is a manual catalogue import, not the scheduled Goober Scout.
+- A separate explicit `POST /api/discovery/openrouter/probe` call can test one imported `:free`
+  candidate. It requires `OPENROUTER_API_KEY` in the local Goober env file, sends one synthetic
+  request capped at 8 output tokens with a 12-second timeout, and stores only a reachability
+  result. Paid IDs, curated models, and non-discovery records are rejected.
+- A successful probe does **not** verify free-tier terms, pricing, tool use, streaming, quality,
+  or model availability beyond that single request. It never changes `UNKNOWN` classification,
+  sets `verified`, or registers a Goober. No automatic or scheduled probes run.
+- Benchmarks, approvals, audit history, and configurable scheduling remain future work.
 
 ## Configuration sketch {#configuration}
 
