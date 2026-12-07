@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel
-import benchmark, browser, git_fs, sandbox_image, tailscale
+import benchmark, browser, git_fs, sandbox_image, sandbox_self_test, tailscale
 from telegram import Telegram
 from link import Verse
 from agents import AgentManager
@@ -207,6 +207,26 @@ async def api_sandbox_readiness():
         "artifact_digest_verified": report.get("artifact_digest_verified", False),
         "image_readiness": report.get("image_readiness", {}),
     }
+
+
+@app.post("/api/sandbox/self-test")
+async def api_sandbox_self_test():
+    """Run a fixed local interpreter smoke test; this is not a model benchmark."""
+    manifest = os.environ.get("GOOBER_SANDBOX_MANIFEST", "").strip()
+    artifact = os.environ.get("GOOBER_SANDBOX_ARTIFACT", "").strip()
+    rootfs = os.environ.get("GOOBER_SANDBOX_ROOTFS", "").strip()
+    if not all((manifest, artifact, rootfs)):
+        raise HTTPException(503, "Sandbox image is not configured")
+    try:
+        result = await asyncio.to_thread(
+            sandbox_self_test.run_sandbox_self_test, manifest, artifact, rootfs,
+        )
+    except Exception as exc:
+        log.warning("Sandbox self-test failed: %s", type(exc).__name__)
+        raise HTTPException(503, "Sandbox self-test failed closed") from exc
+    if not result["passed"]:
+        raise HTTPException(503, "Sandbox self-test did not pass")
+    return result
 
 
 @app.get("/api/benchmarks")
