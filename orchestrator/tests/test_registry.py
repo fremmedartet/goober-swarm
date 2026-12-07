@@ -160,10 +160,10 @@ class TestOpenRouterDiscovery(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             reg = R.Registry(Path(td) / "registry.json")
             payload = json.dumps({"data": [
-                {"id": "vendor/model-new", "name": "New Model", "context_length": 65536,
+                {"id": "vendor/model-new", "name": "<b>New Model</b>\x00", "context_length": 65536,
                  "pricing": {"prompt": "0", "completion": "0.000001", "request": float("nan"),
-                             "image": "0.01\\n<bad>"},
-                 "architecture": {"input_modalities": ["text", "image", "video\\x00<bad>"]},
+                             "image": "0.01\n<bad>"},
+                 "architecture": {"input_modalities": ["text", "image", "video\x00<bad>"]},
                  "supported_parameters": ["tools"]},
                 {"id": "vendor/model-new-2", "name": "Another", "context_length": "unknown"},
             ]}).encode()
