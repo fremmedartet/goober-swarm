@@ -75,3 +75,18 @@ The smoke test checks interpreter startup and the configured bubblewrap invocati
 It does not invoke a model/provider, consume credentials or quota, assess model
 quality, validate arbitrary candidate code, or establish a complete hostile-code
 security boundary. It is intentionally not written to the model benchmark history.
+
+
+## Fixture-only batch check
+
+`POST /api/sandbox/fixture-check` runs one fixed, no-input interpreter fixture
+for each of the ten benchmark case IDs. Every case gets a separately constructed
+manifest-validated executor and a fresh empty temporary workspace; each process
+has a five-second timeout and 1 KiB output cap. The response contains only case
+IDs and pass/fail/cleanup flags.
+
+This validates repeatable sandbox invocation and per-case workspace lifecycle.
+It deliberately does **not** execute the benchmark prompts, evaluate model
+quality, call providers, consume quota, or write to benchmark history. A passing
+result is sandbox plumbing evidence only—not a model score or proof of complete
+hostile-code isolation.
