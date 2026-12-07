@@ -34,6 +34,23 @@ class RestrictedExecutor:
         self.timeout_seconds = timeout_seconds
         self.output_limit = output_limit
 
+    @classmethod
+    def from_manifest(cls, rootfs, manifest_path, artifact_path, *,
+                      host_arch=None, require_bubblewrap=True, **kwargs):
+        """Construct only when the pinned image manifest and rootfs validate."""
+        from sandbox_image import validate_sandbox_manifest
+
+        report = validate_sandbox_manifest(
+            manifest_path, artifact_path, rootfs,
+            host_arch=host_arch, require_bubblewrap=require_bubblewrap,
+        )
+        if not report.get("ready"):
+            raise SandboxUnavailable(
+                "Sandbox image failed readiness validation: "
+                + ", ".join(report.get("errors", ["unknown_validation_error"]))
+            )
+        return cls(rootfs, **kwargs)
+
     def run(self, argv, workspace):
         """Run argv inside bubblewrap. Workspace is the only writable host bind mount."""
         if not isinstance(argv, (list, tuple)) or not argv or any(not isinstance(x, str) or not x or "\x00" in x for x in argv):
