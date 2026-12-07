@@ -23,6 +23,8 @@ class TestRestrictedExecutor(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td) / "root"
             root.mkdir()
+            (root / "proc").mkdir()
+            (root / "dev").mkdir()
             (root / "bin").mkdir()
             (root / "bin" / "python").touch()
             work = Path(td) / "work"
@@ -33,10 +35,36 @@ class TestRestrictedExecutor(unittest.TestCase):
             with self.assertRaises(ValueError):
                 runner.run(["/bin/python", "-c", "pass"], Path(td) / "missing")
 
+    def test_rejects_rootfs_without_real_mountpoints(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "root"
+            root.mkdir()
+            (root / "proc").symlink_to(Path(td))
+            (root / "dev").mkdir()
+            with self.assertRaises(ValueError):
+                R.RestrictedExecutor(root)
+
+    def test_rejects_nonempty_workspace(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "root"
+            root.mkdir()
+            (root / "proc").mkdir()
+            (root / "dev").mkdir()
+            (root / "bin").mkdir()
+            (root / "bin" / "python").touch()
+            work = Path(td) / "work"
+            work.mkdir()
+            (work / "private.txt").write_text("do not expose")
+            with mock.patch.object(R.shutil, "which", return_value="/usr/bin/bwrap"):
+                with self.assertRaises(ValueError):
+                    R.RestrictedExecutor(root).run(["/bin/python"], work)
+
     def test_missing_bubblewrap_fails_closed(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td) / "root"
             root.mkdir()
+            (root / "proc").mkdir()
+            (root / "dev").mkdir()
             (root / "bin").mkdir()
             (root / "bin" / "python").touch()
             work = Path(td) / "work"
@@ -49,6 +77,8 @@ class TestRestrictedExecutor(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td) / "root"
             root.mkdir()
+            (root / "proc").mkdir()
+            (root / "dev").mkdir()
             (root / "bin").mkdir()
             (root / "bin" / "python").touch()
             work = Path(td) / "work"
