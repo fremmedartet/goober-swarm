@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel
-import benchmark, browser, git_fs, sandbox_fixture_check, sandbox_image, sandbox_self_test, tailscale
+import benchmark, benchmark_fixtures, browser, git_fs, sandbox_fixture_check, sandbox_image, sandbox_self_test, tailscale
 from telegram import Telegram
 from link import Verse
 from agents import AgentManager
@@ -247,6 +247,15 @@ async def api_sandbox_self_test():
     if not result["passed"]:
         raise HTTPException(503, "Sandbox self-test did not pass")
     return result
+
+
+@app.get("/api/benchmarks/fixtures")
+async def api_benchmark_fixtures():
+    """Return bounded synthetic benchmark inputs and rubric labels; never executes a model."""
+    try:
+        return benchmark_fixtures.fixtures()
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(503, "Benchmark fixtures are unavailable") from exc
 
 
 @app.get("/api/benchmarks")
