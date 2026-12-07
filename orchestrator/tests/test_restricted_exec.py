@@ -114,10 +114,27 @@ class TestRestrictedExecutor(unittest.TestCase):
             (root / "proc").mkdir()
             (root / "dev").mkdir()
             with mock.patch("sandbox_image.validate_sandbox_manifest",
-                            return_value={"ready": True, "errors": []}) as validate:
+                            return_value={"ready": True, "errors": [], "runtime_executables": ["/usr/bin/python3"]}) as validate:
                 runner = R.RestrictedExecutor.from_manifest(root, "/manifest.json", "/image.tar")
             validate.assert_called_once()
             self.assertEqual(runner.rootfs, root.resolve())
+
+    def test_manifest_factory_rejects_unlisted_runtime(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "root"
+            root.mkdir()
+            (root / "proc").mkdir()
+            (root / "dev").mkdir()
+            (root / "bin").mkdir()
+            (root / "bin" / "sh").touch()
+            work = Path(td) / "work"
+            work.mkdir()
+            with mock.patch("sandbox_image.validate_sandbox_manifest",
+                            return_value={"ready": True, "errors": [],
+                                          "runtime_executables": ["/usr/bin/python3"]}):
+                runner = R.RestrictedExecutor.from_manifest(root, "/manifest.json", "/image.tar")
+            with self.assertRaises(ValueError):
+                runner.run(["/bin/sh"], work)
 
 
 if __name__ == "__main__":
