@@ -1,0 +1,72 @@
+"""Tests for fail-closed restricted benchmark command execution."""
+import sys
+import tempfile
+from pathlib import Path
+from unittest import mock
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import restricted_exec as R  # noqa: E402
+
+
+class TestRestrictedExecutor(unittest.TestCase):
+    def test_requires_existing_rootfs_and_bounded_limits(self):
+        with tempfile.TemporaryDirectory() as td:
+            with self.assertRaises(ValueError):
+                R.RestrictedExecutor(Path(td) / "missing")
+            with self.assertRaises(ValueError):
+                R.RestrictedExecutor(td, timeout_seconds=61)
+            with self.assertRaises(ValueError):
+                R.RestrictedExecutor(td, output_limit=R.MAX_OUTPUT_BYTES + 1)
+
+    def test_rejects_relative_executable_and_invalid_workspace(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "root"
+            root.mkdir()
+            (root / "bin").mkdir()
+            (root / "bin" / "python").touch()
+            work = Path(td) / "work"
+            work.mkdir()
+            runner = R.RestrictedExecutor(root)
+            with self.assertRaises(ValueError):
+                runner.run(["python", "-c", "pass"], work)
+            with self.assertRaises(ValueError):
+                runner.run(["/bin/python", "-c", "pass"], Path(td) / "missing")
+
+    def test_missing_bubblewrap_fails_closed(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "root"
+            root.mkdir()
+            (root / "bin").mkdir()
+            (root / "bin" / "python").touch()
+            work = Path(td) / "work"
+            work.mkdir()
+            with mock.patch.object(R.shutil, "which", return_value=None):
+                with self.assertRaises(R.SandboxUnavailable):
+                    R.RestrictedExecutor(root).run(["/bin/python"], work)
+
+    def test_invocation_disables_network_and_host_environment(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "root"
+            root.mkdir()
+            (root / "bin").mkdir()
+            (root / "bin" / "python").touch()
+            work = Path(td) / "work"
+            work.mkdir()
+            def fake_run(command, **kwargs):
+                self.assertIn("--unshare-all", command)
+                self.assertIn("--clearenv", command)
+                self.assertIn("--ro-bind", command)
+                self.assertIn("--bind", command)
+                self.assertNotIn("--share-net", command)
+                self.assertEqual(kwargs["env"], {"PATH": "/usr/bin:/bin", "HOME": "/nonexistent"})
+                return mock.Mock(returncode=0)
+            with mock.patch.object(R.shutil, "which", return_value="/usr/bin/bwrap"), \
+                 mock.patch.object(R.subprocess, "run", side_effect=fake_run):
+                result = R.RestrictedExecutor(root).run(["/bin/python", "-c", "pass"], work)
+            self.assertEqual(result["status"], "completed")
+            self.assertEqual(result["returncode"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
