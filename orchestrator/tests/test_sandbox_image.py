@@ -110,6 +110,17 @@ class TestSandboxImageValidation(unittest.TestCase):
             self.assertFalse(report["ready"])
             self.assertEqual(report["errors"], ["manifest_invalid_json"])
 
+    def test_rejects_runtime_path_with_symlinked_parent(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = self.make_root(td)
+            real_bin = root / "usr" / "bin"
+            real_bin.rename(root / "usr" / "real-bin")
+            (root / "usr" / "bin").symlink_to(root / "usr" / "real-bin")
+            with mock.patch.object(S.shutil, "which", return_value="/usr/bin/bwrap"):
+                report = S.validate_sandbox_image(root)
+            self.assertFalse(report["ready"])
+            self.assertIn("missing_or_non_executable:/usr/bin/python3", report["errors"])
+
 
 if __name__ == "__main__":
     unittest.main()
