@@ -32,9 +32,10 @@ def run_sandbox_self_test(manifest_path, artifact_path, rootfs, *, executor_fact
             and result.get("stdout") == SELF_TEST_OUTPUT
             and result.get("stderr") == ""
         )
-        return {
+        report = {
             "passed": passed,
             "status": "passed" if passed else result.get("status", "failed"),
             "returncode": result.get("returncode"),
-            "workspace_cleaned": not workspace.exists(),
         }
+    report["workspace_cleaned"] = not workspace.exists()
+    return report
