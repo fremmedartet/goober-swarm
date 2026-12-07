@@ -115,6 +115,32 @@ class BenchmarkRunner:
             raise ValueError("Benchmark history has an unsupported format")
         return data
 
+    def summary(self) -> dict:
+        """Return a read-only, per-model comparison of recorded benchmark runs."""
+        data = self._load()
+        grouped = {}
+        for run in data["runs"]:
+            model_id = run.get("model_id")
+            metrics = run.get("metrics")
+            if not isinstance(model_id, str) or not isinstance(metrics, dict):
+                continue
+            row = grouped.setdefault(model_id, {"model_id": model_id, "run_count": 0, "latest": None})
+            row["run_count"] += 1
+            if row["latest"] is None or run.get("recorded_at", 0) >= row["latest"].get("recorded_at", 0):
+                row["latest"] = run
+        models = []
+        for row in grouped.values():
+            runs = [r for r in data["runs"] if r.get("model_id") == row["model_id"] and isinstance(r.get("metrics"), dict)]
+            count = len(runs)
+            metric_keys = ("task_success_rate", "correctness_rate", "test_success_rate", "tool_success_rate")
+            row["average_metrics"] = {key: round(sum(r["metrics"].get(key, 0.0) for r in runs) / count, 4)
+                                      for key in metric_keys}
+            models.append(row)
+        models.sort(key=lambda row: (row["average_metrics"]["correctness_rate"],
+                                     row["average_metrics"]["task_success_rate"],
+                                     row["run_count"]), reverse=True)
+        return {"benchmark_version": BENCHMARK_VERSION, "models": models, "run_count": len(data["runs"])}
+
     def record_run(self, model_id: str, results: List[dict], *,
                    max_cost_usd: float = 0.0, max_runtime_seconds: float = 300.0) -> dict:
         """Record one manually executed run, rejecting missing cost data and exceeded budgets.
