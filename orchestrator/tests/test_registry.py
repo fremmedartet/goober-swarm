@@ -161,8 +161,9 @@ class TestOpenRouterDiscovery(unittest.TestCase):
             reg = R.Registry(Path(td) / "registry.json")
             payload = json.dumps({"data": [
                 {"id": "vendor/model-new", "name": "New Model", "context_length": 65536,
-                 "pricing": {"prompt": "0", "completion": "0.000001"},
-                 "architecture": {"input_modalities": ["text", "image"]},
+                 "pricing": {"prompt": "0", "completion": "0.000001", "request": float("nan"),
+                             "image": "0.01\\n<bad>"},
+                 "architecture": {"input_modalities": ["text", "image", "video\\x00<bad>"]},
                  "supported_parameters": ["tools"]},
                 {"id": "vendor/model-new-2", "name": "Another", "context_length": "unknown"},
             ]}).encode()
@@ -173,7 +174,12 @@ class TestOpenRouterDiscovery(unittest.TestCase):
             self.assertFalse(model.verified)
             self.assertEqual(model.context, 65536)
             self.assertFalse(model.tools)  # catalogue claims are hints, not capability verification
-            self.assertEqual(model.extra["input_modalities_hint"], ["text", "image"])
+            self.assertEqual(model.extra["input_modalities_hint"], ["text", "image", "videobad"])
+            self.assertNotIn("request", model.extra["pricing_hint"])
+            self.assertEqual(model.extra["pricing_hint"]["image"], "0.01bad")
+            self.assertEqual(model.extra["display_name"], "New Model")
+            # Persisted registry remains strict JSON even when catalogue numbers are non-finite.
+            json.loads((Path(td) / "registry.json").read_text())
             self.assertEqual(reg.models["openrouter/vendor/model-new-2"].context, 0)
             loaded = R.Registry(Path(td) / "registry.json")
             self.assertIn("openrouter/vendor/model-new", loaded.models)
