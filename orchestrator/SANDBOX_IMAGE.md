@@ -60,3 +60,18 @@ benchmark orchestration must use the manifest-gated factory.
 A passing readiness check is not a substitute for an audited image build, trusted
 manifest distribution/signing, and runtime isolation testing. No benchmark or model
 execution is enabled merely by configuring these paths.
+
+
+## Deterministic sandbox smoke test
+
+After readiness reports `ready: true`, an operator may call
+`POST /api/sandbox/self-test`. This runs one fixed `/usr/bin/python3 -I -c`
+program through `RestrictedExecutor.from_manifest`, with a five-second timeout,
+a 1 KiB output cap, no input, and a fresh temporary empty workspace that is
+removed after the run. The endpoint returns only pass/fail metadata and never
+returns process output or host paths.
+
+The smoke test checks interpreter startup and the configured bubblewrap invocation.
+It does not invoke a model/provider, consume credentials or quota, assess model
+quality, validate arbitrary candidate code, or establish a complete hostile-code
+security boundary. It is intentionally not written to the model benchmark history.
