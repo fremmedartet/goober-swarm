@@ -74,6 +74,8 @@ class TestBenchmarkRunner(unittest.TestCase):
             with self.assertRaises(ValueError):
                 runner.record_run("provider/model", [result("unknown")])
             with self.assertRaises(ValueError):
+                runner.record_run("provider/model", [result(case_id=["not", "hashable"])])
+            with self.assertRaises(ValueError):
                 runner.record_run("provider/model", [result(), result()])
             with self.assertRaises(ValueError):
                 runner.record_run("../model", [result()])
