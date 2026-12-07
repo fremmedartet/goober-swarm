@@ -84,3 +84,55 @@ class TestBenchmarkFixtures(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+class TestAdjudicationRecordingBridge(unittest.TestCase):
+    def measurement(self, case_id="repo-exploration", **overrides):
+        row = {"case_id": case_id, "latency_ms": 120, "cost_usd": 0.0,
+               "input_tokens": 20, "output_tokens": 10, "quota_units": 0}
+        row.update(overrides)
+        return row
+
+    def test_joins_adjudication_and_measurement_and_persists_no_evidence(self):
+        with tempfile.TemporaryDirectory() as td:
+            runner = benchmark.BenchmarkRunner(Path(td) / "history.json")
+            run = benchmark.record_adjudicated_run(
+                runner, "local/test-model", [adjudication()],
+                [self.measurement()], max_cost_usd=0,
+            )
+            self.assertEqual(run["cases"][0]["correctness"], True)
+            saved = Path(td, "history.json").read_text()
+            self.assertNotIn("evidence_codes", saved)
+            self.assertNotIn("reference_match", saved)
+            self.assertNotIn("response", saved)
+
+    def test_requires_exact_case_match_and_strict_measurement_fields(self):
+        with tempfile.TemporaryDirectory() as td:
+            runner = benchmark.BenchmarkRunner(Path(td) / "history.json")
+            bad_batches = (
+                [self.measurement("bug-diagnosis")],
+                [self.measurement(), self.measurement()],
+                [self.measurement(extra="not allowed")],
+                [{"case_id": "repo-exploration", "latency_ms": 1}],
+            )
+            for batch in bad_batches:
+                with self.subTest(batch=batch), self.assertRaises(ValueError):
+                    benchmark.record_adjudicated_run(runner, "local/test-model",
+                                                      [adjudication()], batch)
+            self.assertFalse(runner.path.exists())
+
+    def test_cost_and_runtime_limits_remain_enforced(self):
+        with tempfile.TemporaryDirectory() as td:
+            runner = benchmark.BenchmarkRunner(Path(td) / "history.json")
+            with self.assertRaises(ValueError):
+                benchmark.record_adjudicated_run(
+                    runner, "local/test-model", [adjudication()],
+                    [self.measurement(cost_usd=0.01)], max_cost_usd=0,
+                )
+            with self.assertRaises(ValueError):
+                benchmark.record_adjudicated_run(
+                    runner, "local/test-model", [adjudication()],
+                    [self.measurement(latency_ms=1500)], max_runtime_seconds=1,
+                )
+            self.assertFalse(runner.path.exists())
