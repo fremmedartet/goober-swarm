@@ -90,3 +90,23 @@ It deliberately does **not** execute the benchmark prompts, evaluate model
 quality, call providers, consume quota, or write to benchmark history. A passing
 result is sandbox plumbing evidence only—not a model score or proof of complete
 hostile-code isolation.
+
+## Synthetic benchmark fixtures and adjudication
+
+`GET /api/benchmarks/fixtures` returns the versioned, bounded synthetic input catalog
+for all ten stable benchmark case IDs. The payloads are small examples authored for
+the benchmark; they do not contain repository files, credentials, downloaded content,
+or executable programs. Each fixture includes a list of rubric check identifiers.
+
+`benchmark_fixtures.validate_adjudications(items)` defines the metadata-only
+adjudication boundary. It accepts one to ten unique known case IDs, four explicit
+boolean outcome fields, and at most eight unique evidence codes from a fixed allowlist.
+Unknown fields—including response text, free-form evidence, prompts, and tool output—
+are rejected. This function validates adjudication shape only; it does not judge
+answers or prove that claimed tests ran. A trusted external evaluator must supply
+the outcome booleans and separately measured latency/cost before a caller may use
+`BenchmarkRunner.record_run`.
+
+The fixture catalog and adjudication validator do not call providers, execute candidate
+code, spend credits, write benchmark history, verify models, or trigger promotion.
+
