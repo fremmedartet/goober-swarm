@@ -114,10 +114,13 @@ review, documentation, and error recovery.
 
 A separate `orchestrator/restricted_exec.py` adapter provides a fail-closed command boundary:
 it requires a pre-provisioned minimal root filesystem and bubblewrap, disables network namespaces,
-binds only that root filesystem read-only plus the explicit writable benchmark workspace, clears
+binds only that root filesystem read-only plus an explicit writable benchmark workspace, clears
 the child environment, invokes argv without a shell, and enforces bounded wall time, CPU, file size,
-and output. It does not provision the root filesystem or run models. If bubblewrap is unavailable,
-execution is refused. This is a low-level isolation primitive, not a complete hostile-code security
+and output. The root filesystem must contain real `/proc` and `/dev` directories for the namespace
+mounts. The caller-provided workspace must be an existing, empty directory; non-empty workspaces
+are rejected so existing repository or host files cannot be exposed accidentally. Create a fresh
+dedicated workspace for each run and collect only the intended outputs afterward. It does not
+provision the root filesystem or run models. If bubblewrap is unavailable, execution is refused. This is a low-level isolation primitive, not a complete hostile-code security
 guarantee; production deployment still requires a hardened host/container policy and review.
 
 The benchmark runner is a collection and scoring foundation; restricted execution adapters,
