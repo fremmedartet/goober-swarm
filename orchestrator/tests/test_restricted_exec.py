@@ -101,6 +101,24 @@ class TestRestrictedExecutor(unittest.TestCase):
             self.assertEqual(result["status"], "completed")
             self.assertEqual(result["returncode"], 0)
 
+    def test_from_manifest_fails_closed_when_image_is_not_ready(self):
+        with mock.patch("sandbox_image.validate_sandbox_manifest",
+                        return_value={"ready": False, "errors": ["artifact_digest_mismatch"]}):
+            with self.assertRaises(R.SandboxUnavailable):
+                R.RestrictedExecutor.from_manifest("/rootfs", "/manifest.json", "/image.tar")
+
+    def test_from_manifest_constructs_after_validation(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "root"
+            root.mkdir()
+            (root / "proc").mkdir()
+            (root / "dev").mkdir()
+            with mock.patch("sandbox_image.validate_sandbox_manifest",
+                            return_value={"ready": True, "errors": []}) as validate:
+                runner = R.RestrictedExecutor.from_manifest(root, "/manifest.json", "/image.tar")
+            validate.assert_called_once()
+            self.assertEqual(runner.rootfs, root.resolve())
+
 
 if __name__ == "__main__":
     unittest.main()
