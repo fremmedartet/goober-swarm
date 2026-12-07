@@ -1,0 +1,971 @@
+From 7a79a34337aef77a8155d2bdb7cac34fa2d8c05b Mon Sep 17 00:00:00 2001
+From: Goober Ops <goober-ops@local>
+Date: Mon, 7 Dec 2026 13:21:54 +0000
+Subject: [PATCH] Registries: the provider/model/runtime data layer behind the
+ roster (issue #7)
+
+- registry.py: Provider/Model/Runtime records with honest cost classification
+  (FREE_RECURRING / FREE_LIMITED / TRIAL_CREDITS / LOCAL / PAID / UNKNOWN), curated
+  catalog = the providers the roster runs on daily (verified) + the issue's first-wave
+  candidates (verified=False, UNKNOWN - leads, not promises), local Ollama/llama.cpp
+  detect-only probing, and the 12 specialist roles (Pixel..Relay) as a catalog
+- every ROSTER entry declares runtime_id / provider_id / role / model fallbacks;
+  AgentManager validates them and registers unknown ids permissively
+- usage ledger: one row per finished turn (provider, model, verdict, tokens) +
+  db.usage_summary() - the raw data quota-aware scheduling routes on
+- dex fields: agent states carry provider/runtime/role/classification; /api/state
+  includes a registry summary
+- tests: 13 new (classification honesty, roster coverage, persistence merge with
+  curated-wins, no credential values, fallbacks, usage rollup); suite 85 OK
+- docs: docs-src/providers.md - the issue-to-implementation plan + milestones
+---
+ docs-src/providers.md               |  81 ++++++
+ orchestrator/agents.py              |  94 +++++--
+ orchestrator/db.py                  |  26 ++
+ orchestrator/main.py                |   3 +-
+ orchestrator/registry.py            | 370 ++++++++++++++++++++++++++++
+ orchestrator/tests/test_registry.py | 159 ++++++++++++
+ scripts/gen_docs.py                 |   9 +-
+ 7 files changed, 721 insertions(+), 21 deletions(-)
+ create mode 100644 docs-src/providers.md
+ create mode 100644 orchestrator/registry.py
+ create mode 100644 orchestrator/tests/test_registry.py
+
+diff --git a/docs-src/providers.md b/docs-src/providers.md
+new file mode 100644
+index 0000000..04058c6
+--- /dev/null
++++ b/docs-src/providers.md
+@@ -0,0 +1,81 @@
++# Providers, Models, Runtimes & the self-expanding swarm {#providers}
++
++This page is the working plan for [issue #7](https://github.com/goober-swarm/goober-swarm/issues/7):
++turning the swarm into a self-expanding workforce of specialised Goobers. Milestone 1 (the data
++layer) is merged into the orchestrator; the later milestones build on it. Each milestone keeps the
++swarm shippable: no step asks you to re-auth your Goobers or re-run `vm.sh build`.
++
++## The five concepts {#concepts}
++
++The old code tied one Goober to one CLI and one free-text provider string. The registry layer
++(`orchestrator/registry.py`) separates them:
++
++- **Runtime** — the executable that carries a turn (`opencode`, `codex`, `agy`, …). Owns the
++  command plumbing: headless flags, sessions, model selection, image attachment.
++- **Provider** — the service serving a model (OpenCode's free pool, OpenRouter, Groq, local
++  Ollama, …). Owns auth, quotas, pricing and terms. Records reference credentials by
++  **env-var name only** — the values stay in your `~/.config/goober/.env`, exactly as before.
++- **Model** — the model, with a canonical id, capabilities and an honest cost classification:
++  `FREE_RECURRING`, `FREE_LIMITED`, `TRIAL_CREDITS`, `LOCAL`, `PAID`, `UNKNOWN`. Trials are never
++  called free tiers; unverified candidates stay `UNKNOWN` and are never routed as free.
++- **Goober** — a stable worker identity (name, role, talents, avatar) that *points* at a preferred
++  backend plus fallbacks. Changing its model never changes its identity or its saved stats.
++- **Run** — one execution of a Goober (an `AgentState` turn, unchanged).
++
++Every roster entry now declares `runtime_id`, `provider_id`, `role` and model `fallbacks`, and
++`AgentManager._validate_roster()` keeps the registry and the roster in sync (unknown ids are
++registered as unverified instead of crashing — a hand-edited roster must never break the swarm).
++
++## What ships in Milestone 1 {#milestone1}
++
++- **Curated catalog** ({{registry_providers}} providers, {{registry_models}} models,
++  {{registry_runtimes}} runtimes): the providers the roster already runs on daily are
++  `verified=True` with honest classifications; the issue's first-wave candidates (Google AI Studio,
++  Groq, Cloudflare Workers AI, NVIDIA NIM, SambaNova, Cohere, Z.AI, Cerebras, Fireworks, Together,
++  DeepInfra, Mistral, DeepSeek, SiliconFlow, Hyperbolic, OVHcloud, Hugging Face, plus local
++  Ollama/llama.cpp) are in as **candidates** with `verified=False` — leads to verify, not promises.
++- **Runtime candidates** (Goose, OpenHands, Aider, Cline, Qwen Code, Continue, Pi, Crush,
++  SWE-agent, Janus, tgpt, Gemini CLI) are registered with capability flags to fill in during
++  evaluation — so "avoid adding a CLI just to reach a model" is now a data question.
++- **Specialist roles** — the twelve from the issue (Pixel, Patch, Sage, Scout, Quill, Sentinel,
++  Forge, Atlas, Spark, Oracle, Scribe, Relay) are a catalog in `registry.ROLE_CATALOG`, and every
++  current Goober carries the role that matches its talents (SPLAT = sentinel, DOOFUS = scout,
++  PICKLE = patch, GLORP = atlas, …). Renaming Goobers to the specialist roster is deliberately a
++  later, opt-in step: names are identities, and your saved stats/cooldowns/sessions belong to them.
++- **Usage ledger** — every finished turn records provider, model, verdict and tokens
++  (`usage` table). `db.usage_summary()` rolls it up per provider; that is the raw data the
++  quota-aware scheduler (Milestone 3) routes on, and what 429 handling will read.
++- **Goober-dex fields** — agent states now carry `provider_id`, `runtime_id`, `role`,
++  `classification` and `provider_verified`, and `/api/state` includes a registry summary.
++  The UI can surface them whenever you want; nothing in the app changes yet.
++
++## Roadmap {#roadmap}
++
++1. **Milestone 1 — data layer (done):** registries, roster identity, honest classification,
++   usage ledger, dex fields.
++2. **Milestone 2 — quota-aware routing:** use the ledger in bid scoring (prefer providers with
++   quota left; bench providers whose window is exhausted), Retry-After aware cooldowns per
++   provider, visible cost estimate for paid fallbacks, budget cap with stop/queue.
++3. **Milestone 3 — capability probes & benchmarks:** a bounded `CapabilityProbe` per candidate
++   model (does it stream, call tools, hold a session?) and a small repeatable benchmark suite
++   (repo exploration, bug diagnosis, minimal diff, tests, multi-file, review). Cheap probes first;
++   expensive benchmarks only when the expected benefit justifies the cost.
++4. **Milestone 4 — GooberFactory:** generate candidate profiles from validated
++   model/runtime combinations — assign to an existing role unless the model genuinely adds a
++   speciality; original avatar artwork per identity; no duplicates for trivial model variants.
++5. **Milestone 5 — Goober Scout (opt-in, off by default):** the discovery pipeline
++   Discover → Deduplicate → Verify → Classify → Capability-check → Benchmark → Candidate →
++   Approve → Monitor, in four modes (discovery-only, suggest [default], auto-add, experimental).
++   Safety rails from the issue stay hard rules: no arbitrary downloaded code, no unknown CLI
++   installs without approval, probes in restricted environments, no credential transmission,
++   no quota evasion, full audit trail, rollback of registry changes.
++6. **Milestone 6 — the dex, expanded:** discovery area (recent finds, proposed Goobers,
++   benchmark results, approvals), per-provider quota meters, manual scan button, schedule config
++   in the settings panel.
++
++## Configuration sketch {#configuration}
++
++The issue's `[discovery]` block lands when Milestone 5 ships, adapted to the swarm's real config
++format; `enabled = false` until then. What exists today is the registry itself: curated records in
++`orchestrator/registry.py`, discovered records merged from `~/.config/goober/registry.json`
++(curated ids always win — the code is the reviewed baseline).
+diff --git a/orchestrator/agents.py b/orchestrator/agents.py
+index af2c188..91752b5 100644
+--- a/orchestrator/agents.py
++++ b/orchestrator/agents.py
+@@ -6,6 +6,7 @@ from pathlib import Path
+ from typing import Deque, Dict, List, Optional, Tuple
+ from db import SwarmDB
+ from scrub import Scrubber
++import registry as REG
+ 
+ # CSI / OSC / single-char escape sequences
+ ANSI_RE = re.compile(r"\x1B\][^\x07\x1B]*(?:\x07|\x1B\\)|\x1B\[[0-?]*[ -/]*[@-~]|\x1B[@-Z\\-_]")
+@@ -58,6 +59,13 @@ class AgentConfig:
+     # (a subscription or paid credits). tier_note says which plan/quota, in a few words.
+     tier: str = "free tier"
+     tier_note: str = ""
++    # --- registry identity (issue #7): who this Goober is, and what its turns run on. The registry
++    # (registry.py) owns provider/runtime records and cost classification; these ids point into it.
++    runtime_id: str = ""        # RuntimeRecord id; defaults to cmd[0] when empty
++    provider_id: str = ""       # ProviderRecord id: the service that owns auth, quotas and pricing
++    role: str = ""              # specialist role (registry.ROLE_CATALOG): sage, scout, quill, ...
++    avatar: str = ""            # original-artwork avatar concept; never provider logos
++    fallbacks: List[str] = field(default_factory=list)   # model ids to try when the preferred one rotated out
+ 
+     @property
+     def api_key_env(self) -> str: return self.key_env or self.requires_env
+@@ -122,6 +130,10 @@ def ensure_slim_agent():
+ 
+ 
+ def oc(name, provider, talents, model, **kw):
++    provider_id = "openrouter" if model.startswith("openrouter/") else "opencode-pool"
++    kw.setdefault("runtime_id", "opencode")
++    kw.setdefault("provider_id", provider_id)
++    kw.setdefault("fallbacks", OC_FALLBACK if provider_id == "opencode-pool" else [])
+     return AgentConfig(name, provider, OC, OC_AUTH, talents, model=model, tui_cmd=OC_TUI, resume_flag="-s",
+                        oc_session=True, auth_group="opencode", max_turns=40, image_args=["-f", "{image}"],
+                        auth_hint=OR_HINT if model.startswith("openrouter/") else OC_HINT,
+@@ -135,30 +147,31 @@ def oc(name, provider, talents, model, **kw):
+ AGY_STREAM = ["agy", "--input-format", "stream-json", "--output-format", "stream-json", "--print="]
+ ROSTER = [
+     AgentConfig("DERP", "Antigravity CLI", ["agy", "-p", "{prompt}"], ["agy"], "Whole-repo reasoning & architecture",
+-                session_cmd=AGY_STREAM, tui_cmd=["agy"], max_turns=60,
++                session_cmd=AGY_STREAM, tui_cmd=["agy"], max_turns=60, runtime_id="agy",
++                provider_id="google-antigravity", role="sage",
+                 tier="free tier", tier_note="Google account, Antigravity's free quota",
+                 auth_hint="Sign in with Google in the agy TUI: open the shown URL in your host browser; if it redirects "
+                           "to http://localhost:..., paste that URL here to relay it."),
+     AgentConfig("CHONK", "Codex CLI", ["codex", "exec", "--skip-git-repo-check", "{prompt}"], ["codex", "login", "--device-auth"],
+                 "Algorithmic design & verification", auth_hint="Device-code flow: open the URL, enter the code.",
+-                image_args=["-i", "{image}"], tier="free tier",
++                image_args=["-i", "{image}"], tier="free tier", runtime_id="codex", provider_id="openai-codex", role="sage",
+                 tier_note="ChatGPT Free includes Codex (low limits); Plus/Pro for more"),
+     # --- OpenCode Console free pool (no key) ---
+-    oc("SPLAT", "OpenCode · DeepSeek V4.1 Flash", "Deep reasoning & security audit", "opencode/deepseek-v4.1-flash-free"),
+-    oc("GOOBER", "OpenCode · Nemotron 3.5 Lightning", "Fast boilerplate & API endpoints", "opencode/nemotron-3.5-lightning-free"),
+-    oc("SNORT", "OpenCode · MiMo V2.6 Flash", "Adversarial edge-case testing", "opencode/mimo-v2.6-flash-free"),
+-    oc("DOOFUS", "OpenCode · HY4 Flash", "Repo exploration & file mapping", "opencode/hy4-flash-free"),
+-    oc("WOBBLE", "OpenCode · Nemotron 3.5 Super VL", "Docs, specs & screenshots", "opencode/nemotron-3.5-super-vl-free"),
+-    oc("PICKLE", "OpenCode · Big Pickle" + LOGS, "Refactoring & bug investigation", "opencode/big-pickle", logs_prompts=True),
+-    oc("SQUONK", "OpenCode · Flint 40B" + LOGS, "SWE-style multi-file fixes", "opencode/flint-40b-free", logs_prompts=True),
+-    oc("BLOOP", "OpenCode · Iceman" + LOGS, "Second opinions & reviews", "opencode/iceman-free", logs_prompts=True),
+-    oc("FIZZ", "OpenCode · Seaglass Alpha" + LOGS, "Experimental ideas", "opencode/seaglass-alpha-free", logs_prompts=True),
++    oc("SPLAT", "OpenCode · DeepSeek V4.1 Flash", "Deep reasoning & security audit", "opencode/deepseek-v4.1-flash-free", role="sentinel"),
++    oc("GOOBER", "OpenCode · Nemotron 3.5 Lightning", "Fast boilerplate & API endpoints", "opencode/nemotron-3.5-lightning-free", role="spark"),
++    oc("SNORT", "OpenCode · MiMo V2.6 Flash", "Adversarial edge-case testing", "opencode/mimo-v2.6-flash-free", role="quill"),
++    oc("DOOFUS", "OpenCode · HY4 Flash", "Repo exploration & file mapping", "opencode/hy4-flash-free", role="scout"),
++    oc("WOBBLE", "OpenCode · Nemotron 3.5 Super VL", "Docs, specs & screenshots", "opencode/nemotron-3.5-super-vl-free", role="scribe"),
++    oc("PICKLE", "OpenCode · Big Pickle" + LOGS, "Refactoring & bug investigation", "opencode/big-pickle", logs_prompts=True, role="patch"),
++    oc("SQUONK", "OpenCode · Flint 40B" + LOGS, "SWE-style multi-file fixes", "opencode/flint-40b-free", logs_prompts=True, role="forge"),
++    oc("BLOOP", "OpenCode · Iceman" + LOGS, "Second opinions & reviews", "opencode/iceman-free", logs_prompts=True, role="oracle"),
++    oc("FIZZ", "OpenCode · Seaglass Alpha" + LOGS, "Experimental ideas", "opencode/seaglass-alpha-free", logs_prompts=True, role="spark"),
+     # --- OpenRouter free models (need OPENROUTER_API_KEY) ---
+     oc("GLORP", "OpenCode · OpenRouter Nemotron 3 Ultra", "Heavy reasoning & architecture",
+-       "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"),
+-    oc("WIBBLE", "OpenCode · OpenRouter Gemma 4 31B", "Clear explanations & docs", "openrouter/google/gemma-4-31b-it:free"),
++       "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free", role="atlas"),
++    oc("WIBBLE", "OpenCode · OpenRouter Gemma 4 31B", "Clear explanations & docs", "openrouter/google/gemma-4-31b-it:free", role="scribe"),
+     oc("PLONK", "OpenCode · OpenRouter ERNIE 5.5 Flash", "Fast drafts & translations",
+-       "openrouter/baidu/ernie-5.5-flash-preview:free"),
++       "openrouter/baidu/ernie-5.5-flash-preview:free", role="scribe"),
+     # Goobers work only through the swarm's @ tags: deny every built-in tool kind Copilot documents
+     # (`copilot help permissions`: shell, write, read, memory, url), or a headless run tries one and the
+     # approval prompt is denied in -p mode. A bare rule denies all of that kind. Verified:
+@@ -168,6 +181,7 @@ ROSTER = [
+                  "--deny-tool", "read", "--deny-tool", "memory", "--deny-tool", "url"],
+                 ["copilot", "login", "--device-code"],
+                 "GitHub-native coding, PRs & issue context",
++                runtime_id="copilot", provider_id="github-copilot", role="relay",
+                 # The VM has no system keychain: let Copilot keep its token in ~/.copilot/ (inside the VM)
+                 auto_answers=[("Store token in plaintext config file? (y/N)", "y\r")], image_args=["--attachment", "{image}"],
+                 tier="free tier", tier_note="GitHub Copilot Free (monthly limits); paid Copilot plans for more",
+@@ -175,6 +189,7 @@ ROSTER = [
+                           "(a free GitHub Copilot plan works)."),
+     AgentConfig("ZONK", "Kilo CLI", ["kilo", "run", "-m", "{model}", "{prompt}"], ["kilo", "auth", "login"],
+                 "Multi-model coding & refactoring", model="kilo/kilo-auto/free", image_args=["-f", "{image}"],
++                runtime_id="kilo", provider_id="kilo", role="forge",
+                 tier="free", tier_note="Kilo's free models: no login",
+                 auth_hint="Kilo free models need no login. Sign in (kilo auth login) for your Kilo account's models."),
+     # Goobers work only through the swarm's @ tags: switch off every Vibe tool, or a headless run tries one,
+@@ -182,30 +197,36 @@ ROSTER = [
+     AgentConfig("BLORP", "Mistral Vibe",
+                 ["vibe", "-p", "{prompt}", "--max-turns", "8", "--disabled-tools", "*"], ["vibe", "--setup"],
+                 "Fast Mistral/Devstral coding", tier="free tier", tier_note="Mistral API key on the free Experiment plan",
++                runtime_id="vibe", provider_id="mistral", role="spark",
+                 key_env="MISTRAL_API_KEY", key_only=True,
+                 auth_hint="Paste a Mistral API key (free 'Experiment' plan at console.mistral.ai)."),
+     AgentConfig("GRONK", "Grok Build (xAI)", ["grok", "-p", "{prompt}"], ["grok", "login", "--device-code"], "Grok reasoning & code generation",
++                runtime_id="grok", provider_id="xai", role="sage",
+                 key_env="XAI_API_KEY",
+                 tier="free tier", tier_note="Grok Free (small, unpublished cap); SuperGrok or XAI_API_KEY for more",
+                 auth_hint="Sign in with your xAI/Grok account (free tier works), or save XAI_API_KEY."),
+     AgentConfig("SNOOT", "Atlassian Rovo Dev", ["acli", "rovodev", "run", "{prompt}"], ["acli", "rovodev", "auth", "login"],
+-                "Jira/Confluence-aware development", tier="free tier",
++                "Jira/Confluence-aware development", tier="free tier", runtime_id="acli",
++                provider_id="atlassian-rovo", role="relay",
+                 tier_note="Rovo Dev credits on your Atlassian site",
+                 auth_hint="Create a Rovo Dev scoped API token at https://go.atlassian.com/rovo-dev-api-token, then "
+                           "click Auth and enter your Atlassian email + that token. Your site needs Rovo Dev activated."),
+     AgentConfig("KLONK", "Kiro CLI (ex Amazon Q Developer)", ["kiro-cli", "chat", "--no-interactive", "{prompt}"],
+                 ["kiro-cli", "login", "--use-device-flow"], "AWS & spec-driven development",
++                runtime_id="kiro-cli", provider_id="kiro", role="relay",
+                 tier="free tier", tier_note="Kiro Free: 50 credits a month (AWS Builder ID)",
+                 auth_hint="Device-code flow with AWS Builder ID (free)."),
+     # --- Paid only: no free tier. Only used once you sign in, and by default only when no free Goober fits ---
+     AgentConfig("SNARF", "Claude Code", ["claude", "-p", "{prompt}"], ["claude", "auth", "login"],
+                 "Careful multi-file engineering & code review", tui_cmd=["claude"], max_turns=30,
++                runtime_id="claude", provider_id="anthropic", role="forge",
+                 tier="paid", tier_note="Claude Pro/Max subscription or Anthropic API credits; not on Claude Free",
+                 key_env="ANTHROPIC_API_KEY",
+                 auth_hint="Click Auth, open the link, sign in with a Claude Pro or Max account and paste the code it "
+                           "shows back here. Or save ANTHROPIC_API_KEY (pay per token)."),
+     AgentConfig("ZAPP", "Amp (Sourcegraph)", ["amp", "-x", "{prompt}"], ["amp", "login"],
+-                "Agentic coding with frontier models", tui_cmd=["amp"],
++                "Agentic coding with frontier models", tui_cmd=["amp"], runtime_id="amp",
++                provider_id="sourcegraph-amp", role="forge",
+                 tier="paid", tier_note="Amp credits, or your own ChatGPT/Claude/Grok plan or API key; no free tier",
+                 key_env="AMP_API_KEY",
+                 auth_hint="Click Auth and sign in at ampcode.com (paste the URL or code it shows here), "
+@@ -216,6 +237,7 @@ ROSTER = [
+                                        "--no-venice-prompt", "-q", "-f", "raw", "--", "{prompt}"],
+                 [], "Private open models (DeepSeek, Qwen, GLM), uncensored",
+                 model="deepseek-v4-1-flash-1017", requires_env="VENICE_API_KEY", key_only=True,
++                runtime_id="venice", provider_id="venice", role="scout",
+                 tier="paid", tier_note="Venice API credits (pay per token, DIEM or USDC); no free tier",
+                 auth_hint="Paste your Venice API key (create one at venice.ai/settings/api and add credits). To change the "
+                           "model, set a model override for VEEP (any id from `venice models`)."),
+@@ -408,6 +430,9 @@ class AgentManager:
+     def __init__(self, ws_dir: str, db: SwarmDB):
+         self.on_settle = None   # callback(name, verdict) after every turn: the orchestrator's usage meter
+         self.ws_dir, self.db = ws_dir, db
++        self.registry = REG.Registry()   # providers/models/runtimes/roles (issue #7); curated + discovered
++        self.registry.probe_local()      # detect Ollama / llama.cpp: LOCAL providers become visible when present
++        self._validate_roster()
+         self.live_models: set = set()
+         self._models_at = 0.0
+         self._migrate_env()
+@@ -635,11 +660,38 @@ class AgentManager:
+             self.get(n).note(f"[ENV] {key} {'saved' if val else 'cleared'} -> verifying…", "33")
+         if affected: asyncio.create_task(_reverify())
+ 
++    def _validate_roster(self):
++        """Every Goober must point at known registry records; unknown ids get registered as unverified
++        (permissive on purpose: a hand-edited ROSTER entry or custom provider must never crash the swarm)."""
++        for c in ROSTER:
++            rid = c.runtime_id or c.cmd[0]
++            if rid not in self.registry.runtimes:
++                self.registry.add_runtime(REG.RuntimeRecord(id=rid, name=rid, verified=False))
++            if c.provider_id and c.provider_id not in self.registry.providers:
++                self.registry.add_provider(REG.ProviderRecord(id=c.provider_id, name=c.provider.split("\u00b7")[0].strip(),
++                                                              protocol="cli", verified=False))
++            if c.model and c.model not in self.registry.models:
++                self.registry.add_model(REG.ModelRecord(id=c.model, provider_id=c.provider_id or "unknown",
++                                                        classification=(REG.PAID if c.tier == "paid" else REG.UNKNOWN),
++                                                        logs_prompts=c.logs_prompts))
++            if c.role and c.role not in REG.ROLES:
++                c.role = ""   # a typo must not show up as a broken role in the dex
++
++    def _record_usage(self, a: AgentState, verdict: str):
++        """One row per finished turn: the provider/model ledger the quota-aware scheduler builds on (issue 6)."""
++        try:
++            model = self.model_for(a)
++            prov = self.registry.provider_of_model(model)
++            self.db.record_usage((a.config.provider_id or (prov.id if prov else "")) or a.config.provider,
++                                 model, verdict, a.last_tokens)
++        except Exception:
++            pass
++
+     def model_for(self, a: AgentState) -> str:
+         m = self.read_env_file().get(f"{a.config.name}_MODEL") or a.config.model
+         live = self.live_models
+         if live and m.startswith("opencode/") and m not in live:  # rotated out of the free pool
+-            return next((f for f in OC_FALLBACK if f in live), m)
++            return next((f for f in (a.config.fallbacks or OC_FALLBACK) if f in live), m)
+         return m
+ 
+     async def refresh_models(self, force: bool = False) -> set:
+@@ -698,6 +750,13 @@ class AgentManager:
+             elif not self.has_required_env(a): d["status"] = "NEEDS_KEY"
+             if a.config.model:
+                 d["model"] = self.model_for(a)
++            # registry identity (issue 9): the dex can show provider, runtime, role and cost class
++            prov = self.registry.providers.get(a.config.provider_id)
++            d["runtime_id"] = a.config.runtime_id or a.config.cmd[0]
++            d["provider_id"] = a.config.provider_id
++            d["role"] = a.config.role
++            d["classification"] = prov.classification if prov else REG.UNKNOWN
++            d["provider_verified"] = bool(prov and prov.verified)
+             out.append(d)
+         return out
+ 
+@@ -954,6 +1013,7 @@ class AgentManager:
+ 
+     def _settle(self, a: AgentState, name: str, verdict: str, out: str, code: Optional[int]) -> Tuple[str, str]:
+         """Shared bookkeeping after a turn: status, auth, cooldown, persistence."""
++        self._record_usage(a, verdict)
+         if self.on_settle:
+             try: self.on_settle(name, verdict)
+             except Exception: pass
+diff --git a/orchestrator/db.py b/orchestrator/db.py
+index fba4655..cfb5d0c 100644
+--- a/orchestrator/db.py
++++ b/orchestrator/db.py
+@@ -33,6 +33,10 @@ class SwarmDB:
+                 CREATE TABLE IF NOT EXISTS messages (
+                     id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, sender TEXT, target TEXT, kind TEXT, body TEXT
+                 );
++                CREATE TABLE IF NOT EXISTS usage (
++                    id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, provider TEXT, model TEXT,
++                    verdict TEXT, tokens INTEGER DEFAULT 0
++                );
+             """)
+             for table, col, ddl in MIGRATIONS:
+                 if col not in {r["name"] for r in c.execute(f"PRAGMA table_info({table})")}:
+@@ -107,6 +111,28 @@ class SwarmDB:
+             c.execute("DELETE FROM tasks WHERE id=?", (tid,))
+             c.execute("DELETE FROM messages WHERE task_id=?", (tid,))
+ 
++    def record_usage(self, provider: str, model: str, verdict: str, tokens: int = 0):
++        """One finished turn's provider/model ledger row: the quota-aware scheduler's raw data (issue 6)."""
++        with self._conn() as c:
++            c.execute("INSERT INTO usage (ts, provider, model, verdict, tokens) VALUES (?,?,?,?,?)",
++                      (time.time(), provider or "", model or "", verdict, max(0, int(tokens or 0))))
++
++    def usage_summary(self, hours: float = 24.0) -> Dict[str, dict]:
++        """Per-provider rollup over a window: turns, outcomes and tokens. Quotas live per provider."""
++        since = time.time() - hours * 3600
++        with self._conn() as c:
++            rows = c.execute("""SELECT provider, model, verdict, COUNT(*) AS turns, SUM(tokens) AS tokens
++                                FROM usage WHERE ts > ? GROUP BY provider, model, verdict""", (since,)).fetchall()
++        out: Dict[str, dict] = {}
++        for r in rows:
++            d = out.setdefault(r["provider"] or "?", {"models": {}, "turns": 0, "tokens": 0, "errors": 0})
++            m = d["models"].setdefault(r["model"] or "?", {"turns": 0, "tokens": 0, "verdicts": {}})
++            m["turns"] += r["turns"]; m["tokens"] += r["tokens"] or 0
++            m["verdicts"][r["verdict"]] = m["verdicts"].get(r["verdict"], 0) + r["turns"]
++            d["turns"] += r["turns"]; d["tokens"] += r["tokens"] or 0
++            if r["verdict"] in ("ERROR", "AUTH", "RATE", "TIMEOUT"): d["errors"] += r["turns"]
++        return out
++
+     def load_stats(self) -> Dict[str, dict]:
+         with self._conn() as c:
+             return {r["name"]: json.loads(r["data"] or "{}") for r in c.execute("SELECT * FROM stats").fetchall()}
+diff --git a/orchestrator/main.py b/orchestrator/main.py
+index e102ec7..dd7ab19 100644
+--- a/orchestrator/main.py
++++ b/orchestrator/main.py
+@@ -183,7 +183,8 @@ async def api_status():
+             "tasks": list(swarm.tasks.values())[-30:], "feed": [m.to_dict() for m in list(swarm.feed)[-300:]],
+             "enabled": swarm.enabled, "settings": swarm.settings,
+             "pending_runs": list(swarm.pending_runs.values()),
+-            "env": agent_mgr.env_summary()}
++            "env": agent_mgr.env_summary(),
++            "registry": agent_mgr.registry.summary()}
+ 
+ 
+ @app.post("/api/tasks")
+diff --git a/orchestrator/registry.py b/orchestrator/registry.py
+new file mode 100644
+index 0000000..06ca679
+--- /dev/null
++++ b/orchestrator/registry.py
+@@ -0,0 +1,370 @@
++"""Provider / Model / Runtime registries: the data layer behind the swarm (issue #7, sections 1-2, 4).
++
++The five concepts stay separate:
++  Runtime  - the executable that carries a turn (opencode, codex, agy, ...). Owns command plumbing.
++  Provider - the service serving a model (OpenCode pool, OpenRouter, Groq, local Ollama, ...).
++             Owns auth, quotas, pricing and terms. Referenced by ENV-VAR NAME only: no credential
++             value ever lives here (secrets stay in ~/.config/goober/.env, as before).
++  Model    - the model itself, with a canonical id, one or more providers, capabilities, and a
++             honest cost classification (FREE_RECURRING / FREE_LIMITED / TRIAL_CREDITS / LOCAL /
++             PAID / UNKNOWN).
++  Goober   - a stable worker identity (name, role, talents, avatar) that POINTS at a preferred
++             backend (runtime + provider + model) with fallbacks; changing its model never
++             changes its identity.
++  Run      - one execution of a Goober (still AgentState/turns in agents.py).
++
++Curated entries (this file) are the version-controlled baseline (issue 7.1). Entries learned at
++runtime (Goober Scout, later) persist to ~/.config/goober/registry.json and merge over the
++curated ones without ever overriding a curated id. First-wave provider candidates from the issue
++ship with verified=False and UNKNOWN classification on purpose: candidates, not promises (2.1/2.3).
++
++Standard library only, like the rest of the orchestrator.
++"""
++import json, shutil, time
++from dataclasses import dataclass, field, asdict
++from pathlib import Path
++from typing import Dict, List, Optional
++
++REGISTRY_FILE = Path.home() / ".config" / "goober" / "registry.json"
++
++FREE_RECURRING = "FREE_RECURRING"   # free to use again and again (no account or a free account; pool rotates)
++FREE_LIMITED = "FREE_LIMITED"       # free account/key with a quota (daily/monthly caps, credits that reset)
++TRIAL_CREDITS = "TRIAL_CREDITS"     # one-off credits: NOT a free tier (2.3: never call a trial a free tier)
++LOCAL = "LOCAL"                     # runs on this machine, no per-token charge
++PAID = "PAID"                       # subscription or paid credits
++UNKNOWN = "UNKNOWN"                 # not yet verified: never route a task to it as "free"
++CLASSIFICATIONS = (FREE_RECURRING, FREE_LIMITED, TRIAL_CREDITS, LOCAL, PAID, UNKNOWN)
++
++
++def _now() -> float:
++    return round(time.time(), 1)
++
++
++@dataclass
++class ProviderRecord:
++    """A service that serves models. `auth` is HOW to authenticate, never the credential itself:
++    "none" | "env:OPENROUTER_API_KEY" | "login:<cli command>" | "key:<ENV var name>"."""
++    id: str
++    name: str
++    protocol: str = "openai"          # openai | opencode-pool | openrouter | local-http | cli
++    endpoint: str = ""                # base URL, when it is a hosted API
++    auth: str = "none"
++    classification: str = UNKNOWN
++    verified: bool = False            # True only for providers the roster already exercises daily
++    docs_url: str = ""
++    notes: str = ""                   # quotas/terms notes with a source; never invented
++    region_limits: str = ""
++    card_required: bool = False
++    retention: str = ""               # data retention / prompt-logging policy ("" = not checked)
++    health: str = "unknown"           # unknown | up | degraded | down
++    last_verified: float = 0.0
++    extra: Dict = field(default_factory=dict)   # 2.4 fields not modelled above (rate limits, ...)
++
++    def public(self) -> dict:
++        """UI/DEX view. Only auth NAMES leave the registry, never values."""
++        d = asdict(self)
++        d["auth"] = self.auth.split(":")[0] + (":" + self.auth.split(":", 1)[1] if ":" in self.auth else "")
++        d.pop("extra", None)
++        return d
++
++
++@dataclass
++class ModelRecord:
++    """One model. `id` is canonical (as the runtime names it, e.g. 'opencode/deepseek-v4.1-flash-free')."""
++    id: str
++    provider_id: str
++    classification: str = UNKNOWN
++    verified: bool = False
++    context: int = 0                  # 0 = unknown: do not guess (2.3)
++    tools: bool = False               # tool/function calling verified?
++    streaming: bool = False
++    vision: bool = False
++    structured: bool = False
++    logs_prompts: bool = False        # provider keeps prompts (the roster's 🔍)
++    note: str = ""
++    last_verified: float = 0.0
++    extra: Dict = field(default_factory=dict)
++
++
++@dataclass
++class RuntimeRecord:
++    """An executable that can carry turns. Capability flags are what the scheduler may rely on."""
++    id: str                            # matches AgentConfig.cmd[0] for CLIs (opencode, codex, agy, ...)
++    name: str
++    headless: bool = True              # non-interactive prompt support
++    session: bool = False              # resumable conversation (session_cmd or oc_session)
++    model_selectable: bool = False     # -m {model} style model choice
++    image_attach: bool = False
++    parallel: bool = True              # several Goober profiles on one executable are fine
++    install: str = ""                  # how it lands in the VM (provision.sh / npm i ...)
++    auth: str = "login"                # login | env:<VAR> | none
++    verified: bool = False
++    note: str = ""
++
++
++def _p(id, name, **kw) -> ProviderRecord: return ProviderRecord(id=id, name=name, **kw)
++def _m(id, provider, **kw) -> ModelRecord: return ModelRecord(id=id, provider_id=provider, **kw)
++def _r(id, name, **kw) -> RuntimeRecord: return RuntimeRecord(id=id, name=name, **kw)
++
++# ---------------------------------------------------------------- curated providers (issue 2.1)
++# verified=True: the current roster runs on it every day. verified=False: a first-wave CANDIDATE from
++# the issue - classification stays UNKNOWN until someone checks the provider's own docs (2.1/2.3).
++CURATED_PROVIDERS: List[ProviderRecord] = [
++    # --- what the current ROSTER runs on (honest classifications from the roster's own tier notes) ---
++    _p("opencode-pool", "OpenCode Console free pool", protocol="opencode-pool", auth="none",
++       classification=FREE_RECURRING, verified=True,
++       notes="No account or key. The pool rotates: models come and go (agents.OC_FALLBACK covers rotation)."),
++    _p("openrouter", "OpenRouter", protocol="openrouter", auth="env:OPENROUTER_API_KEY",
++       classification=FREE_LIMITED, verified=True,
++       notes=":free models are free with a free key (daily request cap). Other models bill the key."),
++    _p("google-antigravity", "Google Antigravity CLI", protocol="cli", auth="login:agy",
++       classification=FREE_LIMITED, verified=True, notes="Google account, Antigravity's free quota."),
++    _p("openai-codex", "OpenAI Codex CLI", protocol="cli", auth="login:codex",
++       classification=FREE_LIMITED, verified=True, notes="ChatGPT Free includes Codex (low limits); Plus/Pro for more."),
++    _p("github-copilot", "GitHub Copilot CLI", protocol="cli", auth="login:copilot",
++       classification=FREE_LIMITED, verified=True, notes="Copilot Free (monthly limits); paid plans for more."),
++    _p("kilo", "Kilo CLI", protocol="cli", auth="login:kilo", classification=FREE_RECURRING, verified=True,
++       notes="Kilo's free models need no login; a Kilo account adds its paid models."),
++    _p("mistral", "Mistral", protocol="openai", auth="env:MISTRAL_API_KEY",
++       classification=FREE_LIMITED, verified=True, notes="Free 'Experiment' plan key (console.mistral.ai)."),
++    _p("xai", "xAI Grok", protocol="cli", auth="env:XAI_API_KEY", classification=FREE_LIMITED, verified=True,
++       notes="Grok Free (small, unpublished cap); SuperGrok or XAI_API_KEY for more."),
++    _p("atlassian-rovo", "Atlassian Rovo Dev", protocol="cli", auth="key:ROVO_DEV_TOKEN",
++       classification=FREE_LIMITED, verified=True, notes="Rovo Dev credits on your Atlassian site."),
++    _p("kiro", "Kiro CLI (ex Amazon Q)", protocol="cli", auth="login:kiro-cli", classification=FREE_LIMITED,
++       verified=True, notes="Kiro Free: 50 credits a month (AWS Builder ID)."),
++    _p("anthropic", "Anthropic (Claude Code)", protocol="cli", auth="env:ANTHROPIC_API_KEY",
++       classification=PAID, verified=True, notes="Claude Pro/Max subscription or API credits; not on Claude Free."),
++    _p("sourcegraph-amp", "Amp (Sourcegraph)", protocol="cli", auth="env:AMP_API_KEY", classification=PAID,
++       verified=True, notes="Amp credits or your own plan/API key; no free tier."),
++    _p("venice", "Venice AI", protocol="cli", auth="env:VENICE_API_KEY", classification=PAID, verified=True,
++       notes="Pay per token (DIEM or USDC); private models, no data retention on Venice's GPUs.",
++       retention="no retention on private models"),
++    _p("groq", "Groq", protocol="openai", auth="env:GROQ_API_KEY", classification=FREE_LIMITED, verified=True,
++       notes="Free developer tier; strict per-minute token cap (why the slim agent exists)."),
++    # --- first-wave candidates from the issue (2.1): candidates only, verify against provider docs ---
++    _p("google-ai-studio", "Google AI Studio (Gemini API)", endpoint="https://generativelanguage.googleapis.com",
++       docs_url="https://ai.google.dev/docs", notes="CANDIDATE: free quota details must be verified. Never route as free."),
++    _p("cloudflare-workers-ai", "Cloudflare Workers AI", endpoint="https://api.cloudflare.com",
++       docs_url="https://developers.cloudflare.com/workers-ai/", notes="CANDIDATE: verify free allocation/day."),
++    _p("nvidia-nim", "NVIDIA NIM", endpoint="https://integrate.api.nvidia.com", docs_url="https://docs.nvidia.com/nim/",
++       notes="CANDIDATE: verify free credits (build.nvidia.com)."),
++    _p("sambanova", "SambaNova Cloud", endpoint="https://api.sambanova.ai", docs_url="https://docs.sambanova.ai/cloud/",
++       notes="CANDIDATE: verify free tier."),
++    _p("cohere", "Cohere", endpoint="https://api.cohere.com", docs_url="https://docs.cohere.com/",
++       notes="CANDIDATE: verify trial-key limits (trials are NOT a free tier)."),
++    _p("zai", "Z.AI (GLM)", endpoint="https://api.z.ai", docs_url="https://docs.z.ai/",
++       notes="CANDIDATE: GLM coding models; verify free tier."),
++    _p("cerebras", "Cerebras Inference", endpoint="https://api.cerebras.ai", docs_url="https://inference-docs.cerebras.ai/",
++       notes="CANDIDATE: verify free tier."),
++    _p("fireworks", "Fireworks AI", endpoint="https://api.fireworks.ai", docs_url="https://docs.fireworks.ai/",
++       notes="CANDIDATE: verify trial credits."),
++    _p("together", "Together AI", endpoint="https://api.together.xyz", docs_url="https://docs.together.ai/",
++       notes="CANDIDATE: verify trial credits."),
++    _p("deepinfra", "DeepInfra", endpoint="https://api.deepinfra.com", docs_url="https://deepinfra.com/docs",
++       notes="CANDIDATE: pay per token; verify any free allowance."),
++    _p("deepseek", "DeepSeek API", endpoint="https://api.deepseek.com", docs_url="https://api-docs.deepseek.com/",
++       notes="CANDIDATE: pay per token; verify any free allowance."),
++    _p("siliconflow", "SiliconFlow", endpoint="https://api.siliconflow.cn", docs_url="https://docs.siliconflow.cn/",
++       notes="CANDIDATE: verify free models/tier."),
++    _p("hyperbolic", "Hyperbolic", endpoint="https://api.hyperbolic.xyz", docs_url="https://docs.hyperbolic.xyz/",
++       notes="CANDIDATE: verify free credits."),
++    _p("ovh-ai-endpoints", "OVHcloud AI Endpoints", endpoint="https://oai.endpoints.kepler.ovh.net",
++       docs_url="https://help.ovhcloud.com/csm/en-ai-endpoints-overview", notes="CANDIDATE: verify free quota."),
++    _p("hf-inference", "Hugging Face Inference Providers", endpoint="https://router.huggingface.co",
++       docs_url="https://huggingface.co/docs/inference-providers", notes="CANDIDATE: free monthly credits; verify."),
++    _p("ollama", "Ollama (local)", protocol="local-http", endpoint="http://127.0.0.1:11434",
++       docs_url="https://github.com/ollama/ollama", classification=LOCAL, verified=False,
++       notes="LOCAL: only advertised when the binary exists and models are pulled (see probe_local())."),
++    _p("llamacpp", "llama.cpp server (local)", protocol="local-http", endpoint="http://127.0.0.1:8080",
++       docs_url="https://github.com/ggml-org/llama.cpp", classification=LOCAL, verified=False,
++       notes="LOCAL: OpenAI-compatible server; verify hardware before advertising models."),
++]
++
++# ---------------------------------------------------------------- curated models (the roster's real ones)
++# Classification follows the PROVIDER (2.3); caps are filled only where the roster's own use proved them.
++CURATED_MODELS: List[ModelRecord] = [
++    _m("opencode/deepseek-v4.1-flash-free", "opencode-pool", classification=FREE_RECURRING, verified=True, note="Deep reasoning & security audit"),
++    _m("opencode/nemotron-3.5-lightning-free", "opencode-pool", classification=FREE_RECURRING, verified=True, note="Fast boilerplate & API endpoints"),
++    _m("opencode/mimo-v2.6-flash-free", "opencode-pool", classification=FREE_RECURRING, verified=True, note="Adversarial edge-case testing"),
++    _m("opencode/hy4-flash-free", "opencode-pool", classification=FREE_RECURRING, verified=True, note="Repo exploration & file mapping"),
++    _m("opencode/nemotron-3.5-super-vl-free", "opencode-pool", classification=FREE_RECURRING, verified=True, vision=True, note="Docs, specs & screenshots"),
++    _m("opencode/big-pickle", "opencode-pool", classification=FREE_RECURRING, verified=True, logs_prompts=True, note="Refactoring & bug investigation"),
++    _m("opencode/flint-40b-free", "opencode-pool", classification=FREE_RECURRING, verified=True, logs_prompts=True, note="SWE-style multi-file fixes"),
++    _m("opencode/iceman-free", "opencode-pool", classification=FREE_RECURRING, verified=True, logs_prompts=True, note="Second opinions & reviews"),
++    _m("opencode/seaglass-alpha-free", "opencode-pool", classification=FREE_RECURRING, verified=True, logs_prompts=True, note="Experimental ideas"),
++    _m("openrouter/nvidia/nemotron-3-ultra-550b-a55b:free", "openrouter", classification=FREE_LIMITED, verified=True, note="Heavy reasoning & architecture"),
++    _m("openrouter/google/gemma-4-31b-it:free", "openrouter", classification=FREE_LIMITED, verified=True, note="Clear explanations & docs"),
++    _m("openrouter/baidu/ernie-5.5-flash-preview:free", "openrouter", classification=FREE_LIMITED, verified=True, note="Fast drafts & translations"),
++    _m("kilo/kilo-auto/free", "kilo", classification=FREE_RECURRING, verified=True, note="Kilo's free auto model"),
++    _m("deepseek-v4-1-flash-1017", "venice", classification=PAID, verified=True, logs_prompts=False, note="Venice private model (no retention)"),
++    _m("groq/*", "groq", classification=FREE_LIMITED, verified=False, note="Model ids come from discovery; slim agent required (token cap)"),
++]
++
++# ---------------------------------------------------------------- curated runtimes (issue 3)
++# id == AgentConfig.cmd[0]; capability flags describe what the scheduler may rely on today.
++CURATED_RUNTIMES: List[RuntimeRecord] = [
++    _r("opencode", "OpenCode", headless=True, session=True, model_selectable=True, image_attach=True,
++       auth="login", verified=True, note="One executable, many Goober profiles and models; dynamic free pool."),
++    _r("agy", "Antigravity CLI", headless=True, session=True, model_selectable=False, verified=True,
++       note="stream-json sessions; Google login."),
++    _r("codex", "Codex CLI", headless=True, model_selectable=False, image_attach=True, verified=True),
++    _r("copilot", "GitHub Copilot CLI", headless=True, image_attach=True, verified=True),
++    _r("kilo", "Kilo CLI", headless=True, model_selectable=True, image_attach=True, verified=True),
++    _r("vibe", "Mistral Vibe", headless=True, verified=True, note="--disabled-tools * : the swarm's @ tags are the tools."),
++    _r("grok", "Grok Build (xAI)", headless=True, verified=True),
++    _r("acli", "Atlassian Rovo Dev (acli)", headless=True, verified=True),
++    _r("kiro-cli", "Kiro CLI", headless=True, verified=True),
++    _r("claude", "Claude Code (paid)", headless=True, session=True, auth="env:ANTHROPIC_API_KEY", verified=True),
++    _r("amp", "Amp (paid)", headless=True, auth="env:AMP_API_KEY", verified=True),
++    _r("venice", "Venice CLI (paid)", headless=True, model_selectable=True, auth="env:VENICE_API_KEY", verified=True,
++       note="Chat CLI without file tools: works through the swarm's @ tags."),
++    # --- candidates from the issue (3): to evaluate, not promises ---
++    _r("gemini", "Gemini CLI", verified=False, note="CANDIDATE: evaluate headless use, auth, model selection."),
++    _r("goose", "Goose (block)", verified=False, note="CANDIDATE."),
++    _r("openhands", "OpenHands", verified=False, note="CANDIDATE: heavy; evaluate isolation needs."),
++    _r("aider", "Aider", verified=False, note="CANDIDATE: git-native; check parallel instances."),
++    _r("cline", "Cline", verified=False, note="CANDIDATE: IDE-shaped; headless story unclear."),
++    _r("qwen", "Qwen Code", verified=False, note="CANDIDATE."),
++    _r("continue", "Continue", verified=False, note="CANDIDATE: IDE-shaped."),
++    _r("pi", "Pi (badlogic)", verified=False, note="CANDIDATE."),
++    _r("crush", "Crush (charmbracelet)", verified=False, note="CANDIDATE."),
++    _r("swe-agent", "SWE-agent", verified=False, note="CANDIDATE: research harness; heavy."),
++    _r("janus", "Janus", verified=False, note="CANDIDATE."),
++    _r("tgpt", "tgpt", verified=False, note="CANDIDATE: keyless provider access; reliability unknown."),
++]
++
++# ---------------------------------------------------------------- specialist roles (issue 4)
++# Stable ROLES the roster grows around. `concept` is the issue's avatar idea (original artwork only).
++ROLE_CATALOG: List[dict] = [
++    {"role": "pixel",   "name": "Pixel",   "speciality": "UI, CSS, frontend and visual polish",      "avatar": "Mint pixel frog with square glasses"},
++    {"role": "patch",   "name": "Patch",   "speciality": "Bug fixing, regressions and minimal diffs", "avatar": "Orange mechanic gecko with a wrench"},
++    {"role": "sage",    "name": "Sage",    "speciality": "Architecture, decomposition and design decisions", "avatar": "Violet owl holding a blueprint"},
++    {"role": "scout",   "name": "Scout",   "speciality": "Repository exploration, documentation and API research", "avatar": "Teal raccoon with binoculars"},
++    {"role": "quill",   "name": "Quill",   "speciality": "Testing, edge cases and reproduction steps", "avatar": "Blue hedgehog with a pencil"},
++    {"role": "sentinel", "name": "Sentinel", "speciality": "Security, dependencies and configuration reviews", "avatar": "Red panda with a shield helmet"},
++    {"role": "forge",   "name": "Forge",   "speciality": "Refactoring, migrations, builds and performance", "avatar": "Copper badger with a hammer"},
++    {"role": "atlas",   "name": "Atlas",   "speciality": "Large-context reasoning and cross-file synthesis", "avatar": "Navy elephant carrying books"},
++    {"role": "spark",   "name": "Spark",   "speciality": "Rapid prototypes and small tasks",         "avatar": "Yellow firefly with a glowing tail"},
++    {"role": "oracle",  "name": "Oracle",  "speciality": "Independent critique and second opinions", "avatar": "White moth with a star-map cloak"},
++    {"role": "scribe",  "name": "Scribe",  "speciality": "Documentation, changelogs and release notes", "avatar": "Lavender axolotl with a notebook"},
++    {"role": "relay",   "name": "Relay",   "speciality": "Integrations, APIs and provider adapters",  "avatar": "Cyan otter with linked rings"},
++]
++ROLES = [r["role"] for r in ROLE_CATALOG]
++
++
++class Registry:
++    """Curated + discovered provider/model/runtime records, with JSON persistence for discovered ones.
++
++    Merge rule: a curated id always wins (the code is the reviewed baseline); discovered entries only
++    add NEW ids. Nothing here ever stores a credential value - providers reference env-var NAMES."""
++
++    def __init__(self, path: Path = REGISTRY_FILE):
++        self.path = path
++        self.providers: Dict[str, ProviderRecord] = {p.id: p for p in CURATED_PROVIDERS}
++        self.models: Dict[str, ModelRecord] = {m.id: m for m in CURATED_MODELS}
++        self.runtimes: Dict[str, RuntimeRecord] = {r.id: r for r in CURATED_RUNTIMES}
++        self.load()
++
++    # ---------- persistence ----------
++    def load(self):
++        try:
++            data = json.loads(self.path.read_text())
++        except (OSError, ValueError):
++            return
++        for kind, cls, store in (("providers", ProviderRecord, self.providers),
++                                 ("models", ModelRecord, self.models),
++                                 ("runtimes", RuntimeRecord, self.runtimes)):
++            for row in data.get(kind, []):
++                try:
++                    rec = cls(**{k: v for k, v in row.items() if k in cls.__dataclass_fields__})
++                except TypeError:
++                    continue
++                if rec.id not in store or not getattr(store[rec.id], "verified", False):
++                    store.setdefault(rec.id, rec)
++
++    def save(self):
++        """Persist ONLY non-curated (discovered/edited) records, so the file stays a small delta."""
++        data = {}
++        for kind, store in (("providers", self.providers), ("models", self.models), ("runtimes", self.runtimes)):
++            curated_ids = {p.id for p in CURATED_PROVIDERS} if kind == "providers" else (
++                {m.id for m in CURATED_MODELS} if kind == "models" else {r.id for r in CURATED_RUNTIMES})
++            rows = [asdict(rec) for rid, rec in store.items() if rid not in curated_ids]
++            if rows:
++                data[kind] = rows
++        try:
++            self.path.parent.mkdir(parents=True, exist_ok=True)
++            self.path.write_text(json.dumps(data, indent=1) + "\n")
++        except OSError:
++            pass
++
++    # ---------- mutations ----------
++    def add_provider(self, rec: ProviderRecord, overwrite: bool = False) -> bool:
++        if rec.id in self.providers and not overwrite: return False
++        if rec.id in self.providers and self.providers[rec.id].verified and not overwrite: return False
++        self.providers[rec.id] = rec
++        self.save()
++        return True
++
++    def add_model(self, rec: ModelRecord, overwrite: bool = False) -> bool:
++        if rec.id in self.models and not overwrite: return False
++        self.models[rec.id] = rec
++        self.save()
++        return True
++
++    def add_runtime(self, rec: RuntimeRecord, overwrite: bool = False) -> bool:
++        if rec.id in self.runtimes and not overwrite: return False
++        self.runtimes[rec.id] = rec
++        self.save()
++        return True
++
++    def mark_health(self, provider_id: str, health: str):
++        if p := self.providers.get(provider_id):
++            p.health, p.last_verified = health, _now()
++
++    # ---------- lookups ----------
++    def provider_of_model(self, model_id: str) -> Optional[ProviderRecord]:
++        m = self.models.get(model_id)
++        if m: return self.providers.get(m.provider_id)
++        if model_id.startswith("openrouter/"): return self.providers.get("openrouter")
++        if model_id.startswith("opencode/"): return self.providers.get("opencode-pool")
++        return None
++
++    def models_by_provider(self, provider_id: str) -> List[ModelRecord]:
++        return [m for m in self.models.values() if m.provider_id == provider_id]
++
++    def by_classification(self, *classes) -> List[ProviderRecord]:
++        return [p for p in self.providers.values() if p.classification in classes]
++
++    def routable_classifications(self) -> List[str]:
++        """Classifications the swarm may treat as usable now (never UNKNOWN as free)."""
++        return [FREE_RECURRING, FREE_LIMITED, LOCAL]
++
++    # ---------- local providers (issue 2.1: local inference is first-class) ----------
++    def probe_local(self) -> List[str]:
++        """Detect local runtimes that exist on this machine. Only DETECTS: never advertises models
++        that are not actually pulled/loaded (that check belongs to a future capability probe)."""
++        found = []
++        if shutil.which("ollama"):
++            found.append("ollama")
++            if p := self.providers.get("ollama"):
++                p.classification, p.verified = LOCAL, True
++        if shutil.which("llama-server") or shutil.which("llama.cpp"):
++            found.append("llamacpp")
++            if p := self.providers.get("llamacpp"):
++                p.classification, p.verified = LOCAL, True
++        return found
++
++    # ---------- audit / dex ----------
++    def summary(self) -> dict:
++        provs = {pid: {"name": p.name, "classification": p.classification, "verified": p.verified,
++                       "health": p.health, "auth": p.auth.split(":")[0], "models": len(self.models_by_provider(pid))}
++                 for pid, p in self.providers.items()}
++        return {"providers": provs,
++                "models": len(self.models), "runtimes": len(self.runtimes),
++                "roles": ROLE_CATALOG}
++
++
++def role_of(name: str) -> dict:
++    """Look up a specialist role by role id."""
++    return next((r for r in ROLE_CATALOG if r["role"] == name), {})
+diff --git a/orchestrator/tests/test_registry.py b/orchestrator/tests/test_registry.py
+new file mode 100644
+index 0000000..fb2e31d
+--- /dev/null
++++ b/orchestrator/tests/test_registry.py
+@@ -0,0 +1,159 @@
++"""Registry + roster identity tests (issue #7 milestone 1): the five-concept data layer.
++
++Every Goober in ROSTER must point at real provider/runtime records, roles must come from the
++catalog, classifications must be honest (no trial-as-free, no invented quotas), and no credential
++value may ever reach a registry record or its JSON. Standard library only."""
++import sys, tempfile, json
++from pathlib import Path
++
++sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
++import agents as A             # noqa: E402
++import registry as R           # noqa: E402
++import db as DB                # noqa: E402
++import unittest
++
++
++class TestCuratedCatalog(unittest.TestCase):
++    def setUp(self):
++        self.reg = R.Registry()   # fresh in-memory merge; load() reads the real file if present (additive only)
++
++    def test_curated_providers_exist(self):
++        for pid in ("opencode-pool", "openrouter", "groq", "anthropic", "venice", "mistral"):
++            self.assertIn(pid, self.reg.providers, pid)
++        # every classification value is one of the six honest buckets
++        for p in self.reg.providers.values():
++            self.assertIn(p.classification, R.CLASSIFICATIONS, p.id)
++
++    def test_roster_providers_verified(self):
++        """Providers the live roster runs on daily must be verified + classified (never UNKNOWN)."""
++        for c in A.ROSTER:
++            if not c.provider_id:
++                self.fail(f"{c.name} has no provider_id")
++            p = self.reg.providers.get(c.provider_id)
++            self.assertIsNotNone(p, f"{c.name}: unknown provider {c.provider_id}")
++            self.assertTrue(p.verified, f"{c.name}: provider {c.provider_id} not verified")
++            self.assertNotEqual(p.classification, R.UNKNOWN, f"{c.name}: unclassified provider")
++
++    def test_honest_classification(self):
++        """2.3: no trial described as a free tier; paid stays paid; no invented quotas."""
++        self.assertEqual(self.reg.providers["venice"].classification, R.PAID)
++        self.assertEqual(self.reg.providers["anthropic"].classification, R.PAID)
++        self.assertEqual(self.reg.providers["sourcegraph-amp"].classification, R.PAID)
++        self.assertEqual(self.reg.providers["opencode-pool"].classification, R.FREE_RECURRING)
++        self.assertEqual(self.reg.providers["openrouter"].classification, R.FREE_LIMITED)
++        self.assertFalse(self.reg.providers["google-ai-studio"].verified)   # candidate, not a promise
++        self.assertEqual(self.reg.providers["google-ai-studio"].classification, R.UNKNOWN)
++        self.assertIn("CANDIDATE", self.reg.providers["cloudflare-workers-ai"].notes)
++
++    def test_all_roster_models_registered(self):
++        for c in A.ROSTER:
++            if c.model:
++                self.assertIn(c.model, self.reg.models, f"{c.name}: model {c.model} not in registry")
++                self.assertEqual(self.reg.models[c.model].provider_id, c.provider_id)
++
++    def test_runtimes_cover_roster(self):
++        for c in A.ROSTER:
++            rid = c.runtime_id or c.cmd[0]
++            self.assertIn(rid, self.reg.runtimes, f"{c.name}: runtime {rid} missing")
++        self.assertTrue(self.reg.runtimes["opencode"].session)     # oc_session plumbing
++        self.assertTrue(self.reg.runtimes["opencode"].model_selectable)
++
++    def test_local_probes_are_detect_only(self):
++        """probe_local must never invent models: LOCAL classification only when the binary exists."""
++        found = self.reg.probe_local()
++        for pid in found:
++            self.assertEqual(self.reg.providers[pid].classification, R.LOCAL)
++        for m in self.reg.models.values():   # no local model is advertised from thin air
++            if m.provider_id in ("ollama", "llamacpp"):
++                self.fail(f"model {m.id} claims a local provider without a real probe/pull")
++
++    def test_role_catalog_and_assignments(self):
++        self.assertEqual(len(R.ROLE_CATALOG), 12)
++        for role in R.ROLES:
++            r = R.role_of(role)
++            self.assertTrue(r["name"] and r["speciality"] and r["avatar"], role)
++        for c in A.ROSTER:
++            self.assertIn(c.role, R.ROLES, f"{c.name}: role {c.role!r} not in catalog")
++        # every goober with a vision-capable job label is not forced into pixel; but pixel must exist
++        self.assertIn("pixel", R.ROLES)
++
++
++class TestRegistryPersistence(unittest.TestCase):
++    def test_discovered_entries_persist_and_merge(self):
++        """A discovered provider/model survives save/load; a curated id cannot be overridden by accident."""
++        with tempfile.TemporaryDirectory() as td:
++            path = Path(td) / "registry.json"
++            reg = R.Registry(path)
++            reg.add_provider(R.ProviderRecord(id="new-provider", name="Discovered", classification=R.UNKNOWN))
++            reg.add_model(R.ModelRecord(id="new-provider/model-x", provider_id="new-provider"))
++            reg.add_model(R.ModelRecord(id="opencode/big-pickle", provider_id="someone-else"))  # curated clash
++            reg2 = R.Registry(path)
++            self.assertIn("new-provider", reg2.providers)
++            self.assertIn("new-provider/model-x", reg2.models)
++            self.assertEqual(reg2.models["opencode/big-pickle"].provider_id, "opencode-pool")  # curated wins
++            data = json.loads(path.read_text())
++            self.assertEqual(set(data.keys()), {"providers", "models"})
++            self.assertNotIn("opencode-pool", {r["id"] for r in data["providers"]})  # delta only, no curated dump
++
++    def test_verified_curated_not_shadowed_by_load(self):
++        """A stale registry.json row must not downgrade a curated verified provider."""
++        with tempfile.TemporaryDirectory() as td:
++            path = Path(td) / "registry.json"
++            path.parent.mkdir(parents=True, exist_ok=True)
++            path.write_text(json.dumps({"providers": [{"id": "venice", "name": "Venice", "verified": False,
++                                                       "classification": R.FREE_RECURRING}]}))
++            reg = R.Registry(path)
++            self.assertTrue(reg.providers["venice"].verified)
++            self.assertEqual(reg.providers["venice"].classification, R.PAID)
++
++    def test_no_credential_values_in_records(self):
++        """2.4: registry stores auth NAMES (env var refs), never values. public() must not leak."""
++        reg = R.Registry()
++        blob = json.dumps(reg.summary())
++        self.assertNotIn("sk-or-", blob)
++        for p in reg.providers.values():
++            self.assertFalse(p.auth.startswith("env:=") or "=" in p.auth.split("env:")[-1].split(",")[0])
++            d = p.public()
++            self.assertIn(d["auth"].split(":")[0], ("none", "env", "key", "login"))
++
++
++class TestUsageLedger(unittest.TestCase):
++    def test_record_and_summary(self):
++        with tempfile.TemporaryDirectory() as td:
++            db = DB.SwarmDB(str(Path(td) / "swarm.db"))
++            db.record_usage("opencode-pool", "opencode/big-pickle", "OK", 1200)
++            db.record_usage("opencode-pool", "opencode/big-pickle", "RATE", 300)
++            db.record_usage("openrouter", "openrouter/google/gemma-4-31b-it:free", "OK", 900)
++            s = db.usage_summary(hours=1)
++            self.assertEqual(s["opencode-pool"]["turns"], 2)
++            self.assertEqual(s["opencode-pool"]["tokens"], 1500)
++            self.assertEqual(s["opencode-pool"]["errors"], 1)   # RATE counts against health
++            self.assertEqual(s["openrouter"]["models"]["openrouter/google/gemma-4-31b-it:free"]["turns"], 1)
++            self.assertEqual(db.usage_summary(hours=0), {})     # empty window -> empty rollup
++
++
++class TestModelFallbacks(unittest.TestCase):
++    def test_opencode_fallback_uses_profile_list(self):
++        """When a pool model rotates out, model_for walks the Goober's own fallback list."""
++        with tempfile.TemporaryDirectory() as td:
++            reg = R.Registry(Path(td) / "registry.json")   # temp path: tests never touch the real one
++            mgr = A.AgentManager.__new__(A.AgentManager)   # no __init__: just the pieces under test
++            mgr.registry = reg
++            mgr.live_models = {"opencode/hy4-flash-free", "opencode/nemotron-3.5-lightning-free"}
++            a = A.AgentState(config=next(c for c in A.ROSTER if c.name == "SPLAT"))
++            m = mgr.model_for(a)   # deepseek-v4.1 not live -> first live fallback
++            self.assertIn(m, mgr.live_models)
++            self.assertNotEqual(m, "opencode/deepseek-v4.1-flash-free")
++
++    def test_unknown_model_ids_registered_permissively(self):
++        """A hand-edited ROSTER entry with an unknown provider/model must validate, not crash."""
++        with tempfile.TemporaryDirectory() as td:
++            reg = R.Registry(Path(td) / "registry.json")
++            self.assertTrue(reg.add_model(R.ModelRecord(id="opencode/future-model-free", provider_id="opencode-pool")))
++            self.assertFalse(reg.add_model(R.ModelRecord(id="opencode/future-model-free", provider_id="opencode-pool")))  # dedupe
++            self.assertEqual(reg.provider_of_model("opencode/future-model-free").id, "opencode-pool")
++            self.assertEqual(reg.provider_of_model("openrouter/x/y:free").id, "openrouter")   # prefix rule
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/scripts/gen_docs.py b/scripts/gen_docs.py
+index 682117f..2f0737b 100644
+--- a/scripts/gen_docs.py
++++ b/scripts/gen_docs.py
+@@ -25,12 +25,12 @@ SITE = Path(os.environ.get("GOOBER_SITE") or ROOT.parent / "goober-swarm.github.
+ ORCH, SRC, OUT = ROOT / "orchestrator", ROOT / "docs-src", SITE / "docs"
+ REPO = "https://github.com/goober-swarm/goober-swarm"
+ sys.path.insert(0, str(ORCH))
+-import agents, browser, protocol  # noqa: E402  (stdlib-only modules)
++import agents, browser, protocol, registry  # noqa: E402  (stdlib-only modules)
+ 
+ # Page order = sidebar order. (file stem, title)
+ PAGES = [("index", "Overview"), ("concepts", "How the swarm works"), ("webapp", "The web app"),
+          ("goobers", "The Goobers"), ("gooberverse", "The Gooberverse"), ("protocol", "UCP-1 protocol"), ("configuration", "Configuration & security"),
+-         ("api", "HTTP API"), ("mcp", "MCP server"), ("development", "Development")]
++         ("providers", "Providers & discovery"), ("api", "HTTP API"), ("mcp", "MCP server"), ("development", "Development")]
+ 
+ esc = html.escape
+ 
+@@ -309,7 +309,10 @@ GEN = {"roster": gen_roster, "cost": gen_cost, "agent_fields": gen_agent_fields,
+        "env_file": lambda: "~/" + str(agents.ENV_FILE.relative_to(Path.home())),
+        "sessions_file": lambda: "~/" + str(agents.SESSIONS_FILE.relative_to(Path.home())),
+        "state_file": lambda: "~/" + str(protocol.STATE_FILE.relative_to(Path.home())),
+-       "bid_timeout": lambda: str(protocol.BID_TIMEOUT), "lead_read_budget": lambda: str(protocol.LEAD_READ_BUDGET)}
++       "bid_timeout": lambda: str(protocol.BID_TIMEOUT), "lead_read_budget": lambda: str(protocol.LEAD_READ_BUDGET),
++       "registry_providers": lambda: str(len(registry.CURATED_PROVIDERS)),
++       "registry_models": lambda: str(len(registry.CURATED_MODELS)),
++       "registry_runtimes": lambda: str(len(registry.CURATED_RUNTIMES))}
+ 
+ 
+ # ---------------------------------------------------------------- page shell
+-- 
+2.47.3
+
