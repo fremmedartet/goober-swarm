@@ -11,6 +11,19 @@ from pathlib import Path
 DEFAULT_RUNTIME_EXECUTABLES = ("/usr/bin/python3",)
 
 
+def _is_executable_without_symlink_components(root, executable):
+    """Reject symlinks in every component so host path resolution cannot escape rootfs."""
+    current = root
+    for component in Path(executable).parts[1:]:
+        current = current / component
+        try:
+            if current.is_symlink():
+                return False
+        except OSError:
+            return False
+    return current.is_file() and os.access(current, os.X_OK)
+
+
 def validate_sandbox_image(rootfs, *, required_executables=DEFAULT_RUNTIME_EXECUTABLES,
                            require_bubblewrap=True):
     """Return a stable readiness report; never build, modify, or execute the image."""
@@ -41,8 +54,7 @@ def validate_sandbox_image(rootfs, *, required_executables=DEFAULT_RUNTIME_EXECU
             errors.append("invalid_executable_path")
             continue
         checked.append(executable)
-        target = root / executable.lstrip("/")
-        if target.is_symlink() or not target.is_file() or not os.access(target, os.X_OK):
+        if not _is_executable_without_symlink_components(root, executable):
             errors.append("missing_or_non_executable:" + executable)
 
     if require_bubblewrap and not bubblewrap_available:
