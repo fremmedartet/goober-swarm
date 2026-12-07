@@ -20,7 +20,7 @@ ship with verified=False and UNKNOWN classification on purpose: candidates, not 
 
 Standard library only, like the rest of the orchestrator.
 """
-import json, re, shutil, time, urllib.request
+import json, math, re, shutil, time, urllib.request
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -38,6 +38,13 @@ CLASSIFICATIONS = (FREE_RECURRING, FREE_LIMITED, TRIAL_CREDITS, LOCAL, PAID, UNK
 
 def _now() -> float:
     return round(time.time(), 1)
+
+
+def _safe_catalogue_text(value, limit: int) -> str:
+    """Keep untrusted catalogue strings short and free of markup/control characters."""
+    if not isinstance(value, str):
+        return ""
+    return re.sub(r"[\\x00-\\x1f\\x7f<>]", "", value).strip()[:limit]
 
 
 @dataclass
@@ -386,18 +393,25 @@ class Registry:
             name = row.get("name")
             if not isinstance(name, str):
                 name = ""
-            name = name[:200]
+            name = _safe_catalogue_text(name, 200)
             pricing = row.get("pricing")
             if not isinstance(pricing, dict):
                 pricing = {}
             safe_pricing = {}
             for key in ("prompt", "completion", "request", "image"):
                 value = pricing.get(key)
-                if isinstance(value, (str, int, float)) and not isinstance(value, bool):
-                    safe_pricing[key] = str(value)[:80]
+                if isinstance(value, bool):
+                    continue
+                if isinstance(value, float) and not math.isfinite(value):
+                    continue
+                if isinstance(value, (str, int, float)):
+                    hint = _safe_catalogue_text(str(value), 80)
+                    if hint:
+                        safe_pricing[key] = hint
             architecture = row.get("architecture")
             modalities = architecture.get("input_modalities", []) if isinstance(architecture, dict) else []
-            safe_modalities = [x[:40] for x in modalities[:12] if isinstance(x, str)] if isinstance(modalities, list) else []
+            safe_modalities = [_safe_catalogue_text(x, 40) for x in modalities[:12] if isinstance(x, str)] if isinstance(modalities, list) else []
+            safe_modalities = [x for x in safe_modalities if x]
             record = ModelRecord(
                 id=model_id, provider_id="openrouter", classification=UNKNOWN, verified=False,
                 context=context,
