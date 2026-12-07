@@ -1,0 +1,90 @@
+"""Tests for bounded benchmark result collection."""
+import json
+import sys
+import tempfile
+from pathlib import Path
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import benchmark as B  # noqa: E402
+
+
+def result(case_id="repo-exploration", **overrides):
+    row = {
+        "case_id": case_id,
+        "task_success": True,
+        "correctness": True,
+        "tests_passed": True,
+        "tool_success": True,
+        "latency_ms": 125,
+        "cost_usd": 0.0,
+        "input_tokens": 100,
+        "output_tokens": 40,
+        "quota_units": 1,
+    }
+    row.update(overrides)
+    return row
+
+
+class TestBenchmarkRunner(unittest.TestCase):
+    def test_suite_has_ten_repeatable_cases(self):
+        cases = B.BenchmarkRunner.cases()
+        self.assertEqual(len(cases), 10)
+        self.assertEqual(len({case["id"] for case in cases}), 10)
+        self.assertEqual(cases[0]["id"], "repo-exploration")
+
+    def test_records_aggregate_metrics_without_response_content(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "benchmarks.json"
+            runner = B.BenchmarkRunner(path)
+            run = runner.record_run("openrouter/vendor/model:free",
+                                    [result(), result("bug-diagnosis", correctness=False)],
+                                    max_cost_usd=0, max_runtime_seconds=1)
+            self.assertEqual(run["metrics"]["task_success_rate"], 1.0)
+            self.assertEqual(run["metrics"]["correctness_rate"], 0.5)
+            self.assertEqual(run["metrics"]["cost_usd_total"], 0.0)
+            saved = json.loads(path.read_text())
+            self.assertEqual(len(saved["runs"]), 1)
+            self.assertNotIn("response", path.read_text())
+
+    def test_rejects_cost_overrun_and_runtime_overrun(self):
+        with tempfile.TemporaryDirectory() as td:
+            runner = B.BenchmarkRunner(Path(td) / "benchmarks.json")
+            with self.assertRaises(ValueError):
+                runner.record_run("provider/model", [result(cost_usd=0.01)], max_cost_usd=0)
+            with self.assertRaises(ValueError):
+                runner.record_run("provider/model", [result(latency_ms=1500)], max_runtime_seconds=1)
+            self.assertFalse(runner.path.exists())
+
+    def test_rejects_missing_cost_and_invalid_measurements(self):
+        with tempfile.TemporaryDirectory() as td:
+            runner = B.BenchmarkRunner(Path(td) / "benchmarks.json")
+            row = result()
+            del row["cost_usd"]
+            with self.assertRaises(ValueError):
+                runner.record_run("provider/model", [row])
+            with self.assertRaises(ValueError):
+                runner.record_run("provider/model", [result(latency_ms=float("nan"))])
+            with self.assertRaises(ValueError):
+                runner.record_run("provider/model", [result(task_success="yes")])
+
+    def test_rejects_unknown_duplicate_cases_and_invalid_model_ids(self):
+        with tempfile.TemporaryDirectory() as td:
+            runner = B.BenchmarkRunner(Path(td) / "benchmarks.json")
+            with self.assertRaises(ValueError):
+                runner.record_run("provider/model", [result("unknown")])
+            with self.assertRaises(ValueError):
+                runner.record_run("provider/model", [result(), result()])
+            with self.assertRaises(ValueError):
+                runner.record_run("../model", [result()])
+
+    def test_history_is_versioned_and_bounded(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "benchmarks.json"
+            path.write_text(json.dumps({"version": 999, "runs": []}))
+            with self.assertRaises(ValueError):
+                B.BenchmarkRunner(path).record_run("provider/model", [result()])
+
+
+if __name__ == "__main__":
+    unittest.main()
