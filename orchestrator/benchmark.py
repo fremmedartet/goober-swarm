@@ -229,3 +229,45 @@ class BenchmarkRunner:
             handle.flush()
         temp_path.replace(self.path)
         return run
+
+
+
+def record_adjudicated_run(runner, model_id, adjudications, measurements, *,
+                           max_cost_usd=0.0, max_runtime_seconds=300.0):
+    """Join validated outcomes to independent measurements and persist safe metrics only.
+
+    The caller is responsible for trusted external evaluation and measurement. Evidence
+    codes are validated but deliberately discarded before BenchmarkRunner persistence.
+    """
+    import benchmark_fixtures
+
+    outcomes = benchmark_fixtures.validate_adjudications(adjudications)
+    if not isinstance(measurements, list) or not 1 <= len(measurements) <= MAX_CASES_PER_RUN:
+        raise ValueError("Measurements must contain between 1 and 10 cases")
+    allowed = {"case_id", "latency_ms", "cost_usd", "input_tokens", "output_tokens", "quota_units"}
+    by_id = {}
+    for item in measurements:
+        if not isinstance(item, dict) or set(item) - allowed or not {"case_id", "latency_ms", "cost_usd"} <= set(item):
+            raise ValueError("Measurement has missing or unsupported fields")
+        case_id = item["case_id"]
+        if not isinstance(case_id, str) or case_id in by_id:
+            raise ValueError("Unknown or duplicate measurement case")
+        by_id[case_id] = item
+    outcome_ids = [item["case_id"] for item in outcomes]
+    if set(by_id) != set(outcome_ids) or len(by_id) != len(outcome_ids):
+        raise ValueError("Adjudication and measurement case IDs must match exactly")
+    results = []
+    for outcome in outcomes:
+        measurement = by_id[outcome["case_id"]]
+        results.append({
+            "case_id": outcome["case_id"],
+            "task_success": outcome["task_success"],
+            "correctness": outcome["correctness"],
+            "tests_passed": outcome["tests_passed"],
+            "tool_success": outcome["tool_success"],
+            **{key: measurement[key] for key in allowed - {"case_id"} if key in measurement},
+        })
+    return runner.record_run(
+        model_id, results, max_cost_usd=max_cost_usd,
+        max_runtime_seconds=max_runtime_seconds,
+    )
