@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel
-import benchmark, browser, git_fs, tailscale
+import benchmark, browser, git_fs, sandbox_image, tailscale
 from telegram import Telegram
 from link import Verse
 from agents import AgentManager
@@ -170,6 +170,43 @@ async def llms_txt():
     u = "http://127.0.0.1"
     return (f"# Goober Swarm\nMCP Streamable HTTP: {u}:{MCP_PORT}/mcp\nMCP SSE: {u}:{MCP_PORT}/sse\nHTTP API: {u}:5700\n"
             "Tools: submit_task, get_swarm_status, get_conversation_log, message_agent, git_clone_repo, git_push_changes\n")
+
+
+
+@app.get("/api/sandbox/readiness")
+async def api_sandbox_readiness():
+    """Report pinned sandbox-image readiness without exposing host filesystem paths."""
+    manifest = os.environ.get("GOOBER_SANDBOX_MANIFEST", "").strip()
+    artifact = os.environ.get("GOOBER_SANDBOX_ARTIFACT", "").strip()
+    rootfs = os.environ.get("GOOBER_SANDBOX_ROOTFS", "").strip()
+    if not all((manifest, artifact, rootfs)):
+        return {
+            "configured": False,
+            "ready": False,
+            "errors": ["sandbox_image_not_configured"],
+            "required_environment": [
+                "GOOBER_SANDBOX_MANIFEST",
+                "GOOBER_SANDBOX_ARTIFACT",
+                "GOOBER_SANDBOX_ROOTFS",
+            ],
+        }
+    try:
+        report = await asyncio.to_thread(
+            sandbox_image.validate_sandbox_manifest,
+            manifest, artifact, rootfs,
+        )
+    except (OSError, ValueError) as exc:
+        log.warning("Sandbox readiness check failed: %s", type(exc).__name__)
+        raise HTTPException(503, "Sandbox readiness check failed") from exc
+    return {
+        "configured": True,
+        "ready": report["ready"],
+        "errors": report["errors"],
+        "image_id": report.get("image_id"),
+        "architecture": report.get("architecture"),
+        "artifact_digest_verified": report.get("artifact_digest_verified", False),
+        "image_readiness": report.get("image_readiness", {}),
+    }
 
 
 @app.get("/api/benchmarks")
