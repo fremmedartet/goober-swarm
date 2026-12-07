@@ -110,3 +110,18 @@ the outcome booleans and separately measured latency/cost before a caller may us
 The fixture catalog and adjudication validator do not call providers, execute candidate
 code, spend credits, write benchmark history, verify models, or trigger promotion.
 
+
+
+### Adjudication-to-history bridge
+
+`benchmark.record_adjudicated_run(runner, model_id, adjudications, measurements, ...)` joins
+the metadata-only adjudications to a separate measurement list. Both lists must contain
+the exact same unique case IDs. Measurement objects accept only a case ID, latency,
+cost, and optional non-negative token/quota counters; the existing recorder continues
+to enforce explicit cost and runtime ceilings (zero cost by default).
+
+Evidence codes are checked against the fixed allowlist, then discarded. Benchmark
+history stores only the four outcome booleans and numeric measurements. The bridge
+does not run an evaluator, verify evidence, call a provider, execute a model, or
+promote a model. Its caller must be a trusted external evaluator/measurement source;
+recorded results remain human/adjudicator-supplied metrics, not automatic quality claims.
