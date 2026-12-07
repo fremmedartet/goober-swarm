@@ -49,8 +49,8 @@ class RestrictedExecutor:
         command = [
             bwrap, "--die-with-parent", "--new-session", "--unshare-all",
             "--ro-bind", str(self.rootfs), "/",
-            "--bind", str(work), "/workspace",
-            "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
+            "--dir", "/workspace", "--bind", str(work), "/workspace",
+            "--proc", "/proc", "--dev", "/dev", "--dir", "/tmp", "--tmpfs", "/tmp",
             "--chdir", "/workspace", "--clearenv",
             "--setenv", "PATH", "/usr/bin:/bin",
             "--setenv", "HOME", "/tmp",
