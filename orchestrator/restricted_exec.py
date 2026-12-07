@@ -23,6 +23,10 @@ class RestrictedExecutor:
         if raw_root.is_symlink() or not raw_root.is_dir():
             raise ValueError("A real, pre-provisioned sandbox root filesystem is required")
         self.rootfs = raw_root.resolve()
+        for mountpoint in ("proc", "dev"):
+            target = self.rootfs / mountpoint
+            if target.is_symlink() or not target.is_dir():
+                raise ValueError(f"Sandbox root filesystem must contain a real /{mountpoint} directory")
         if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, int) or not 1 <= timeout_seconds <= MAX_TIMEOUT_SECONDS:
             raise ValueError("timeout_seconds must be between 1 and 60")
         if isinstance(output_limit, bool) or not isinstance(output_limit, int) or not 1 <= output_limit <= MAX_OUTPUT_BYTES:
@@ -43,6 +47,11 @@ class RestrictedExecutor:
         if work.is_symlink() or not work.is_dir():
             raise ValueError("Workspace must be an existing, non-symlink directory")
         work = work.resolve()
+        try:
+            if next(work.iterdir(), None) is not None:
+                raise ValueError("Workspace must be empty to prevent exposing existing host or repository files")
+        except OSError as exc:
+            raise ValueError("Workspace must be readable and empty") from exc
         bwrap = shutil.which("bwrap")
         if not bwrap:
             raise SandboxUnavailable("bubblewrap is required; benchmark execution is disabled")
