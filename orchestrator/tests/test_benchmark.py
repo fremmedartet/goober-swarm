@@ -80,6 +80,20 @@ class TestBenchmarkRunner(unittest.TestCase):
             with self.assertRaises(ValueError):
                 runner.record_run("../model", [result()])
 
+    def test_summary_groups_runs_and_sorts_by_correctness_without_promoting_models(self):
+        with tempfile.TemporaryDirectory() as td:
+            runner = B.BenchmarkRunner(Path(td) / "benchmarks.json")
+            runner.record_run("openrouter/vendor/a:free", [result(correctness=False)])
+            runner.record_run("openrouter/vendor/a:free", [result(correctness=True)])
+            runner.record_run("openrouter/vendor/b:free", [result(correctness=True, task_success=False)])
+            summary = runner.summary()
+            self.assertEqual(summary["run_count"], 3)
+            self.assertEqual(summary["models"][0]["model_id"], "openrouter/vendor/a:free")
+            self.assertEqual(summary["models"][0]["run_count"], 2)
+            self.assertEqual(summary["models"][0]["average_metrics"]["correctness_rate"], 0.5)
+            self.assertEqual(summary["models"][0]["latest"]["cases"][0]["correctness"], True)
+            self.assertNotIn("verified", summary["models"][0])
+
     def test_history_is_versioned_and_bounded(self):
         with tempfile.TemporaryDirectory() as td:
             path = Path(td) / "benchmarks.json"
