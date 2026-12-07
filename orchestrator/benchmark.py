@@ -138,7 +138,7 @@ class BenchmarkRunner:
             if not isinstance(item, dict):
                 raise ValueError("Each benchmark result must be an object")
             case_id = item.get("case_id")
-            if case_id not in known or case_id in seen:
+            if not isinstance(case_id, str) or case_id not in known or case_id in seen:
                 raise ValueError("Unknown or duplicate benchmark case")
             seen.add(case_id)
             for key in ("task_success", "correctness", "tests_passed", "tool_success"):
