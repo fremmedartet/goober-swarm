@@ -14,10 +14,14 @@ class TestRestrictedExecutor(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             with self.assertRaises(ValueError):
                 R.RestrictedExecutor(Path(td) / "missing")
+            root = Path(td) / "root"
+            root.mkdir()
+            (root / "proc").mkdir()
+            (root / "dev").mkdir()
             with self.assertRaises(ValueError):
-                R.RestrictedExecutor(td, timeout_seconds=61)
+                R.RestrictedExecutor(root, timeout_seconds=61)
             with self.assertRaises(ValueError):
-                R.RestrictedExecutor(td, output_limit=R.MAX_OUTPUT_BYTES + 1)
+                R.RestrictedExecutor(root, output_limit=R.MAX_OUTPUT_BYTES + 1)
 
     def test_rejects_relative_executable_and_invalid_workspace(self):
         with tempfile.TemporaryDirectory() as td:
