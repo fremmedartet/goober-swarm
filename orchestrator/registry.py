@@ -427,6 +427,65 @@ class Registry:
             self.save()
         return discovered
 
+    # ---------- bounded manual capability probe (issue 5 / 7.4) ----------
+    def probe_openrouter_free_model(self, model_id: str, api_key: str, fetcher=None) -> dict:
+        """Send one tiny synthetic request to an explicitly discovered :free candidate.
+
+        This checks basic chat-completions reachability only. It never verifies pricing/terms,
+        tool use, streaming, or model quality, and never promotes the model into the active roster.
+        """
+        model = self.models.get(model_id)
+        if not model or model.extra.get("discovery_source") != "openrouter-public-models":
+            raise ValueError("Model is not an imported OpenRouter discovery candidate")
+        upstream_id = model.extra.get("upstream_id", "")
+        if not isinstance(upstream_id, str) or not upstream_id.endswith(":free"):
+            raise ValueError("Capability probes are restricted to explicitly free catalogue IDs")
+        if model.classification != UNKNOWN or model.verified:
+            raise ValueError("Only UNKNOWN, unverified candidates may be probed")
+        if not isinstance(api_key, str) or not api_key.strip():
+            raise ValueError("OPENROUTER_API_KEY is not configured")
+
+        url = "https://openrouter.ai/api/v1/chat/completions"
+        body = json.dumps({
+            "model": upstream_id,
+            "messages": [{"role": "user", "content": "Reply with exactly: GOOBER_PROBE_OK"}],
+            "max_tokens": 8,
+            "temperature": 0,
+            "stream": False,
+        }).encode("utf-8")
+        headers = {"Authorization": "Bearer " + api_key.strip(),
+                   "Content-Type": "application/json", "Accept": "application/json",
+                   "User-Agent": "GooberSwarm-capability-probe/1.0"}
+        try:
+            if fetcher is None:
+                req = urllib.request.Request(url, data=body, headers=headers, method="POST")
+                with urllib.request.urlopen(req, timeout=12) as response:
+                    payload = response.read(64 * 1024 + 1)
+            else:
+                payload = fetcher(url, headers, body, 12)
+        except Exception as exc:
+            # Never include exception text: HTTP libraries can echo request details.
+            raise RuntimeError("OpenRouter capability probe request failed") from exc
+        if not isinstance(payload, bytes):
+            raise ValueError("OpenRouter probe returned an invalid response")
+        if len(payload) > 64 * 1024:
+            raise ValueError("OpenRouter probe response exceeds 64 KiB")
+        try:
+            data = json.loads(payload)
+            choices = data.get("choices")
+            message = choices[0].get("message", {}) if isinstance(choices, list) and choices else {}
+            content = message.get("content") if isinstance(message, dict) else None
+        except (ValueError, TypeError, AttributeError, IndexError):
+            raise ValueError("OpenRouter probe returned invalid chat-completions JSON") from None
+        if not isinstance(content, str) or not content.strip():
+            raise ValueError("OpenRouter probe response contained no text")
+        result = {"status": "reachable", "checked_at": _now(), "check": "chat_completions",
+                  "response_chars": min(len(content), 1000), "verified": False}
+        model.extra["probe"] = result
+        self.save()
+        return {"id": model_id, **result,
+                "note": "Basic endpoint reachability only; pricing, terms and capabilities remain unverified."}
+
     # ---------- local providers (issue 2.1: local inference is first-class) ----------
     def probe_local(self) -> List[str]:
         """Detect local runtimes that exist on this machine. Only DETECTS: never advertises models
