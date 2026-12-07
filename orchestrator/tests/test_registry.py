@@ -174,9 +174,9 @@ class TestOpenRouterDiscovery(unittest.TestCase):
             self.assertFalse(model.verified)
             self.assertEqual(model.context, 65536)
             self.assertFalse(model.tools)  # catalogue claims are hints, not capability verification
-            self.assertEqual(model.extra["input_modalities_hint"], ["text", "image", "videobad"])
+            self.assertEqual(model.extra["input_modalities_hint"], ["text", "image", "video"])
             self.assertNotIn("request", model.extra["pricing_hint"])
-            self.assertEqual(model.extra["pricing_hint"]["image"], "0.01bad")
+            self.assertEqual(model.extra["pricing_hint"]["image"], "0.01")
             self.assertEqual(model.extra["display_name"], "New Model")
             # Persisted registry remains strict JSON even when catalogue numbers are non-finite.
             json.loads((Path(td) / "registry.json").read_text())
