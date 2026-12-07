@@ -198,6 +198,43 @@ class TestOpenRouterDiscovery(unittest.TestCase):
             third = reg.discover_openrouter(fetcher=lambda url: payload, limit=30)
             self.assertEqual(third, [])
 
+    def test_manual_probe_is_bounded_and_never_promotes_candidate(self):
+        with tempfile.TemporaryDirectory() as td:
+            reg = R.Registry(Path(td) / "registry.json")
+            payload = json.dumps({"data": [{"id": "vendor/free-model:free", "name": "Free Model"}]}).encode()
+            reg.discover_openrouter(fetcher=lambda url: payload)
+            calls = []
+            def fake_fetch(url, headers, body, timeout):
+                calls.append((url, headers, json.loads(body), timeout))
+                return json.dumps({"choices": [{"message": {"content": "GOOBER_PROBE_OK"}}]}).encode()
+            result = reg.probe_openrouter_free_model("openrouter/vendor/free-model:free", "test-secret", fake_fetch)
+            self.assertEqual(result["status"], "reachable")
+            self.assertFalse(result["verified"])
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(calls[0][3], 12)
+            self.assertEqual(calls[0][2]["max_tokens"], 8)
+            self.assertFalse(calls[0][2]["stream"])
+            self.assertEqual(calls[0][1]["Authorization"], "Bearer test-secret")
+            candidate = reg.models["openrouter/vendor/free-model:free"]
+            self.assertFalse(candidate.verified)
+            self.assertEqual(candidate.classification, R.UNKNOWN)
+            self.assertNotIn("test-secret", (Path(td) / "registry.json").read_text())
+
+    def test_probe_rejects_paid_or_non_discovery_models(self):
+        with tempfile.TemporaryDirectory() as td:
+            reg = R.Registry(Path(td) / "registry.json")
+            payload = json.dumps({"data": [
+                {"id": "vendor/paid-model", "name": "Paid"},
+                {"id": "vendor/free-model:free", "name": "Free"},
+            ]}).encode()
+            reg.discover_openrouter(fetcher=lambda url: payload)
+            with self.assertRaises(ValueError):
+                reg.probe_openrouter_free_model("openrouter/vendor/paid-model", "key", lambda *args: b"{}")
+            with self.assertRaises(ValueError):
+                reg.probe_openrouter_free_model("opencode/curated-model", "key", lambda *args: b"{}")
+            with self.assertRaises(ValueError):
+                reg.probe_openrouter_free_model("openrouter/vendor/free-model:free", "", lambda *args: b"{}")
+
     def test_invalid_catalogue_is_rejected(self):
         with tempfile.TemporaryDirectory() as td:
             reg = R.Registry(Path(td) / "registry.json")
