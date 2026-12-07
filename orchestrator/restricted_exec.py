@@ -1,0 +1,83 @@
+"""Fail-closed, network-isolated command execution for benchmark fixtures.
+
+Requires a caller-provisioned minimal root filesystem and bubblewrap. This module never
+downloads runtimes, injects credentials, enables networking, or invokes a shell.
+"""
+import os
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+MAX_TIMEOUT_SECONDS = 60
+MAX_OUTPUT_BYTES = 256 * 1024
+
+
+class SandboxUnavailable(RuntimeError):
+    """The host cannot provide the required isolation boundary."""
+
+
+class RestrictedExecutor:
+    def __init__(self, rootfs, *, timeout_seconds=30, output_limit=MAX_OUTPUT_BYTES):
+        raw_root = Path(rootfs)
+        if raw_root.is_symlink() or not raw_root.is_dir():
+            raise ValueError("A real, pre-provisioned sandbox root filesystem is required")
+        self.rootfs = raw_root.resolve()
+        if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, int) or not 1 <= timeout_seconds <= MAX_TIMEOUT_SECONDS:
+            raise ValueError("timeout_seconds must be between 1 and 60")
+        if isinstance(output_limit, bool) or not isinstance(output_limit, int) or not 1 <= output_limit <= MAX_OUTPUT_BYTES:
+            raise ValueError("output_limit must be between 1 and 262144")
+        self.timeout_seconds = timeout_seconds
+        self.output_limit = output_limit
+
+    def run(self, argv, workspace):
+        """Run argv inside bubblewrap. Workspace is the only writable host bind mount."""
+        if not isinstance(argv, (list, tuple)) or not argv or any(not isinstance(x, str) or not x or "\x00" in x for x in argv):
+            raise ValueError("argv must be a non-empty list of non-empty strings")
+        executable = argv[0]
+        if not executable.startswith("/") or executable.startswith("//"):
+            raise ValueError("Executable must be an absolute path inside the sandbox root")
+        if not (self.rootfs / executable.lstrip("/")).is_file():
+            raise ValueError("Executable is not present in the sandbox root filesystem")
+        work = Path(workspace)
+        if work.is_symlink() or not work.is_dir():
+            raise ValueError("Workspace must be an existing, non-symlink directory")
+        work = work.resolve()
+        bwrap = shutil.which("bwrap")
+        if not bwrap:
+            raise SandboxUnavailable("bubblewrap is required; benchmark execution is disabled")
+        command = [
+            bwrap, "--die-with-parent", "--new-session", "--unshare-all",
+            "--ro-bind", str(self.rootfs), "/",
+            "--bind", str(work), "/workspace",
+            "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
+            "--chdir", "/workspace", "--clearenv",
+            "--setenv", "PATH", "/usr/bin:/bin",
+            "--setenv", "HOME", "/tmp",
+            "--", *argv,
+        ]
+
+        def limits():
+            import resource
+            resource.setrlimit(resource.RLIMIT_CPU, (self.timeout_seconds, self.timeout_seconds))
+            resource.setrlimit(resource.RLIMIT_FSIZE, (self.output_limit, self.output_limit))
+            resource.setrlimit(resource.RLIMIT_NOFILE, (32, 32))
+            if hasattr(resource, "RLIMIT_NPROC"):
+                resource.setrlimit(resource.RLIMIT_NPROC, (32, 32))
+
+        with tempfile.TemporaryFile() as stdout_file, tempfile.TemporaryFile() as stderr_file:
+            try:
+                completed = subprocess.run(
+                    command, stdin=subprocess.DEVNULL, stdout=stdout_file, stderr=stderr_file,
+                    timeout=self.timeout_seconds, check=False, close_fds=True,
+                    cwd="/", env={"PATH": "/usr/bin:/bin", "HOME": "/nonexistent"},
+                    preexec_fn=limits if os.name == "posix" else None,
+                )
+            except subprocess.TimeoutExpired:
+                return {"status": "timeout", "returncode": None, "stdout": "", "stderr": ""}
+            stdout_file.seek(0)
+            stderr_file.seek(0)
+            stdout = stdout_file.read(self.output_limit).decode("utf-8", "replace")
+            stderr = stderr_file.read(self.output_limit).decode("utf-8", "replace")
+        return {"status": "completed", "returncode": completed.returncode,
+                "stdout": stdout, "stderr": stderr}
