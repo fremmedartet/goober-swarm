@@ -44,7 +44,7 @@ def _safe_catalogue_text(value, limit: int) -> str:
     """Keep untrusted catalogue strings short and free of markup/control characters."""
     if not isinstance(value, str):
         return ""
-    return re.sub(r"[\\x00-\\x1f\\x7f<>]", "", value).strip()[:limit]
+    return re.sub(r"[\x00-\x1f\x7f<>]", "", value).strip()[:limit]
 
 
 @dataclass
