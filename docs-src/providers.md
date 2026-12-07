@@ -93,7 +93,27 @@ The first discovery increment is deliberately read-only with respect to the acti
 - A successful probe does **not** verify free-tier terms, pricing, tool use, streaming, quality,
   or model availability beyond that single request. It never changes `UNKNOWN` classification,
   sets `verified`, or registers a Goober. No automatic or scheduled probes run.
-- Benchmarks, approvals, audit history, and configurable scheduling remain future work.
+
+## Benchmark result collection preview {#benchmark-preview}
+
+`orchestrator/benchmark.py` defines ten repeatable synthetic benchmark cases covering repository
+exploration, bug diagnosis, minimal changes, tests, multi-file work, architecture, tool use, code
+review, documentation, and error recovery.
+
+- `BenchmarkRunner.cases()` returns the case prompts and explicit evaluation rubrics.
+- `record_run()` accepts externally measured results; it does not call a model or execute submitted
+  code. The caller must run cases sequentially in a restricted environment and supply explicit
+  correctness, task, test, and tool-use outcomes.
+- Cost data is mandatory. The default cost ceiling is **$0**, and the default cumulative model
+  latency ceiling is 300 seconds. A run that exceeds either ceiling is rejected before it is saved.
+- Only aggregate measurements are persisted to `~/.config/goober/benchmarks.json`; raw prompts,
+  model responses, and credentials are not stored. History is versioned, capped at 500 runs, and
+  limited to 2 MiB.
+- Scores are supplied by an external evaluator or human adjudicator. They are measurements, not
+  automatic claims about model quality, and do not verify provider pricing or terms.
+
+The benchmark runner is a collection and scoring foundation; restricted execution adapters,
+automated adjudication, comparison views, and Goober candidate generation remain future work.
 
 ## Configuration sketch {#configuration}
 
