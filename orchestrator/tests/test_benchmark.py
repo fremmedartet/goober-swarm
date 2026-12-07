@@ -88,11 +88,13 @@ class TestBenchmarkRunner(unittest.TestCase):
             runner.record_run("openrouter/vendor/b:free", [result(correctness=True, task_success=False)])
             summary = runner.summary()
             self.assertEqual(summary["run_count"], 3)
-            self.assertEqual(summary["models"][0]["model_id"], "openrouter/vendor/a:free")
-            self.assertEqual(summary["models"][0]["run_count"], 2)
-            self.assertEqual(summary["models"][0]["average_metrics"]["correctness_rate"], 0.5)
-            self.assertEqual(summary["models"][0]["latest"]["cases"][0]["correctness"], True)
-            self.assertNotIn("verified", summary["models"][0])
+            # Correctness is the primary sort key; task success breaks ties.
+            self.assertEqual(summary["models"][0]["model_id"], "openrouter/vendor/b:free")
+            model_a = next(row for row in summary["models"] if row["model_id"] == "openrouter/vendor/a:free")
+            self.assertEqual(model_a["run_count"], 2)
+            self.assertEqual(model_a["average_metrics"]["correctness_rate"], 0.5)
+            self.assertEqual(model_a["latest"]["cases"][0]["correctness"], True)
+            self.assertNotIn("verified", model_a)
 
     def test_history_is_versioned_and_bounded(self):
         with tempfile.TemporaryDirectory() as td:
