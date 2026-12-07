@@ -128,6 +128,7 @@ async def shutdown_event():
 
 
 # ---------------- HTTP API ----------------
+class DiscoveryProbeReq(BaseModel): model_id: str
 class TaskReq(BaseModel): goal: str; lead_agent: Optional[str] = None
 class DirectMsgReq(BaseModel): agent_name: str; message: str
 class TextReq(BaseModel): text: str
@@ -196,6 +197,20 @@ async def api_discover_openrouter():
         raise HTTPException(502, f"OpenRouter discovery failed: {e}") from e
     return {"provider": "openrouter", "discovered": len(models), "models": models,
             "note": "Candidates remain UNKNOWN and unverified; none are added to the active Goober roster."}
+
+
+@app.post("/api/discovery/openrouter/probe")
+async def api_probe_openrouter_candidate(req: DiscoveryProbeReq):
+    """Manually make one bounded, synthetic, zero-priced OpenRouter candidate probe."""
+    model_id = req.model_id.strip()
+    key = agent_mgr.read_env_file().get("OPENROUTER_API_KEY", "")
+    try:
+        result = await asyncio.to_thread(agent_mgr.registry.probe_openrouter_free_model, model_id, key)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    except RuntimeError as e:
+        raise HTTPException(502, str(e)) from e
+    return result
 
 
 @app.post("/api/tasks")
