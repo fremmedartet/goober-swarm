@@ -18,7 +18,7 @@ class SandboxUnavailable(RuntimeError):
 
 
 class RestrictedExecutor:
-    def __init__(self, rootfs, *, timeout_seconds=30, output_limit=MAX_OUTPUT_BYTES):
+    def __init__(self, rootfs, *, timeout_seconds=30, output_limit=MAX_OUTPUT_BYTES, allowed_executables=None):
         raw_root = Path(rootfs)
         if raw_root.is_symlink() or not raw_root.is_dir():
             raise ValueError("A real, pre-provisioned sandbox root filesystem is required")
@@ -33,6 +33,8 @@ class RestrictedExecutor:
             raise ValueError("output_limit must be between 1 and 262144")
         self.timeout_seconds = timeout_seconds
         self.output_limit = output_limit
+        self.allowed_executables = (frozenset(allowed_executables)
+                                    if allowed_executables is not None else None)
 
     @classmethod
     def from_manifest(cls, rootfs, manifest_path, artifact_path, *,
@@ -49,7 +51,12 @@ class RestrictedExecutor:
                 "Sandbox image failed readiness validation: "
                 + ", ".join(report.get("errors", ["unknown_validation_error"]))
             )
-        return cls(rootfs, **kwargs)
+        executables = report.get("runtime_executables")
+        if not isinstance(executables, list) or not executables:
+            raise SandboxUnavailable("Sandbox manifest did not provide a runtime allowlist")
+        if "allowed_executables" in kwargs:
+            raise ValueError("allowed_executables is controlled by the validated manifest")
+        return cls(rootfs, allowed_executables=executables, **kwargs)
 
     def run(self, argv, workspace):
         """Run argv inside bubblewrap. Workspace is the only writable host bind mount."""
@@ -58,6 +65,8 @@ class RestrictedExecutor:
         executable = argv[0]
         if not executable.startswith("/") or executable.startswith("//"):
             raise ValueError("Executable must be an absolute path inside the sandbox root")
+        if self.allowed_executables is not None and executable not in self.allowed_executables:
+            raise ValueError("Executable is not allowed by the validated sandbox manifest")
         if not (self.rootfs / executable.lstrip("/")).is_file():
             raise ValueError("Executable is not present in the sandbox root filesystem")
         work = Path(workspace)
