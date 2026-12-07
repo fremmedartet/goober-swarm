@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel
-import browser, git_fs, tailscale
+import benchmark, browser, git_fs, tailscale
 from telegram import Telegram
 from link import Verse
 from agents import AgentManager
@@ -170,6 +170,15 @@ async def llms_txt():
     u = "http://127.0.0.1"
     return (f"# Goober Swarm\nMCP Streamable HTTP: {u}:{MCP_PORT}/mcp\nMCP SSE: {u}:{MCP_PORT}/sse\nHTTP API: {u}:5700\n"
             "Tools: submit_task, get_swarm_status, get_conversation_log, message_agent, git_clone_repo, git_push_changes\n")
+
+
+@app.get("/api/benchmarks")
+async def api_benchmarks():
+    """Read-only comparison of externally recorded benchmark results; never verifies or activates models."""
+    try:
+        return benchmark.BenchmarkRunner().summary()
+    except ValueError as exc:
+        raise HTTPException(409, str(exc))
 
 
 @app.get("/api/status")
