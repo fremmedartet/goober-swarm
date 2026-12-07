@@ -112,6 +112,14 @@ review, documentation, and error recovery.
 - Scores are supplied by an external evaluator or human adjudicator. They are measurements, not
   automatic claims about model quality, and do not verify provider pricing or terms.
 
+A separate `orchestrator/restricted_exec.py` adapter provides a fail-closed command boundary:
+it requires a pre-provisioned minimal root filesystem and bubblewrap, disables network namespaces,
+binds only that root filesystem read-only plus the explicit writable benchmark workspace, clears
+the child environment, invokes argv without a shell, and enforces bounded wall time, CPU, file size,
+and output. It does not provision the root filesystem or run models. If bubblewrap is unavailable,
+execution is refused. This is a low-level isolation primitive, not a complete hostile-code security
+guarantee; production deployment still requires a hardened host/container policy and review.
+
 The benchmark runner is a collection and scoring foundation; restricted execution adapters,
 automated adjudication, comparison views, and Goober candidate generation remain future work.
 
