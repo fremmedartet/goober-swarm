@@ -61,6 +61,55 @@ class TestSandboxImageValidation(unittest.TestCase):
             self.assertFalse(report["ready"])
             self.assertIn("invalid_executable_path", report["errors"])
 
+    def test_manifest_verifies_digest_architecture_and_runtime(self):
+        import hashlib
+        import json
+        with tempfile.TemporaryDirectory() as td:
+            root = self.make_root(td)
+            artifact = Path(td) / "image.tar"
+            artifact.write_bytes(b"trusted image fixture")
+            manifest = Path(td) / "manifest.json"
+            manifest.write_text(json.dumps({
+                "manifest_version": 1,
+                "image_id": "goober-python-fixture-v1",
+                "architecture": "test-arch",
+                "artifact_sha256": hashlib.sha256(artifact.read_bytes()).hexdigest(),
+                "runtime_executables": ["/usr/bin/python3"],
+            }))
+            with mock.patch.object(S.shutil, "which", return_value="/usr/bin/bwrap"):
+                report = S.validate_sandbox_manifest(manifest, artifact, root, host_arch="test-arch")
+            self.assertTrue(report["ready"], report["errors"])
+            self.assertTrue(report["artifact_digest_verified"])
+
+    def test_manifest_rejects_digest_and_architecture_mismatch(self):
+        import json
+        with tempfile.TemporaryDirectory() as td:
+            root = self.make_root(td)
+            artifact = Path(td) / "image.tar"
+            artifact.write_bytes(b"image")
+            manifest = Path(td) / "manifest.json"
+            manifest.write_text(json.dumps({
+                "manifest_version": 1, "image_id": "fixture", "architecture": "wrong",
+                "artifact_sha256": "0" * 64, "runtime_executables": ["/usr/bin/python3"],
+            }))
+            with mock.patch.object(S.shutil, "which", return_value="/usr/bin/bwrap"):
+                report = S.validate_sandbox_manifest(manifest, artifact, root, host_arch="test-arch")
+            self.assertFalse(report["ready"])
+            self.assertIn("architecture_mismatch", report["errors"])
+            self.assertIn("artifact_digest_mismatch", report["errors"])
+
+    def test_manifest_rejects_duplicate_keys(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = self.make_root(td)
+            artifact = Path(td) / "image.tar"
+            artifact.write_bytes(b"image")
+            manifest = Path(td) / "manifest.json"
+            manifest.write_text('{"manifest_version":1,"manifest_version":1}')
+            with mock.patch.object(S.shutil, "which", return_value="/usr/bin/bwrap"):
+                report = S.validate_sandbox_manifest(manifest, artifact, root, host_arch="test-arch")
+            self.assertFalse(report["ready"])
+            self.assertEqual(report["errors"], ["manifest_invalid_json"])
+
 
 if __name__ == "__main__":
     unittest.main()
