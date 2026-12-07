@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel
-import benchmark, browser, git_fs, sandbox_image, sandbox_self_test, tailscale
+import benchmark, browser, git_fs, sandbox_fixture_check, sandbox_image, sandbox_self_test, tailscale
 from telegram import Telegram
 from link import Verse
 from agents import AgentManager
@@ -207,6 +207,26 @@ async def api_sandbox_readiness():
         "artifact_digest_verified": report.get("artifact_digest_verified", False),
         "image_readiness": report.get("image_readiness", {}),
     }
+
+
+@app.post("/api/sandbox/fixture-check")
+async def api_sandbox_fixture_check():
+    """Run fixed local fixture checks; this does not evaluate model quality."""
+    manifest = os.environ.get("GOOBER_SANDBOX_MANIFEST", "").strip()
+    artifact = os.environ.get("GOOBER_SANDBOX_ARTIFACT", "").strip()
+    rootfs = os.environ.get("GOOBER_SANDBOX_ROOTFS", "").strip()
+    if not all((manifest, artifact, rootfs)):
+        raise HTTPException(503, "Sandbox image is not configured")
+    try:
+        report = await asyncio.to_thread(
+            sandbox_fixture_check.run_fixture_check, manifest, artifact, rootfs,
+        )
+    except Exception as exc:
+        log.warning("Sandbox fixture check failed: %s", type(exc).__name__)
+        raise HTTPException(503, "Sandbox fixture check failed closed") from exc
+    if not report["passed"]:
+        raise HTTPException(503, "Sandbox fixture check did not pass")
+    return report
 
 
 @app.post("/api/sandbox/self-test")
