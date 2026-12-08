@@ -60,7 +60,7 @@ Stuck? Every **?** in the app opens the matching page in the [docs](https://goob
 
 ## Good to know
 
-- The app has no password of its own, so it only listens on your own machine (`127.0.0.1`). Keep it that way.
+- The app has no password of its own. QEMU forwards its web port to host loopback (`127.0.0.1`); if you enable Tailscale, every device on your tailnet can reach it. Keep your tailnet private.
 - Your API keys are stored inside the VM, never in this repo.
 - Some free models (marked 🔍) log prompts. Their prompts are scrubbed (secrets, emails and user names become placeholders), but don't give those Goobers anything you can't share.
 
