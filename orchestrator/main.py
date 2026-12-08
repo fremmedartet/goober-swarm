@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel
-import benchmark, benchmark_fixtures, browser, git_fs, sandbox_fixture_check, sandbox_image, sandbox_self_test, tailscale
+import benchmark, benchmark_fixtures, browser, git_fs, sandbox_fixture_check, sandbox_image, sandbox_self_test, scout, tailscale
 from auth_http import create_auth_router, session_claims, csrf_request_is_valid
 from mcp_auth import MCPBearerAuth
 from websocket_security import websocket_origin_is_same_origin
@@ -27,6 +27,7 @@ db = SwarmDB(f"{WS_ROOT}/.goober_swarm.db")
 ws_mgr = WorkspaceManager(WS_ROOT)
 agent_mgr = AgentManager(WS_ROOT, db)
 swarm = SwarmOrchestrator(agent_mgr, ws_mgr, db)
+scout_mgr = scout.GooberScout(agent_mgr.registry)   # optional scheduled discovery (issue 7.2, disabled by default)
 verse = Verse(log=lambda text: swarm.log_msg("ORCHESTRATOR", "USER", "SYSTEM", text))
 tg = Telegram(swarm, verse, agent_mgr)
 
@@ -136,6 +137,7 @@ async def serve_mcp():
 async def startup_event():
     asyncio.create_task(serve_mcp())
     asyncio.create_task(agent_mgr.refresh_models(force=True))
+    asyncio.create_task(scout.scheduler_loop(scout_mgr, log=log))   # no-op while discovery is disabled (7.6)
     swarm.start_background()
     verse.attach(swarm)
     tg.start()
@@ -328,6 +330,65 @@ async def api_probe_openrouter_candidate(req: DiscoveryProbeReq):
     except RuntimeError as e:
         raise HTTPException(502, str(e)) from e
     return result
+
+
+# ---------------- Goober Scout: scheduled discovery + candidate approval (issue 7.2-7.6) ----------------
+class ScoutConfigReq(BaseModel):
+    enabled: Optional[bool] = None
+    schedule: Optional[str] = None          # hourly | daily | weekly
+    mode: Optional[str] = None              # discovery | suggest | auto
+    max_models_per_scan: Optional[int] = None
+    max_candidates_per_run: Optional[int] = None
+    max_runtime_seconds: Optional[int] = None
+
+
+@app.get("/api/discovery/scout")
+async def api_scout_status():
+    """Goober Scout status: config, schedule, last report, candidate counts, audit tail. No secrets."""
+    return scout_mgr.status()
+
+
+@app.post("/api/discovery/scout/config")
+async def api_scout_config(req: ScoutConfigReq):
+    """Update the discovery config. Invalid values are rejected (422), not guessed; disabled stays the default."""
+    changes = {k: v for k, v in req.model_dump().items() if v is not None}
+    try:
+        return scout_mgr.update_config(changes)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+
+
+@app.post("/api/discovery/scout/run")
+async def api_scout_run():
+    """Manual scan: always available even while scheduled discovery is disabled (issue 7.6)."""
+    report = await asyncio.to_thread(scout_mgr.run, True)
+    if report.get("error"):
+        raise HTTPException(502, report["error"])
+    return report
+
+
+@app.get("/api/discovery/scout/candidates")
+async def api_scout_candidates(status: str = ""):
+    """List proposed/approved/rejected Goober candidates (optionally filtered by status)."""
+    return {"candidates": scout_mgr.list_candidates(status)}
+
+
+@app.post("/api/discovery/scout/candidates/{cid}/approve")
+async def api_scout_approve(cid: str):
+    try:
+        candidate = scout_mgr.approve(cid)
+    except KeyError:
+        raise HTTPException(404, "Unknown candidate") from None
+    return {"candidate": candidate,
+            "note": "Approved candidates join the live roster at the next orchestrator start (runtime must support the model)."}
+
+
+@app.post("/api/discovery/scout/candidates/{cid}/reject")
+async def api_scout_reject(cid: str):
+    try:
+        return {"candidate": scout_mgr.reject(cid)}
+    except KeyError:
+        raise HTTPException(404, "Unknown candidate") from None
 
 
 @app.post("/api/tasks")

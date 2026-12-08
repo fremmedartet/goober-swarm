@@ -126,9 +126,107 @@ guarantee; production deployment still requires a hardened host/container policy
 The benchmark runner is a collection and scoring foundation; restricted execution adapters,
 automated adjudication, comparison views, and Goober candidate generation remain future work.
 
+## Free-tier frontier expansion: the December 2026 scan {#frontier-scan}
+
+Issue #7 lists community discovery leads. Every link was reviewed (2026-12-08) as a *lead only*,
+per section 2.2; the claims below were then separated into what the swarm may route and what still
+needs verification against the provider's own docs (2.3).
+
+Live-verified and added to the curated roster (each id confirmed with zero prompt/completion pricing
+in OpenRouter's official catalogue on 2026-12-08):
+
+| Model id | Why it is useful |
+| --- | --- |
+| `openrouter/particle-ai/particle-1:free` | 1M-token multimodal reasoning (tools + vision) — hatched **PRISM** |
+| `openrouter/google/gemma-4-26b-a4b-it:free` | vision + tools Gemma — hatched **GLITCH** (the swarm's first UI/CSS specialist) |
+| `openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free` | omni-modal (screenshots, diagrams, logs) — hatched **OMNI** |
+| `openrouter/recursive/flint-v1.1:free` | SWE-style precise editing — hatched **CHISEL** |
+| `openrouter/nvidia/nemotron-3.5-lightning:free` | fast lane; also **PLONK**'s new model |
+| `openrouter/nvidia/nemotron-3.5-super-vl:free` | docs/vision lane for when the pool rotates |
+| `openrouter/openrouter/free` | OpenRouter's auto-router across currently-free models — hatched **JAM** |
+
+All of them ride the proven OpenCode + `OPENROUTER_API_KEY` plumbing, with the same daily-cap quota
+behaviour the existing OpenRouter Goobers already have.
+
+Monitoring catch from the same scan: `openrouter/baidu/ernie-5.5-flash-preview:free` is **no longer
+in the catalogue's free list**. PLONK kept its identity (name, role, talents) and was repointed to
+`nemotron-3.5-lightning:free` — the architecture working as intended (issue 4: a model change never
+rebrands the Goober).
+
+Candidate providers/models from the issue's links (all `verified=False`, `UNKNOWN` on purpose —
+leads, not promises; each registry note records its source and what to verify):
+
+- **Z.AI (GLM)** — `glm-4.7-flash` (200K ctx) and `glm-4.6v-flash` (vision) at
+  `https://api.z.ai/api/paas/v4`; three of the linked directories agree the Flash tier is
+  permanently free with roughly one concurrent request and ~1000 requests/day.
+- **Groq** — `openai/gpt-oss-120b`, `openai/gpt-oss-20b`, `qwen/qwen3.8-27b`; the linked lists cite
+  Groq's own limits page (30 RPM, 1000 req/day, 8K TPM, 200K TPD).
+- **Cloudflare Workers AI** — `@cf/openai/gpt-oss-120b`, `@cf/meta/llama-3.3-70b-instruct-fp8-fast`,
+  `@cf/zai-org/glm-4.7-flash` under the 10k-neurons/day free allocation (the largest `@cf/zai-org/glm-5.x`
+  models are excluded from it).
+- **NVIDIA NIM** — `moonshotai/kimi-k2-thinking`, `z-ai/glm4.7`; quotas are unpublished and per-model.
+- **OVHcloud AI Endpoints** — `gpt-oss-120b`, `Meta-Llama-3_3-70B-Instruct` in the anonymous 2 RPM/IP
+  sandbox; keyed access is paid.
+- **Google AI Studio** — `gemini-flash-latest` (ranked the top free model by the Janus list),
+  `gemini-3.8-flash`; free tier without a card, but EEA/UK/CH restrictions apply and the free tier
+  may train on prompts.
+- **Mistral** — `codestral-latest` on the free Experiment plan (~1 RPS, 500K TPM).
+- **Cohere** — `command-a`; a trial key (1000 calls/month, non-commercial) is a TRIAL, not a free
+  tier (2.3), so it stays `UNKNOWN`.
+
+Conflicting claims found across the links, recorded so nobody trusts the stale ones: Cerebras is now
+trial-only ($5/30 days, card required) per two of the lists; NVIDIA NIM quota figures differ between
+"40 req/min" and "1000 req/month"; one list's "Groq 14,400 req/day" contradicts Groq's own documented
+1000 req/day and was discarded. Free tiers also come with strings attached (prompt-logging on free
+lanes, non-commercial clauses) — the registry's `logs_prompts` flag and candidate notes carry those.
+
+## Goober Scout: scheduled discovery and candidate Goobers {#scout}
+
+`orchestrator/scout.py` implements the issue's scheduled-discovery service (7.2-7.6), **disabled by
+default**. It scans OpenRouter's official catalogue (7.3 source 1; community lists never feed it
+directly), skips ids that are already curated/imported/proposed, never proposes anything that is not
+an explicitly-suffixed `:free` id, and never sends credentials, prompts, or installs anything (7.7).
+
+Config lives in `~/.config/goober/discovery.json`; every missing or invalid value falls back to its
+safe default:
+
+```json
+{
+ "enabled": false,
+ "schedule": "weekly",
+ "mode": "suggest",
+ "limits": {"max_models_per_scan": 30, "max_candidates_per_run": 10, "max_runtime_seconds": 60}
+}
+```
+
+Modes (7.5): `discovery` collects and reports only; `suggest` (default) proposes candidate Goober
+profiles that a human approves; `auto` additionally approves candidates that pass the strict checks
+(`:free` suffix, bounded context, known source) and marks them visibly `[EXPERIMENTAL]`. Candidate
+identities are deterministic (stable name/role/avatar per model id, from original-artwork pools) and
+persist in `~/.config/goober/registry.json` with `proposed` / `approved` / `rejected` status plus a
+bounded audit trail.
+
+Approving a candidate does not execute anything: at the next orchestrator start
+`agents.load_dynamic_roster()` turns approved candidates into real Goobers — but only for the two
+model families with proven plumbing (`opencode/…` pool and `openrouter/…:free`). Anything else is
+recorded as blocked with a reason (`runtime_not_supported`, `name_collision`) instead of crashing the
+swarm. Approved-by-auto candidates keep their `[EXPERIMENTAL]` label in their talents.
+
+API (all under the default-deny authenticated `/api/*` boundary, CSRF-checked on writes):
+
+- `GET /api/discovery/scout` — config, schedule, last report, candidate counts, audit tail.
+- `POST /api/discovery/scout/config` — partial config update; invalid values are 422-rejected, not guessed.
+- `POST /api/discovery/scout/run` — manual scan; always available even while scheduled discovery is off.
+- `GET /api/discovery/scout/candidates[?status=]` — list candidates.
+- `POST /api/discovery/scout/candidates/{id}/approve` / `…/reject` — the approval flow.
+
+The scheduler loop starts with the orchestrator, checks every minute, and treats a crashed previous
+run as finished (a leftover `running` flag cannot wedge it, 7.6 resumable). A failed scan lands in
+the report and reschedules; it can never raise into the swarm.
+
 ## Configuration sketch {#configuration}
 
-The issue's `[discovery]` block lands when Milestone 5 ships, adapted to the swarm's real config
-format; `enabled = false` until then. What exists today is the registry itself: curated records in
-`orchestrator/registry.py`, discovered records merged from `~/.config/goober/registry.json`
-(curated ids always win — the code is the reviewed baseline).
+The issue's `[discovery]` block has landed as Goober Scout (see above): `~/.config/goober/discovery.json`
+with `enabled` defaulting to `false`, weekly schedule and suggest mode. What surrounds it is unchanged:
+curated records in `orchestrator/registry.py`, discovered records merged from
+`~/.config/goober/registry.json` (curated ids always win — the code is the reviewed baseline).
