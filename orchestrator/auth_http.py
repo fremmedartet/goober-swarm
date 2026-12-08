@@ -50,15 +50,19 @@ def require_browser_session(request):
     return claims
 
 
+def csrf_request_is_valid(request, claims) -> bool:
+    """Pure check for a same-origin request carrying the session-bound CSRF token."""
+    return (claims is not None and request_is_same_origin(request)
+            and verify_csrf_token(claims, request.headers.get("x-csrf-token", "")))
+
+
 def require_csrf(request, claims=None):
     """Validate Origin and the session-bound CSRF header for state-changing browser requests."""
     from fastapi import HTTPException
     claims = claims or session_claims(request)
     if claims is None:
         raise HTTPException(status_code=401, detail="Authentication required")
-    if not request_is_same_origin(request):
-        raise HTTPException(status_code=403, detail="Same-origin request required")
-    if not verify_csrf_token(claims, request.headers.get("x-csrf-token", "")):
+    if not csrf_request_is_valid(request, claims):
         raise HTTPException(status_code=403, detail="CSRF validation failed")
     return claims
 
