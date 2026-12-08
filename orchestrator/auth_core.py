@@ -100,6 +100,13 @@ def load_or_create_secret(path) -> bytes:
             pass
 
 
+def format_bearer_token(secret: bytes) -> str:
+    """Return the printable bearer representation for an explicit local operator setup flow."""
+    if not isinstance(secret, bytes) or len(secret) != 32:
+        raise ValueError("credential secret must be 256 bits")
+    return _encode(secret)
+
+
 def verify_bearer_token(secret: bytes, supplied: str) -> bool:
     """Constant-time verification for the raw 256-bit bearer token representation."""
     try:
