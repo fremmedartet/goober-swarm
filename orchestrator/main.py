@@ -9,6 +9,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel
 import benchmark, benchmark_fixtures, browser, git_fs, sandbox_fixture_check, sandbox_image, sandbox_self_test, tailscale
 from auth_http import create_auth_router, session_claims, csrf_request_is_valid
+from mcp_auth import MCPBearerAuth
 from websocket_security import websocket_origin_is_same_origin
 from telegram import Telegram
 from link import Verse
@@ -104,7 +105,7 @@ def build_mcp_app():
     )
     http_app = mcp.streamable_http_app(transport_security=sec)
     http_app.router.routes.extend(mcp.sse_app(transport_security=sec).routes)
-    return http_app
+    return MCPBearerAuth(http_app)
 
 
 _mcp_server: Optional[uvicorn.Server] = None
