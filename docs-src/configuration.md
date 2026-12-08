@@ -87,9 +87,11 @@ travel through Telegram's servers, like any Telegram chat, and the swarm needs i
 
 ## Security {#security}
 
-> ⚠ The web app and MCP server have **no login of their own**. Every port is forwarded to `127.0.0.1` only: keep it
-> that way and don't expose them to a network. The one exception is [your own tailnet](#tailscale), which only your
-> own devices can reach.
+> ⚠ The web app and MCP server have **no login of their own**. QEMU forwards their ports to host `127.0.0.1`, but
+> the guest services also bind to all guest interfaces. The web UI is intentionally reachable over [your tailnet](#tailscale).
+> The MCP SDK rejects non-loopback Host/Origin headers, but that is not client authentication: non-browser clients can
+> spoof those headers, and the MCP port is reachable at the guest's tailnet address. Treat every tailnet member as
+> trusted, and do not expose the VM or its ports to an untrusted network.
 
 - The VM is the sandbox: Goobers only work inside the VM's `~/workspace`, and their file access goes through the
   orchestrator, which blocks paths outside the workspace and secret files.
