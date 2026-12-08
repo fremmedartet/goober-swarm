@@ -170,8 +170,25 @@ ROSTER = [
     oc("GLORP", "OpenCode · OpenRouter Nemotron 3 Ultra", "Heavy reasoning & architecture",
        "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free", role="atlas"),
     oc("WIBBLE", "OpenCode · OpenRouter Gemma 4 31B", "Clear explanations & docs", "openrouter/google/gemma-4-31b-it:free", role="scribe"),
-    oc("PLONK", "OpenCode · OpenRouter ERNIE 5.5 Flash", "Fast drafts & translations",
-       "openrouter/baidu/ernie-5.5-flash-preview:free", role="scribe"),
+    oc("PLONK", "OpenCode · OpenRouter Nemotron 3.5 Lightning", "Fast drafts & translations",
+       "openrouter/nvidia/nemotron-3.5-lightning:free", role="scribe"),  # identity kept: ERNIE 5.5 left the free list (2026-12-08 scan)
+    # --- hatched from the December 2026 free-frontier scan (issue #7 links + official catalogue check):
+    # all OpenRouter :free ids, verified zero-priced in the public catalogue on 2026-12-08.
+    oc("PRISM", "OpenCode · OpenRouter Particle-1", "1M-token multimodal reasoning & cross-file synthesis",
+       "openrouter/particle-ai/particle-1:free", role="atlas",
+       avatar="Original mascot: iridescent glass chameleon on a stack of prisms"),
+    oc("GLITCH", "OpenCode · OpenRouter Gemma 4 26B", "UI, CSS and visual polish from screenshots",
+       "openrouter/google/gemma-4-26b-a4b-it:free", role="pixel",
+       avatar="Original mascot: 8-bit pixel hummingbird with a CSS wand"),
+    oc("OMNI", "OpenCode · OpenRouter Nemotron 3 Nano Omni", "Omni-modal repo recon: screenshots, diagrams & logs",
+       "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", role="scout",
+       avatar="Original mascot: plaid pangolin with satellite-dish scales"),
+    oc("CHISEL", "OpenCode · OpenRouter Flint 1.1", "Minimal precise diffs and careful refactors",
+       "openrouter/recursive/flint-v1.1:free", role="patch",
+       avatar="Original mascot: granite beaver with a precision chisel"),
+    oc("JAM", "OpenCode · OpenRouter Free Router", "Auto-routes to whatever is free right now (never paid)",
+       "openrouter/openrouter/free", role="relay",
+       avatar="Original mascot: checkered jellyfish juggling routing arrows"),
     # Goobers work only through the swarm's @ tags: deny every built-in tool kind Copilot documents
     # (`copilot help permissions`: shell, write, read, memory, url), or a headless run tries one and the
     # approval prompt is denied in -p mode. A bare rule denies all of that kind. Verified:
@@ -242,6 +259,35 @@ ROSTER = [
                 auth_hint="Paste your Venice API key (create one at venice.ai/settings/api and add credits). To change the "
                           "model, set a model override for VEEP (any id from `venice models`)."),
 ]
+
+
+def load_dynamic_roster(registry) -> List[AgentConfig]:
+    """Approved scout candidates become real Goobers at start-up (issue 7.4 Stage H).
+
+    Only the two model families with proven plumbing are eligible - the OpenCode free pool and
+    OpenRouter :free ids, both carried by opencode (oc()). Anything else is skipped with a reason
+    the UI can show; nothing is executed or installed here (7.7)."""
+    extra: List[AgentConfig] = []
+    taken = {c.name for c in ROSTER}
+    for g in list(registry.goobers.values()):
+        if g.get("status") != "approved" or g.get("registered"):
+            continue
+        model = g.get("model_id", "")
+        if not (model.startswith("openrouter/") or model.startswith("opencode/")):
+            registry.set_goober_flag(g["id"], registered=False, blocked="runtime_not_supported")
+            continue
+        if g.get("name") in taken:
+            registry.set_goober_flag(g["id"], registered=False, blocked="name_collision")
+            continue
+        talents = g.get("talents", "")
+        if g.get("experimental"):
+            talents = "[EXPERIMENTAL] " + talents   # 7.5: auto-registered candidates stay visibly labelled
+        cfg = oc(g["name"], "OpenCode · Scout candidate", talents, model,
+                 role=g.get("role", ""), avatar=g.get("avatar", ""))
+        extra.append(cfg)
+        taken.add(cfg.name)
+        registry.set_goober_flag(g["id"], registered=True, blocked="")
+    return extra
 
 
 def codex_answer(out: str) -> str:
@@ -432,6 +478,7 @@ class AgentManager:
         self.ws_dir, self.db = ws_dir, db
         self.registry = REG.Registry()   # providers/models/runtimes/roles (issue #7); curated + discovered
         self.registry.probe_local()      # detect Ollama / llama.cpp: LOCAL providers become visible when present
+        self.dynamic_roster = load_dynamic_roster(self.registry)   # approved scout candidates (7.4 H)
         self._validate_roster()
         self.live_models: set = set()
         self._models_at = 0.0
@@ -439,7 +486,7 @@ class AgentManager:
         ensure_slim_agent()
         saved = db.load_agents()
         self.agents: Dict[str, AgentState] = {}
-        for c in ROSTER:
+        for c in ROSTER + self.dynamic_roster:
             st = AgentState(config=c, talents=c.talents)
             if c.name in saved:
                 r = saved[c.name]
@@ -608,7 +655,7 @@ class AgentManager:
                     rest = json.dumps(d, indent=2) + "\n"
                 else:
                     lines = f.read_text().splitlines()
-                    val = next((ln.split("=", 1)[1].strip().strip('"\'') for ln in lines if ln.startswith(env + "=")), "")
+                    val = next((ln.split("=", 1)[1].strip().strip('\"\'') for ln in lines if ln.startswith(env + "=")), "")
                     rest = "".join(ln + "\n" for ln in lines if not ln.startswith(env + "="))
                 if not val: continue
                 if not have.get(env): self.save_env_key(env, val, reverify=False)
@@ -663,7 +710,7 @@ class AgentManager:
     def _validate_roster(self):
         """Every Goober must point at known registry records; unknown ids get registered as unverified
         (permissive on purpose: a hand-edited ROSTER entry or custom provider must never crash the swarm)."""
-        for c in ROSTER:
+        for c in list(ROSTER) + self.dynamic_roster:
             rid = c.runtime_id or c.cmd[0]
             if rid not in self.registry.runtimes:
                 self.registry.add_runtime(REG.RuntimeRecord(id=rid, name=rid, verified=False))
