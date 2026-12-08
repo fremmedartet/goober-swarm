@@ -8,6 +8,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel
 import benchmark, benchmark_fixtures, browser, git_fs, sandbox_fixture_check, sandbox_image, sandbox_self_test, tailscale
+from auth_http import create_auth_router
 from websocket_security import websocket_origin_is_same_origin
 from telegram import Telegram
 from link import Verse
@@ -29,6 +30,7 @@ verse = Verse(log=lambda text: swarm.log_msg("ORCHESTRATOR", "USER", "SYSTEM", t
 tg = Telegram(swarm, verse, agent_mgr)
 
 app = FastAPI(title="Goober Swarm Orchestrator")
+app.include_router(create_auth_router())
 
 # ---------------- MCP (SDK v2) ----------------
 mcp = MCPServer("GooberSwarm", instructions="Drive a swarm of CLI coding agents ('Goobers') inside an isolated VM.")
