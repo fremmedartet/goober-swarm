@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from auth_core import (  # noqa: E402
     AuthConfigurationError,
     create_session,
+    format_bearer_token,
     load_or_create_secret,
     verify_bearer_token,
     verify_csrf_token,
@@ -46,6 +47,13 @@ class TestAuthCore(unittest.TestCase):
             path.chmod(0o644)
             with self.assertRaises(AuthConfigurationError):
                 load_or_create_secret(path)
+
+    def test_bearer_token_round_trip_format(self):
+        secret = b"t" * 32
+        token = format_bearer_token(secret)
+        self.assertTrue(verify_bearer_token(secret, token))
+        with self.assertRaises(ValueError):
+            format_bearer_token(b"short")
 
     def test_bearer_token_comparison(self):
         secret = b"s" * 32
