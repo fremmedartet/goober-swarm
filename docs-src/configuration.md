@@ -100,25 +100,28 @@ python3 auth_cli.py show-token
 ```
 
 The command refuses non-interactive output so the token is not accidentally written into service logs or a pipe.
-Keep it private; anyone holding it can authenticate once the network interfaces are integrated. `GOOBER_AUTH_FILE`
+Keep it private; anyone holding it can authenticate to the browser API and MCP transports. `GOOBER_AUTH_FILE`
 can override the credential file path. Service startup does not print the token. The browser UI now requires this session for every `/api/*` endpoint (except the three login/session/logout
 bootstrap routes), workspace file and screenshot reads (`/view/*`, `/shots/*`), and the interactive terminal
 WebSocket (`/ws/terminal/*`). API writes require both a matching same-origin `Origin` and the session-bound
 `X-CSRF-Token`; the UI restores the CSRF token after reload and attaches it to write requests. The terminal also
 requires the session cookie and a same-origin WebSocket handshake.
 
-**This is partial interface coverage, not full service authentication.** The separate MCP listener (`/mcp`, `/sse`)
-is still unauthenticated, as is the internal loopback-only `/ws/link` daemon channel. The root UI and `/llms.txt`
-remain public. Do not expose the MCP listener to an untrusted network; treat reachable MCP clients as trusted until
-MCP bearer authentication is implemented.
+The standalone MCP listener now requires the same operator bearer token on every request to Streamable HTTP
+(`/mcp`) and legacy SSE (`/sse` and its message endpoint). Send it as
+`Authorization: Bearer <token>`; clients must not put credentials in URLs. This check wraps both transports and
+rejects missing, malformed, duplicate, or invalid Authorization headers before dispatch. Obtain the token through
+the local interactive `auth_cli.py show-token` command above and configure it in each trusted MCP client.
+
+The root UI and `/llms.txt` remain public; they contain the login UI and endpoint pointers, not session data.
+The internal `/ws/link` daemon channel remains loopback-only and does not use browser sessions.
 
 ## Security {#security}
 
-> ⚠ The browser API and interactive terminal now require the service login, but the separate MCP listener still
-> has no client authentication. QEMU forwards its port to host `127.0.0.1`, but the guest MCP service binds to all
-> guest interfaces. The MCP SDK rejects non-loopback Host/Origin headers, but that is not client authentication:
-> non-browser clients can spoof those headers, and the MCP port is reachable at the guest's tailnet address. Treat
-> every tailnet member as trusted, and do not expose the MCP listener to an untrusted network.
+> ⚠ The browser API, interactive terminal, and both MCP HTTP transports require the operator service credential.
+> The MCP listener still binds to all guest interfaces; its bearer check is application-level authentication, not
+> network isolation. Keep the token private and restrict network access to the VM. The internal `/ws/link` daemon
+> channel remains loopback-only and is not independently authenticated.
 
 - The VM is the sandbox: Goobers only work inside the VM's `~/workspace`, and their file access goes through the
   orchestrator, which blocks paths outside the workspace and secret files.
