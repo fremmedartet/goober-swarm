@@ -101,16 +101,24 @@ python3 auth_cli.py show-token
 
 The command refuses non-interactive output so the token is not accidentally written into service logs or a pipe.
 Keep it private; anyone holding it can authenticate once the network interfaces are integrated. `GOOBER_AUTH_FILE`
-can override the credential file path. Service startup does not print the token. These endpoints are **not yet enforcement**: the rest of the HTTP API, both WebSockets, and MCP are still not
-protected. Do not treat the service as authenticated; continue to treat all reachable interfaces as trusted.
+can override the credential file path. Service startup does not print the token. The browser UI now requires this session for every `/api/*` endpoint (except the three login/session/logout
+bootstrap routes), workspace file and screenshot reads (`/view/*`, `/shots/*`), and the interactive terminal
+WebSocket (`/ws/terminal/*`). API writes require both a matching same-origin `Origin` and the session-bound
+`X-CSRF-Token`; the UI restores the CSRF token after reload and attaches it to write requests. The terminal also
+requires the session cookie and a same-origin WebSocket handshake.
+
+**This is partial interface coverage, not full service authentication.** The separate MCP listener (`/mcp`, `/sse`)
+is still unauthenticated, as is the internal loopback-only `/ws/link` daemon channel. The root UI and `/llms.txt`
+remain public. Do not expose the MCP listener to an untrusted network; treat reachable MCP clients as trusted until
+MCP bearer authentication is implemented.
 
 ## Security {#security}
 
-> ⚠ The web app and MCP server have **no login of their own**. QEMU forwards their ports to host `127.0.0.1`, but
-> the guest services also bind to all guest interfaces. The web UI is intentionally reachable over [your tailnet](#tailscale).
-> The MCP SDK rejects non-loopback Host/Origin headers, but that is not client authentication: non-browser clients can
-> spoof those headers, and the MCP port is reachable at the guest's tailnet address. Treat every tailnet member as
-> trusted, and do not expose the VM or its ports to an untrusted network.
+> ⚠ The browser API and interactive terminal now require the service login, but the separate MCP listener still
+> has no client authentication. QEMU forwards its port to host `127.0.0.1`, but the guest MCP service binds to all
+> guest interfaces. The MCP SDK rejects non-loopback Host/Origin headers, but that is not client authentication:
+> non-browser clients can spoof those headers, and the MCP port is reachable at the guest's tailnet address. Treat
+> every tailnet member as trusted, and do not expose the MCP listener to an untrusted network.
 
 - The VM is the sandbox: Goobers only work inside the VM's `~/workspace`, and their file access goes through the
   orchestrator, which blocks paths outside the workspace and secret files.
