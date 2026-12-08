@@ -10,8 +10,12 @@ The swarm is also an MCP server, so an AI client (Claude, Cursor, …) can hand 
 }
 ```
 
-Streamable HTTP is at `/mcp`; legacy SSE clients use `http://127.0.0.1:5762/sse`. Only `127.0.0.1` / `localhost`
-host headers are accepted (DNS-rebinding protection). The **Copy MCP JSON** button in the web app copies the snippet.
+Streamable HTTP is at `/mcp`; legacy SSE clients use `http://127.0.0.1:5762/sse`. The SDK accepts only
+`127.0.0.1`, `localhost` and `[::1]` Host headers, with matching loopback HTTP Origins (DNS-rebinding protection).
+Connect through the host's forwarded loopback URL shown above; a Tailscale hostname/IP is not an accepted MCP
+origin. This is a browser/DNS-rebinding guard, **not client authentication**: a non-browser client can supply its
+own Host and Origin headers. The MCP listener binds to all guest interfaces, so tailnet network access is still
+possible; treat every tailnet member as trusted. The **Copy MCP JSON** button in the web app copies the snippet.
 
 ## Tools {#tools}
 
