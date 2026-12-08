@@ -203,7 +203,65 @@ CURATED_MODELS: List[ModelRecord] = [
     _m("opencode/seaglass-alpha-free", "opencode-pool", classification=FREE_RECURRING, verified=True, logs_prompts=True, note="Experimental ideas"),
     _m("openrouter/nvidia/nemotron-3-ultra-550b-a55b:free", "openrouter", classification=FREE_LIMITED, verified=True, note="Heavy reasoning & architecture"),
     _m("openrouter/google/gemma-4-31b-it:free", "openrouter", classification=FREE_LIMITED, verified=True, note="Clear explanations & docs"),
-    _m("openrouter/baidu/ernie-5.5-flash-preview:free", "openrouter", classification=FREE_LIMITED, verified=True, note="Fast drafts & translations"),
+    _m("openrouter/baidu/ernie-5.5-flash-preview:free", "openrouter", classification=FREE_LIMITED, verified=True, note="Kept for identity stability: no longer in the catalogue's free list (2026-12-08 scan); see PLONK"),
+    # --- December 2026 free-frontier scan (issue #7 links + official catalogue, checked 2026-12-08):
+    # each id was confirmed present with zero prompt/completion pricing in OpenRouter's public API.
+    _m("openrouter/particle-ai/particle-1:free", "openrouter", classification=FREE_LIMITED, verified=True,
+       context=1_000_000, tools=True, vision=True,
+       note="1M-ctx multimodal reasoning (tools + vision); verified free in the official catalogue 2026-12-08"),
+    _m("openrouter/google/gemma-4-26b-a4b-it:free", "openrouter", classification=FREE_LIMITED, verified=True,
+       context=262_144, tools=True, vision=True,
+       note="Vision+tools Gemma; verified free in the official catalogue 2026-12-08"),
+    _m("openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", "openrouter", classification=FREE_LIMITED, verified=True,
+       context=256_000, tools=True, vision=True,
+       note="Omni-modal (screenshots/diagrams/logs) reasoning; verified free 2026-12-08"),
+    _m("openrouter/recursive/flint-v1.1:free", "openrouter", classification=FREE_LIMITED, verified=True,
+       context=262_144, tools=True,
+       note="SWE-style precise editing model; verified free 2026-12-08"),
+    _m("openrouter/nvidia/nemotron-3.5-super-vl:free", "openrouter", classification=FREE_LIMITED, verified=True,
+       context=1_000_000, vision=True,
+       note="Key-based lane for the pool's docs/VL model (openrouter/nvidia/...:free)"),
+    _m("openrouter/nvidia/nemotron-3.5-lightning:free", "openrouter", classification=FREE_LIMITED, verified=True,
+       context=1_000_000, tools=True,
+       note="Key-based lane for the pool's fast model (openrouter/nvidia/...:free)"),
+    _m("openrouter/openrouter/free", "openrouter", classification=FREE_LIMITED, verified=True,
+       note="OpenRouter's auto-router across currently-free models: never picks a paid one"),
+    # --- candidates hatched from the issue's discovery links (2.2: leads, not promises).
+    # verified=False ON PURPOSE (2.3): every claim below was cross-read from the linked community
+    # directories on 2026-12-08 and still needs the provider's own docs before it may route as free.
+    _m("glm-4.7-flash", "zai", context=200_000,
+       note="CANDIDATE (issue links: nejib1/Free-LLM, mnfst/awesome-free-llm-apis): permanently free GLM Flash at "
+            "https://api.z.ai/api/paas/v4; ~1 concurrent request, ~1000 req/day. Verify at docs.z.ai before routing."),
+    _m("glm-4.6v-flash", "zai", vision=True,
+       note="CANDIDATE (issue links): free vision GLM Flash at api.z.ai/api/paas/v4; verify at docs.z.ai."),
+    _m("openai/gpt-oss-120b", "groq", tools=True,
+       note="CANDIDATE (issue links): Groq free tier 30 RPM / 1000 req/day / 8K TPM / 200K TPD per Groq's own limits page; verify."),
+    _m("openai/gpt-oss-20b", "groq",
+       note="CANDIDATE (issue links): Groq free tier; small, fast; verify limits at console.groq.com/docs/rate-limits."),
+    _m("qwen/qwen3.8-27b", "groq",
+       note="CANDIDATE (issue links): Groq free tier; verify limits at console.groq.com/docs/rate-limits."),
+    _m("@cf/openai/gpt-oss-120b", "cloudflare-workers-ai",
+       note="CANDIDATE (issue links): Cloudflare Workers AI free allocation 10k neurons/day; large @cf/zai-org/glm-5.x models are EXCLUDED from free."),
+    _m("@cf/meta/llama-3.3-70b-instruct-fp8-fast", "cloudflare-workers-ai",
+       note="CANDIDATE (issue links): Cloudflare Workers AI free allocation (10k neurons/day); verify at developers.cloudflare.com/workers-ai/."),
+    _m("@cf/zai-org/glm-4.7-flash", "cloudflare-workers-ai",
+       note="CANDIDATE (issue links): free GLM Flash served from Cloudflare's free allocation; verify."),
+    _m("moonshotai/kimi-k2-thinking", "nvidia-nim",
+       note="CANDIDATE (issue links: Rishurajgautam24/free-claude-code): NVIDIA NIM ~40 RPM (unpublished officially); phone-verified accounts; verify at build.nvidia.com."),
+    _m("z-ai/glm4.7", "nvidia-nim",
+       note="CANDIDATE (issue links): NVIDIA NIM free tier; quota unpublished; verify at build.nvidia.com."),
+    _m("gpt-oss-120b", "ovh-ai-endpoints",
+       note="CANDIDATE (issue links): OVHcloud anonymous sandbox 2 RPM/IP, EU-hosted; keyed access is paid; verify."),
+    _m("Meta-Llama-3_3-70B-Instruct", "ovh-ai-endpoints",
+       note="CANDIDATE (issue links): OVHcloud anonymous sandbox 2 RPM/IP; verify at help.ovhcloud.com."),
+    _m("gemini-flash-latest", "google-ai-studio", context=1_000_000, vision=True,
+       note="CANDIDATE (issue links: janus-sh/Janus ranks it #1 free): AI Studio free tier, no card; EEA/UK/CH restrictions; free tier may train on prompts. Verify at ai.google.dev."),
+    _m("gemini-3.8-flash", "google-ai-studio", vision=True,
+       note="CANDIDATE (issue links): AI Studio free tier; per-model quotas unpublished; verify at ai.google.dev/pricing."),
+    _m("codestral-latest", "mistral",
+       note="CANDIDATE (issue links): Mistral free Experiment plan ~1 RPS / 500K TPM; codestral is the dedicated code model; verify at docs.mistral.ai."),
+    _m("command-a", "cohere",
+       note="CANDIDATE (issue links): Cohere TRIAL key (1000 calls/month, NON-COMMERCIAL) - a trial is NOT a free tier (2.3); verify at docs.cohere.com."),
     _m("kilo/kilo-auto/free", "kilo", classification=FREE_RECURRING, verified=True, note="Kilo's free auto model"),
     _m("deepseek-v4-1-flash-1017", "venice", classification=PAID, verified=True, logs_prompts=False, note="Venice private model (no retention)"),
     _m("groq/*", "groq", classification=FREE_LIMITED, verified=False, note="Model ids come from discovery; slim agent required (token cap)"),
@@ -272,6 +330,10 @@ class Registry:
         self.providers: Dict[str, ProviderRecord] = {p.id: p for p in CURATED_PROVIDERS}
         self.models: Dict[str, ModelRecord] = {m.id: m for m in CURATED_MODELS}
         self.runtimes: Dict[str, RuntimeRecord] = {r.id: r for r in CURATED_RUNTIMES}
+        # Candidate Goobers from Goober Scout (issue 7.4 Stage G/H): plain dicts on purpose - their
+        # shape is the UI's contract (name/role/talents/avatar/status), not an AgentConfig. Approved
+        # candidates become real Goobers at orchestrator start (agents.load_dynamic_roster).
+        self.goobers: Dict[str, dict] = {}
         self.load()
 
     # ---------- persistence ----------
@@ -290,6 +352,9 @@ class Registry:
                     continue
                 if rec.id not in store or not getattr(store[rec.id], "verified", False):
                     store.setdefault(rec.id, rec)
+        for row in data.get("goobers", []):
+            if isinstance(row, dict) and isinstance(row.get("id"), str) and row["id"]:
+                self.goobers.setdefault(row["id"], row)
 
     def save(self):
         """Persist ONLY non-curated (discovered/edited) records, so the file stays a small delta."""
@@ -300,6 +365,8 @@ class Registry:
             rows = [asdict(rec) for rid, rec in store.items() if rid not in curated_ids]
             if rows:
                 data[kind] = rows
+        if self.goobers:
+            data["goobers"] = list(self.goobers.values())
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             self.path.write_text(json.dumps(data, indent=1) + "\n")
@@ -329,6 +396,22 @@ class Registry:
     def mark_health(self, provider_id: str, health: str):
         if p := self.providers.get(provider_id):
             p.health, p.last_verified = health, _now()
+
+    # ---------- candidate Goobers (issue 7.4 Stage G/H: proposed -> approved/rejected -> registered) ----------
+    def add_goober_candidate(self, profile: dict) -> bool:
+        """Store/refresh a scout-proposed Goober profile. Existing ids are never clobbered: an
+        approved identity is stable (issue 4)."""
+        cid = profile.get("id")
+        if not isinstance(cid, str) or not cid or cid in self.goobers:
+            return False
+        self.goobers[cid] = profile
+        self.save()
+        return True
+
+    def set_goober_flag(self, cid: str, **flags):
+        if g := self.goobers.get(cid):
+            g.update(flags)
+            self.save()
 
     # ---------- lookups ----------
     def provider_of_model(self, model_id: str) -> Optional[ProviderRecord]:
@@ -513,7 +596,12 @@ class Registry:
                       for m in self.models.values() if m.extra.get("discovery_source")]
         return {"providers": provs,
                 "models": len(self.models), "runtimes": len(self.runtimes),
-                "discovered_models": discovered[-30:], "roles": ROLE_CATALOG}
+                "discovered_models": discovered[-30:], "roles": ROLE_CATALOG,
+                "goober_candidates": [
+                    {"id": g["id"], "name": g.get("name", ""), "model_id": g.get("model_id", ""),
+                     "role": g.get("role", ""), "status": g.get("status", ""),
+                     "experimental": g.get("experimental", False), "registered": g.get("registered", False)}
+                    for g in self.goobers.values()][-30:]}
 
 
 def role_of(name: str) -> dict:
