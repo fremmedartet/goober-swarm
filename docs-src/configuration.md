@@ -87,7 +87,10 @@ travel through Telegram's servers, like any Telegram chat, and the swarm needs i
 
 ## Service access credential (setup only) {#service-credential}
 
-The shared service credential is being introduced in stages. The current release stores a 256-bit secret in
+The browser login/session endpoints are available at `/api/auth/login`, `/api/auth/session`, and `/api/auth/logout`.
+Login exchanges the bearer token for a one-hour, signed, HttpOnly, SameSite=Strict cookie and returns a session-bound
+CSRF token. Login/logout require a matching same-origin `Origin`; `/api/auth/session` restores the CSRF token after
+reload. The shared service credential is stored as a 256-bit secret in
 `~/.config/goober/auth.json` (directory mode 0700, file mode 0600). To initialize it and explicitly display the
 bearer token once in a local terminal, run from the VM:
 
@@ -98,8 +101,8 @@ python3 auth_cli.py show-token
 
 The command refuses non-interactive output so the token is not accidentally written into service logs or a pipe.
 Keep it private; anyone holding it can authenticate once the network interfaces are integrated. `GOOBER_AUTH_FILE`
-can override the credential file path. Service startup does not print the token. This setup command does **not** yet
-protect the HTTP API, either WebSocket, or MCP; continue to treat all reachable interfaces as trusted.
+can override the credential file path. Service startup does not print the token. These endpoints are **not yet enforcement**: the rest of the HTTP API, both WebSockets, and MCP are still not
+protected. Do not treat the service as authenticated; continue to treat all reachable interfaces as trusted.
 
 ## Security {#security}
 
