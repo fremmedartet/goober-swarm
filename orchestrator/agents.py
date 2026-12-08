@@ -655,7 +655,7 @@ class AgentManager:
                     rest = json.dumps(d, indent=2) + "\n"
                 else:
                     lines = f.read_text().splitlines()
-                    val = next((ln.split("=", 1)[1].strip().strip('\"\'') for ln in lines if ln.startswith(env + "=")), "")
+                    val = next((ln.split("=", 1)[1].strip().strip('"\'') for ln in lines if ln.startswith(env + "=")), "")
                     rest = "".join(ln + "\n" for ln in lines if not ln.startswith(env + "="))
                 if not val: continue
                 if not have.get(env): self.save_env_key(env, val, reverify=False)
