@@ -9,7 +9,7 @@ from types import SimpleNamespace
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from auth_core import create_session, format_bearer_token, load_or_create_secret
-from auth_http import credential_path, request_is_same_origin, session_claims, require_csrf
+from auth_http import credential_path, request_is_same_origin, session_claims, csrf_request_is_valid
 
 
 class TestAuthHTTPHelpers(unittest.TestCase):
@@ -49,10 +49,10 @@ class TestAuthHTTPHelpers(unittest.TestCase):
         claims = session_claims(request)
         self.assertIsNotNone(claims)
         request.headers["x-csrf-token"] = csrf
-        self.assertEqual(require_csrf(request), claims)
+        self.assertTrue(csrf_request_is_valid(request, claims))
         request.headers["x-csrf-token"] = "wrong"
-        with self.assertRaises(Exception):
-            require_csrf(request)
+        self.assertFalse(csrf_request_is_valid(request, claims))
+        self.assertFalse(csrf_request_is_valid(request, None))
 
     def test_invalid_session_fails_closed(self):
         self.assertIsNone(session_claims(self.request(cookie="tampered")))
