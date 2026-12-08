@@ -508,6 +508,17 @@
   <div id="keybody" style="display:flex;flex-direction:column;gap:8px;margin-top:10px"></div></div></div>
 <div id="lightbox" onclick="this.style.display='none'"><img id="lbimg"><div class="cap" id="lbcap"></div></div>
 <div id="toast"></div>
+<div id="serviceAuth" style="display:none;position:fixed;inset:0;z-index:10000;background:#0d1117ee;place-items:center;padding:20px">
+  <form id="serviceAuthForm" class="box" style="width:min(420px,100%);padding:22px" autocomplete="on">
+    <h2 style="margin:0 0 8px">Goober Swarm login</h2>
+    <p class="meta">Enter the service credential created with <code>python3 auth_cli.py show-token</code>.</p>
+    <input id="serviceToken" type="password" autocomplete="current-password" required maxlength="128" placeholder="Service token" style="width:100%;margin:8px 0">
+    <div id="serviceAuthError" class="meta" style="color:#f85149;min-height:18px"></div>
+    <div class="row" style="justify-content:flex-end;margin-top:8px">
+      <button type="submit">Sign in</button>
+    </div>
+  </form>
+</div>
 
 <script>
 const $ = id => document.getElementById(id);
@@ -521,6 +532,47 @@ document.querySelectorAll('a.q[data-doc]').forEach(a => {
   a.href = DOCS + a.dataset.doc; a.target = '_blank'; a.rel = 'noopener'; a.textContent = '?'; a.title = 'Open the docs';
 });
 const MCP_URL = 'http://127.0.0.1:5762';
+
+let serviceCsrf = '';
+const nativeFetch = window.fetch.bind(window);
+window.fetch = (url, options = {}) => {
+  const target = typeof url === 'string' ? url : (url && url.url) || '';
+  const method = String(options.method || (url && url.method) || 'GET').toUpperCase();
+  if (target.startsWith('/api/') && !['GET','HEAD','OPTIONS'].includes(method)) {
+    const headers = new Headers(options.headers || (url instanceof Request ? url.headers : undefined));
+    if (serviceCsrf && !['/api/auth/login','/api/auth/logout'].includes(target.split('?')[0]))
+      headers.set('X-CSRF-Token', serviceCsrf);
+    options = {...options, headers, credentials:'same-origin'};
+  } else if (target.startsWith('/api/')) {
+    options = {...options, credentials:'same-origin'};
+  }
+  return nativeFetch(url, options);
+};
+
+async function serviceLogin(token) {
+  const r = await nativeFetch('/api/auth/login', {method:'POST', credentials:'same-origin',
+    headers:{'Content-Type':'application/json'}, body:JSON.stringify({token})});
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.detail || 'Login failed');
+  serviceCsrf = d.csrf_token || '';
+  $('serviceToken').value = '';
+  $('serviceAuth').style.display = 'none';
+}
+async function initializeServiceAuth() {
+  try {
+    const r = await nativeFetch('/api/auth/session', {credentials:'same-origin', cache:'no-store'});
+    if (r.ok) { const d = await r.json(); serviceCsrf = d.csrf_token || ''; $('serviceAuth').style.display = 'none'; return true; }
+  } catch (e) {}
+  $('serviceAuth').style.display = 'grid';
+  return false;
+}
+$('serviceAuthForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  $('serviceAuthError').textContent = '';
+  try { await serviceLogin($('serviceToken').value); tick(); }
+  catch (err) { $('serviceAuthError').textContent = err.message; }
+});
+
 
 async function copyText(text, msg) {
   try { await navigator.clipboard.writeText(text); toast(msg || 'Copied'); }
@@ -1679,7 +1731,7 @@ else if (startHash.startsWith('#join=')) {   // from goober-swarm.github.io/join
   setTimeout(async () => { if (await ask({title: 'Join this swarm\'s Gooberverse?', text: 'They get a request, and you\'re connected once they accept.', ok: 'Ask to join'})) verseJoin(); }, 600);
 }
 else showTab(['#chat', '#terms', '#verse'].includes(startHash) ? startHash.slice(1) : startHash === '#goobers' ? 'terms' : 'tasks');
-tick(); setInterval(tick, 1500);
+initializeServiceAuth().then(ok => { if (ok) tick(); }); setInterval(() => { if (serviceCsrf) tick(); }, 1500);
 </script>
 </body>
 </html>
