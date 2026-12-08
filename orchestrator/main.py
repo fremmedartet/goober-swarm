@@ -8,7 +8,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel
 import benchmark, benchmark_fixtures, browser, git_fs, sandbox_fixture_check, sandbox_image, sandbox_self_test, tailscale
-from auth_http import create_auth_router
+from auth_http import create_auth_router, session_claims, csrf_request_is_valid
 from websocket_security import websocket_origin_is_same_origin
 from telegram import Telegram
 from link import Verse
@@ -31,6 +31,24 @@ tg = Telegram(swarm, verse, agent_mgr)
 
 app = FastAPI(title="Goober Swarm Orchestrator")
 app.include_router(create_auth_router())
+
+@app.middleware("http")
+async def protect_browser_api(request: Request, call_next):
+    """Default-deny browser API access; auth bootstrap routes are the only public API paths."""
+    if request.url.path.startswith("/api/") and request.url.path not in {
+        "/api/auth/login", "/api/auth/session", "/api/auth/logout",
+    }:
+        claims = session_claims(request)
+        if claims is None:
+            from fastapi.responses import JSONResponse
+            return JSONResponse({"detail": "Authentication required"}, status_code=401,
+                                headers={"Cache-Control": "no-store"})
+        if request.method.upper() not in {"GET", "HEAD", "OPTIONS"} and not csrf_request_is_valid(request, claims):
+            from fastapi.responses import JSONResponse
+            return JSONResponse({"detail": "CSRF validation failed"}, status_code=403,
+                                headers={"Cache-Control": "no-store"})
+    return await call_next(request)
+
 
 # ---------------- MCP (SDK v2) ----------------
 mcp = MCPServer("GooberSwarm", instructions="Drive a swarm of CLI coding agents ('Goobers') inside an isolated VM.")
