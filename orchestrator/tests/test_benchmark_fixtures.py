@@ -1,6 +1,7 @@
 """Tests for versioned synthetic benchmark fixtures and adjudication validation."""
 import json
 import sys
+import tempfile
 from pathlib import Path
 import unittest
 
@@ -82,9 +83,6 @@ class TestBenchmarkFixtures(unittest.TestCase):
             F.validate_adjudications(rows + [adjudication("repo-exploration")])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 
 class TestAdjudicationRecordingBridge(unittest.TestCase):
@@ -136,3 +134,7 @@ class TestAdjudicationRecordingBridge(unittest.TestCase):
                     [self.measurement(latency_ms=1500)], max_runtime_seconds=1,
                 )
             self.assertFalse(runner.path.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
