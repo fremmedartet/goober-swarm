@@ -85,6 +85,22 @@ up). **Disconnect** in the settings forgets the token and the chat. To move the 
 connect again. The token stays in the VM and is never shown to a Goober or sent to a friend's swarm. Messages
 travel through Telegram's servers, like any Telegram chat, and the swarm needs internet access to reach them.
 
+## Service access credential (setup only) {#service-credential}
+
+The shared service credential is being introduced in stages. The current release stores a 256-bit secret in
+`~/.config/goober/auth.json` (directory mode 0700, file mode 0600). To initialize it and explicitly display the
+bearer token once in a local terminal, run from the VM:
+
+```sh
+cd /mnt/orchestrator
+python3 auth_cli.py show-token
+```
+
+The command refuses non-interactive output so the token is not accidentally written into service logs or a pipe.
+Keep it private; anyone holding it can authenticate once the network interfaces are integrated. `GOOBER_AUTH_FILE`
+can override the credential file path. Service startup does not print the token. This setup command does **not** yet
+protect the HTTP API, either WebSocket, or MCP; continue to treat all reachable interfaces as trusted.
+
 ## Security {#security}
 
 > ⚠ The web app and MCP server have **no login of their own**. QEMU forwards their ports to host `127.0.0.1`, but
