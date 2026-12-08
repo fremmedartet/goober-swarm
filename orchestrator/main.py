@@ -8,6 +8,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel
 import benchmark, benchmark_fixtures, browser, git_fs, sandbox_fixture_check, sandbox_image, sandbox_self_test, tailscale
+from websocket_security import websocket_origin_is_same_origin
 from telegram import Telegram
 from link import Verse
 from agents import AgentManager
@@ -820,6 +821,13 @@ async def api_verse_cancel_join(sid: str):
 @app.websocket("/ws/terminal/{name}")
 async def ws_terminal(ws: WebSocket, name: str):
     """Bidirectional terminal: receives the backlog then live PTY bytes; send keystrokes as bytes/text, or {"resize":{"rows","cols"}}."""
+    # This browser-only endpoint grants interactive shell access. Require a same-origin browser handshake
+    # before accepting it; Host/DNS-rebinding checks alone do not prevent cross-site WebSocket hijacking.
+    if not websocket_origin_is_same_origin(
+        ws.headers.get("origin"), ws.headers.get("host"), ws.scope.get("scheme", "")
+    ):
+        await ws.close(code=1008)
+        return
     a = agent_mgr.get(name)
     if not a:
         await ws.close(code=1008); return
