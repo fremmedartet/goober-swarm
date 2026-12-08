@@ -13,8 +13,7 @@
 | `packer/` | Packer template and cloud-init |
 | `scripts/appimage/`, `scripts/build_appimage.sh` | the AppImage launcher and its build |
 | `.github/workflows/appimage.yml` | builds the AppImage and publishes it as the only release |
-| `docs-src/` | prose for these docs (the reference parts are read from the code) |
-| `docs-src/` | the hand-written parts of these docs |
+| `docs-src/` | prose for these docs (hand-written; the reference parts are read from the code) |
 
 ## Hot reload {#hot-reload}
 
@@ -65,3 +64,38 @@ python3 scripts/gen_docs.py --check  # fail if they're out of date
 
 `GOOBER_SITE=/path/to/site/docs` points it elsewhere. The generator uses only the Python standard library. Reference sections (roster, API, MCP tools, tags, limits,
 commands, ports, keys) are read from the code; prose comes from `docs-src/*.md`.
+
+## Self-development & handover {#selfdev}
+
+The swarm can already work on repositories, including this one: `git_clone_repo` / `git_push_changes` over MCP,
+`gh auth login` in any idle terminal, hot reload carrying host edits into the running VM, and a test suite that
+runs in under a second without services or keys. Goober Scout closes the loop on the roster side: the swarm can
+discover free models and propose candidate Goobers, and a human approves them. That is most of what "the swarm
+maintaining itself" needs. What remains is policy and plumbing; the table below is the gap analysis behind the
+current roadmap, in priority order.
+
+### The gaps, prioritized {#selfdev-gaps}
+
+| # | Gap | Why it matters | The fix, concretely |
+|---|---|---|---|
+| 1 | No branch protection or PR gate | A Goober with `gh` auth can push `main` directly, and `tests.yml` runs after the push: a broken push lands before anyone looks at it | Protect `main` (require the `tests` check), and make the swarm's push helper open a PR and merge only when CI is green |
+| 2 | No issue → task bridge | Work enters only when a human types it into the app or MCP; the swarm cannot pick up its own backlog | A small watcher: issues labelled `goober:build` become `submit_task` calls with the issue body as the goal, and the result is commented back on the issue |
+| 3 | Self-edit policy is implicit | `@RUN` gating exists, but nothing stops a Goober editing `orchestrator/` while hot reload makes the change live mid-task | A `selfdev` setting: edits to `orchestrator/` land on a branch only, and the orchestrator restarts on them only after a green test run |
+| 4 | Scout HTTP endpoints lack integration tests | The Scout pipeline has 29 unit checks, but the six `/api/discovery/scout` endpoints are untested: an auth or CSRF regression there would be silent | `TestClient` coverage for the six endpoints (authentication required, 422 on bad config, the approve/reject flows) |
+| 5 | Updates are manual | The release is rolling, but an installed swarm never learns that a new version exists | In-app "check for update" plus an `--update` flag in the AppImage launcher |
+| 6 | One platform | The AppImage is Linux-only; Windows and macOS users have no path, mostly because the VM rides on QEMU | A packaging study per OS: WSL2 on Windows, QEMU/HVF on macOS, or a remote-VM mode that needs no local hypervisor |
+| 7 | Non-coding use cases lack tools | The roster and the tags (`@READ`, `@WRITE`, `@RUN`, `@SHOT`) are coding-shaped; marketing, social, blog, email/calendar or personal-assistant work needs broader browser automation, OAuth surfaces and scheduling | A per-use-case tool audit before promising anything |
+
+### Handover checklist {#selfdev-handover}
+
+For the next maintainer or automation session, the state after issue #7's final milestone (2026-12-08):
+
+- **Code**: the registry/Scout milestone is on `main` (head `31bae65`); 179/179 checks are green locally and in CI,
+  and every file the milestone touched is byte-identical to the locally tested tree (verified by git blob SHAs).
+- **Tests**: `python3 -m unittest discover -s orchestrator/tests` needs no services, no API keys and no VM.
+- **Branches**: eight stale branches (`swarm-v2`, the five old `issue-7` branches, `zz-write-probe-delete-me`, and
+  the merged feature branch) hold **no unique work** — verified line-by-line against `main` — and can be deleted
+  with `git push origin --delete <branch>`; the full command list is in the issue #7 wrap-up comment.
+- **Docs**: the site regenerates itself from `main` every 30 minutes, so a `docs-src/` change needs no manual sync.
+- **Roadmap**: next in order — packaging beyond Linux, in-app updates, and the per-use-case feasibility review for
+  non-coding workloads.
