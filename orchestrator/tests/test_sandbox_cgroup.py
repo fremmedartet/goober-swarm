@@ -36,7 +36,7 @@ class TestSandboxCgroup(unittest.TestCase):
                 path = Path(real_mkdtemp(prefix=prefix, dir=dir))
                 for name in ("memory.max", "cpu.max", "pids.max", "cgroup.procs",
                              "cgroup.kill", "cgroup.events"):
-                    (path / name).write_text("populated 0\\n" if name == "cgroup.events" else "")
+                    (path / name).write_text("populated 0\n" if name == "cgroup.events" else "")
                 return str(path)
 
             with mock.patch.object(Path, "write_text", fake_write_text), mock.patch(
