@@ -1,6 +1,6 @@
 # Snapshot harvesting and conflict-safe application
 
-**Status: design only.** This document specifies a future trusted-orchestrator workflow. No harvesting, change planning, filesystem application, transaction journal, or runtime integration is implemented by this document. The standalone copier remains disconnected from `@RUN`, `@SERVE`, and `RestrictedExecutor`.
+**Status: partial implementation.** `orchestrator/snapshot_harvest.py` implements a bounded, read-only change planner with adversarial unit tests. Baseline persistence/authentication, live-workspace conflict checking, filesystem application, transaction recovery, and runtime integration remain design-only. The planner and standalone copier remain disconnected from `@RUN`, `@SERVE`, and `RestrictedExecutor`.
 
 ## Security boundary
 
@@ -43,7 +43,7 @@ Suggested initial limits should be no greater than the copier's configured limit
 
 `orchestrator/snapshot_harvest.py` now implements the first, read-only milestone. It accepts a caller-supplied baseline and a snapshot root, traverses the snapshot with directory FDs and no-follow opens, recomputes file sizes and SHA-256 digests, enforces the copier's bounded limits, and returns deterministic per-file `add`, `update`, and `delete` proposals. A changed executable bit is also treated as an update. Unsafe paths, excluded names present in the task tree, symlinks, hard links, special files, device crossings, and detected traversal races abort the whole plan.
 
-The planner validates the shape and paths of baseline entries, but **does not authenticate their provenance**. The caller must supply an immutable orchestrator-owned baseline bound to a snapshot identity; there is no persistence or snapshot-ID binding implementation yet. The planner does not inspect the live repository, detect workspace conflicts, write files, create directories, or delete anything. Its output is advisory only. The module is not connected to `@RUN`, `@SERVE`, or `RestrictedExecutor`.
+The planner validates the shape, paths, count, and size bounds of baseline entries, but **does not authenticate their provenance**. The caller must supply an immutable orchestrator-owned baseline bound to a snapshot identity; there is no persistence or snapshot-ID binding implementation yet. The planner does not inspect the live repository, detect workspace conflicts, write files, create directories, or delete anything. Its output is advisory only. The module is not connected to `@RUN`, `@SERVE`, or `RestrictedExecutor`.
 
 Unit tests are in `orchestrator/tests/test_snapshot_harvest.py`. They cover deterministic classifications, unchanged trees, executable-bit changes, nested paths, hostile filesystem entries, malformed baseline data, traversal paths, and configured limits. They have not been executed in this environment unless a matching CI run is recorded for the commit.
 
