@@ -37,18 +37,26 @@ def _local_host(host: str) -> bool:
 
 
 def check_url(url: str, allow_remote: bool) -> Optional[str]:
-    """None if the URL may be opened, else the reason. Local pages: any port but the orchestrator's own."""
-    u = urlparse(url)
-    if u.scheme not in ("http", "https"): return "only http(s) URLs or workspace files"
-    if _local_host(u.hostname or ""):
-        return f"port {u.port} is off limits" if (u.port or 80) in BLOCKED_PORTS else None
+    """None if the URL may be opened, else the reason. Remote names must resolve only to global unicast IPs."""
+    try:
+        u = urlparse(url)
+        host = u.hostname or ""
+        port = u.port
+    except ValueError:
+        return "only http(s) URLs or workspace files"
+    if u.scheme not in ("http", "https") or not host or u.username is not None or u.password is not None:
+        return "only http(s) URLs or workspace files"
+    if _local_host(host):
+        return f"port {port} is off limits" if (port or (443 if u.scheme == "https" else 80)) in BLOCKED_PORTS else None
     if not allow_remote: return "@SHOT takes workspace files or local dev servers (http://localhost:PORT); use @FETCH for the web"
-    try:  # a public name must not resolve to something inside the VM / LAN
-        for info in socket.getaddrinfo(u.hostname, None):
-            ip = ipaddress.ip_address(info[4][0])
-            if ip.is_private or ip.is_loopback or ip.is_link_local: return "private addresses are off limits"
+    try:  # reject every special-use, reserved, private, and otherwise non-global destination
+        infos = socket.getaddrinfo(host, port or (443 if u.scheme == "https" else 80), type=socket.SOCK_STREAM)
+        if not infos: return f"cannot resolve {host}"
+        for info in infos:
+            ip = ipaddress.ip_address(info[4][0].split("%", 1)[0])
+            if not ip.is_global: return "non-public addresses are off limits"
     except (socket.gaierror, ValueError):
-        return f"cannot resolve {u.hostname}"
+        return f"cannot resolve {host}"
     return None
 
 
