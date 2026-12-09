@@ -50,6 +50,23 @@ class TestSandboxLauncher(unittest.TestCase):
             )
             close_fd.assert_called_once_with(42)
 
+    def test_seccomp_compilation_failure_prevents_exec(self):
+        with tempfile.TemporaryDirectory() as td:
+            cgroup = Path(td)
+            with (mock.patch.object(L.os, 'getpid', return_value=9876),
+                  mock.patch.object(L.resource, 'setrlimit'),
+                  mock.patch.object(
+                      L, 'create_seccomp_filter_fd',
+                      side_effect=L.SeccompPolicyError("libseccomp unavailable"),
+                  ),
+                  mock.patch.object(L.os, 'execv') as execv):
+                with self.assertRaises(L.SeccompPolicyError):
+                    L.prepare_and_exec(
+                        str(cgroup), 7, 8192, 4096,
+                        ['/usr/bin/bwrap', '--', '/usr/bin/python3'],
+                    )
+            execv.assert_not_called()
+
 class TestRestrictedExecutor(unittest.TestCase):
     def test_requires_existing_rootfs_and_bounded_limits(self):
         with tempfile.TemporaryDirectory() as td:
