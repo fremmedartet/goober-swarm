@@ -139,11 +139,18 @@ class TestSnapshotHarvestPlanner(unittest.TestCase):
             self.plan(limits={"max_files": 1})
         with self.assertRaisesRegex(SnapshotError, "total"):
             self.plan(limits={"max_total_bytes": 3})
-        nested = self.snapshot / "deep"
-        nested.mkdir()
+        nested = self.snapshot / "deep" / "nested"
+        nested.mkdir(parents=True)
         (nested / "file").write_text("x")
         with self.assertRaisesRegex(SnapshotError, "depth"):
             self.plan(limits={"max_depth": 1})
+
+    def test_accepts_directory_at_maximum_depth(self):
+        nested = self.snapshot / "one"
+        nested.mkdir()
+        (nested / "file").write_text("x")
+        result = self.plan(limits={"max_depth": 1})
+        self.assertEqual(result["plan"][0]["path"], "one/file")
         with self.assertRaisesRegex(SnapshotError, "path length"):
             self.plan(limits={"max_path_bytes": 2})
 
