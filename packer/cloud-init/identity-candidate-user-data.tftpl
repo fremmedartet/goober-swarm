@@ -15,6 +15,12 @@ packages:
   - sudo
   - util-linux
 write_files:
+  - path: /etc/ssh/sshd_config.d/99-identity-candidate.conf
+    owner: root:root
+    permissions: "0644"
+    content: |
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
   - path: /etc/systemd/system/goober-identity-candidate.service
     owner: root:root
     permissions: "0644"
