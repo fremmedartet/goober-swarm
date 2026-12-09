@@ -1,0 +1,69 @@
+packer {
+  required_plugins {
+    qemu = {
+      version = ">= 1.1.0"
+      source  = "github.com/hashicorp/qemu"
+    }
+  }
+}
+
+variable "operator_ssh_public_key" {
+  type        = string
+  description = "Ephemeral ed25519 public key for the disposable candidate operator."
+
+  validation {
+    condition     = startswith(trimspace(var.operator_ssh_public_key), "ssh-ed25519 ")
+    error_message = "operator_ssh_public_key must be an OpenSSH ed25519 public key."
+  }
+}
+
+variable "operator_ssh_private_key_file" {
+  type        = string
+  description = "Absolute path to the matching ephemeral private key; never store it in the repository."
+
+  validation {
+    condition     = startswith(var.operator_ssh_private_key_file, "/") && fileexists(var.operator_ssh_private_key_file)
+    error_message = "operator_ssh_private_key_file must be an existing absolute path."
+  }
+}
+
+source "qemu" "identity_candidate" {
+  iso_url          = "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img"
+  iso_checksum     = "file:https://cloud-images.ubuntu.com/noble/current/SHA256SUMS"
+  disk_image       = true
+  output_directory = "${path.root}/../images/identity-candidate"
+  vm_name          = "identity-candidate.qcow2"
+  disk_size        = "20G"
+  format           = "qcow2"
+  accelerator      = "kvm"
+  memory           = 4096
+  cpus             = 2
+  headless         = true
+
+  cd_content = {
+    "user-data" = templatefile("${path.root}/cloud-init/identity-candidate-user-data.tftpl", {
+      operator_ssh_public_key = trimspace(var.operator_ssh_public_key)
+    })
+    "meta-data" = "instance-id: goober-identity-candidate\n"
+  }
+  cd_label = "cidata"
+  boot_wait = "0s"
+
+  ssh_username         = "aiuser"
+  ssh_private_key_file = var.operator_ssh_private_key_file
+  ssh_timeout          = "10m"
+  shutdown_command     = "sudo shutdown -P now"
+}
+
+build {
+  sources = ["source.qemu.identity_candidate"]
+
+  # Wait for cloud-init's identity and delegated-cgroup setup to finish before
+  # allowing Packer to shut down the candidate image.
+  provisioner "shell" {
+    inline = [
+      "sudo cloud-init status --wait",
+      "sudo systemctl is-active --quiet goober-identity-candidate.service"
+    ]
+  }
+}
