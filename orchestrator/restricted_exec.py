@@ -11,6 +11,8 @@ from pathlib import Path
 
 MAX_TIMEOUT_SECONDS = 60
 MAX_OUTPUT_BYTES = 256 * 1024
+DEFAULT_MEMORY_LIMIT_BYTES = 2 * 1024 * 1024 * 1024
+MAX_MEMORY_LIMIT_BYTES = 8 * 1024 * 1024 * 1024
 
 
 class SandboxUnavailable(RuntimeError):
@@ -18,7 +20,8 @@ class SandboxUnavailable(RuntimeError):
 
 
 class RestrictedExecutor:
-    def __init__(self, rootfs, *, timeout_seconds=30, output_limit=MAX_OUTPUT_BYTES, allowed_executables=None):
+    def __init__(self, rootfs, *, timeout_seconds=30, output_limit=MAX_OUTPUT_BYTES,
+                 memory_limit_bytes=DEFAULT_MEMORY_LIMIT_BYTES, allowed_executables=None):
         raw_root = Path(rootfs)
         if raw_root.is_symlink() or not raw_root.is_dir():
             raise ValueError("A real, pre-provisioned sandbox root filesystem is required")
@@ -31,8 +34,12 @@ class RestrictedExecutor:
             raise ValueError("timeout_seconds must be between 1 and 60")
         if isinstance(output_limit, bool) or not isinstance(output_limit, int) or not 1 <= output_limit <= MAX_OUTPUT_BYTES:
             raise ValueError("output_limit must be between 1 and 262144")
+        if (isinstance(memory_limit_bytes, bool) or not isinstance(memory_limit_bytes, int)
+                or not 1 <= memory_limit_bytes <= MAX_MEMORY_LIMIT_BYTES):
+            raise ValueError("memory_limit_bytes must be between 1 and 8589934592")
         self.timeout_seconds = timeout_seconds
         self.output_limit = output_limit
+        self.memory_limit_bytes = memory_limit_bytes
         self.allowed_executables = (frozenset(allowed_executables)
                                     if allowed_executables is not None else None)
 
@@ -96,6 +103,8 @@ class RestrictedExecutor:
             import resource
             resource.setrlimit(resource.RLIMIT_CPU, (self.timeout_seconds, self.timeout_seconds))
             resource.setrlimit(resource.RLIMIT_FSIZE, (self.output_limit, self.output_limit))
+            resource.setrlimit(resource.RLIMIT_AS, (self.memory_limit_bytes, self.memory_limit_bytes))
+            resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
             resource.setrlimit(resource.RLIMIT_NOFILE, (32, 32))
             if hasattr(resource, "RLIMIT_NPROC"):
                 resource.setrlimit(resource.RLIMIT_NPROC, (32, 32))
