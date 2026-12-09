@@ -12,6 +12,7 @@ from typing import Protocol
 
 MAX_CATALOGUE_BYTES = 4 * 1024 * 1024
 MAX_MODELS = 30
+MAX_SOURCE_ROWS = 5000
 
 
 def _safe_text(value, limit):
@@ -63,9 +64,7 @@ class OpenRouterCatalogueSource:
             raise ValueError("catalogue response is missing its data list")
 
         normalized = []
-        for row in rows:
-            if len(normalized) >= limit:
-                break
+        for row in rows[:MAX_SOURCE_ROWS]:
             if not isinstance(row, dict):
                 continue
             upstream_id = row.get("id")
