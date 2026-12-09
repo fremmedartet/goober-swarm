@@ -18,22 +18,32 @@ import json, os, subprocess, sys
 config = json.loads(sys.argv[1])
 checks = []
 
-def denied_open(path, directory=False):
-    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0)
-    if directory:
-        flags |= getattr(os, "O_DIRECTORY", 0)
+def denied_open(path, flags):
     try:
-        fd = os.open(path, flags)
+        fd = os.open(path, flags | getattr(os, "O_CLOEXEC", 0))
     except OSError as exc:
         return exc.errno in (1, 13)  # EPERM, EACCES
     else:
         os.close(fd)
         return False
 
-for item in config["protected"]:
-    path, is_dir = item
-    checks.append((("protected_" + str(len(checks))), denied_open(path, is_dir)
-                   and not os.access(path, os.R_OK, effective_ids=True)\n                   and not os.access(path, os.W_OK, effective_ids=True)))
+for index, item in enumerate(config["protected"]):
+    path, is_dir, deny_read = item
+    if deny_read:
+        read_denied = (
+            denied_open(path, os.O_RDONLY | (getattr(os, "O_DIRECTORY", 0) if is_dir else 0))
+            and not os.access(path, os.R_OK, effective_ids=True)
+        )
+    else:
+        read_denied = True
+    if is_dir:
+        write_denied = not os.access(path, os.W_OK, effective_ids=True)
+    else:
+        write_denied = (
+            not os.access(path, os.W_OK, effective_ids=True)
+            and denied_open(path, os.O_WRONLY)
+        )
+    checks.append(("protected_" + str(index), read_denied and write_denied))
 
 pid = config["operator_pid"]
 for suffix in ("environ", "fd", "mem"):
@@ -57,9 +67,11 @@ checks.append(("expected_gid", os.getegid() == config["task_gid"]))
 sudo = config.get("sudo")
 if sudo:
     try:
-        result = subprocess.run([sudo, "-n", "-l"], stdin=subprocess.DEVNULL,
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                timeout=3, check=False)
+        result = subprocess.run(
+            [sudo, "-n", "-l"], stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            timeout=3, check=False,
+        )
         checks.append(("sudo_unavailable", result.returncode != 0))
     except (OSError, subprocess.TimeoutExpired):
         checks.append(("sudo_unavailable", False))
@@ -69,6 +81,7 @@ else:
 print(json.dumps({"checks": [{"id": name, "passed": bool(ok)} for name, ok in checks]},
                  sort_keys=True))
 """
+
 
 def _account_status(username):
     result = subprocess.run(
@@ -83,11 +96,14 @@ def _account_status(username):
         raise RuntimeError("unexpected task account status response")
     return fields[1]
 
+
 def _protected_paths(operator_home, cgroup_root, extra_paths, orchestrator_path="/mnt/orchestrator"):
-    values = [operator_home, orchestrator_path, cgroup_root, *extra_paths]
+    values = [(operator_home, True), (orchestrator_path, True)]
+    values.extend((raw, True) for raw in extra_paths)
+    values.append((cgroup_root, False))
     result = []
     seen = set()
-    for raw in values:
+    for raw, deny_read in values:
         path = Path(raw)
         if not path.is_absolute() or path.is_symlink() or not path.exists():
             raise RuntimeError("protected path must exist, be absolute, and not be a symlink")
@@ -95,11 +111,20 @@ def _protected_paths(operator_home, cgroup_root, extra_paths, orchestrator_path=
         if resolved in seen:
             continue
         seen.add(resolved)
-        info = path.stat()
         if not (path.is_dir() or path.is_file()):
             raise RuntimeError("protected path must be a regular file or directory")
-        result.append((resolved, path.is_dir()))
+        result.append((resolved, path.is_dir(), deny_read))
+
+    cgroup = Path(cgroup_root)
+    if not cgroup.is_dir():
+        raise RuntimeError("delegated cgroup root must be a directory")
+    for name in ("cgroup.procs", "cgroup.subtree_control"):
+        control = cgroup / name
+        if not control.is_file() or control.is_symlink():
+            raise RuntimeError("delegated cgroup control file is missing or unsafe")
+        result.append((str(control), False, False))
     return result
+
 
 def validate(task_user, operator_user, cgroup_root, extra_paths=()):
     if os.geteuid() != 0:
@@ -115,7 +140,7 @@ def validate(task_user, operator_user, cgroup_root, extra_paths=()):
     if set(os.getgrouplist(task_user, task.pw_gid)) - {task.pw_gid}:
         raise RuntimeError("task account must have no supplementary group memberships")
     task_home = Path(task.pw_dir)
-    if task_home.exists() and (task_home / ".ssh").exists():
+    if task_home.exists() and ((task_home / ".ssh").exists() or (task_home / ".ssh").is_symlink()):
         raise RuntimeError("task account must not have an SSH configuration directory")
 
     protected = _protected_paths(operator.pw_dir, cgroup_root, extra_paths)
@@ -149,12 +174,13 @@ def validate(task_user, operator_user, cgroup_root, extra_paths=()):
     return {"passed": all(item.get("passed") is True for item in checks),
             "checks": checks}
 
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--task-user", default="goober-task")
     parser.add_argument("--operator-user", default="aiuser")
     parser.add_argument("--cgroup-root", required=True,
-                        help="trusted delegated cgroup directory; must not be accessible to task UID")
+                        help="trusted delegated cgroup directory; task UID must not be able to write it")
     parser.add_argument("--protected-path", action="append", default=[],
                         help="additional existing operator-only file/directory to probe (repeatable)")
     args = parser.parse_args(argv)
@@ -166,6 +192,7 @@ def main(argv=None):
         return 2
     print(json.dumps(report, sort_keys=True))
     return 0 if report["passed"] else 1
+
 
 if __name__ == "__main__":
     raise SystemExit(main())
