@@ -1,0 +1,89 @@
+# Snapshot harvesting and conflict-safe application
+
+**Status: design only.** This document specifies a future trusted-orchestrator workflow. No harvesting, change planning, filesystem application, transaction journal, or runtime integration is implemented by this document. The standalone copier remains disconnected from `@RUN`, `@SERVE`, and `RestrictedExecutor`.
+
+## Security boundary
+
+A task snapshot is untrusted after the sandbox has run. The task process may create, replace, rename, or delete arbitrary entries inside its private workspace. It may also alter files that look like manifests or metadata. Therefore:
+
+- Only the orchestrator creates and retains the baseline record. Never accept a baseline, snapshot ID, digest, source path, destination path, or policy supplied by the model or task process.
+- Bind the baseline to a cryptographically random snapshot ID, the orchestrator-selected repository identity, a source revision/lock identity, and a canonical manifest. Store it outside the task workspace in an orchestrator-owned directory inaccessible to the task.
+- Treat every path and every byte read back from the task snapshot as hostile. A matching SHA-256 digest proves byte equality with a recorded value; it does not make a path safe or content trustworthy.
+- Keep `.git`, orchestrator state, credentials, environment files, sockets, and other excluded data outside the task workspace. Git operations that need credentials remain a separate trusted integration.
+- Do not use `WorkspaceManager._safe_path()` or ordinary `Path.resolve()` checks as the write primitive. Path validation followed by path-based open/replace is vulnerable to parent-component replacement and symlink races.
+
+## Baseline record
+
+The orchestrator should create a canonical, immutable baseline immediately after snapshot creation. For each regular file, record:
+
+- normalized relative path;
+- byte length and SHA-256 digest of the copied bytes;
+- safe executable bit (not arbitrary mode bits);
+- source file identity metadata for diagnostics only, not as the sole conflict check.
+
+Also record the source repository identity, the active-repository selection generation or lock token, snapshot creation time, copier/policy version, and a digest over the canonical baseline serialization. The baseline must be persisted atomically outside the task snapshot. If it is missing, malformed, mismatched to the snapshot ID, or fails integrity validation, reject harvesting entirely.
+
+Directories are structural, not independently writable objects. The baseline must still retain enough directory information to validate parent relationships and detect directory replacement. The snapshot copier's current file-only `entries` list is not yet a sufficient baseline format for a production harvester.
+
+## Harvest and change planning
+
+Harvesting must be a read-only phase that produces a proposed plan; it must not mutate the active repository.
+
+1. Open the trusted snapshot root once, verify its recorded identity, and traverse using directory file descriptors with no-follow semantics.
+2. Reject symlinks, hard-linked files, special objects, mount/device crossings, invalid names, excessive depth/count/size/path length, and any entry that cannot be safely opened and re-statted. Do not follow links even if they point back inside the snapshot.
+3. Validate each relative path component independently. Reject absolute paths, empty components, `.`, `..`, NUL, separators inside a component, platform-specific alternate separators, reserved paths, and excluded credential/state names. Do not normalize an unsafe path into an allowed one.
+4. Recompute file sizes and digests from bytes actually read. Ignore any manifest or digest written by the task.
+5. Compare the harvested tree with the orchestrator-owned baseline to classify additions, modifications, and deletions. A missing baseline path is a proposed deletion; it is not permission to delete the corresponding live file.
+6. Apply policy exclusions again at harvest time. The snapshot may have been modified after creation; creation-time filtering is not sufficient.
+7. Emit a deterministic plan with per-path action, baseline digest, harvested digest, and validation result. The plan is advisory until the source workspace is revalidated.
+
+Suggested initial limits should be no greater than the copier's configured limits. Enforce independent limits on total changed files, total bytes to write, path count, and directory creation. Fail the entire planning phase on any unsafe entry; do not silently skip suspicious entries and then present a partial plan as complete.
+
+## Conflict detection
+
+Before any write, compare each affected live target against the baseline:
+
+- **Addition:** the target path must still be absent. If any file, directory, symlink, or other object now occupies it, report a conflict.
+- **Modification:** the current target must still be a regular single-link file whose bytes match the baseline digest. If it is missing, is a different object type, or its digest differs, report a conflict.
+- **Deletion:** the current target must still be a regular single-link file whose bytes match the baseline digest. Never recursively delete a directory. If the file changed or disappeared, report a conflict rather than deleting or treating it as success.
+- **Parent directories:** every existing parent must be a real directory opened without following symlinks and must remain the same object throughout the operation. Do not create through a symlink or replace a parent directory.
+- **Repository identity:** revalidate the active repository selection and source lock/revision. If the active repository changed or the lock expired, abort and require a fresh plan.
+
+A clean Git worktree is not a substitute for these checks: user edits may be uncommitted, ignored, or untracked. Conversely, inode equality alone is not a content-conflict check. Digest and object-type checks are required; identity metadata can strengthen race detection.
+
+If any path conflicts, the default is to apply none of the plan. Do not silently overwrite, merge, or choose the sandbox version. A future explicit conflict-resolution UI must show both versions and obtain user intent for each conflict; it must not accept free-form target paths or arbitrary filesystem operations.
+
+## Application design (not implemented)
+
+Only after the read-only planner and conflict checker have independent review should a separate trusted applier be considered.
+
+- Re-open the repository root and walk every parent through directory FDs with `O_DIRECTORY | O_NOFOLLOW`; do not rely on a prior string-path validation.
+- Stage replacement bytes in a private, orchestrator-owned directory on the same filesystem as the target. Create stage files exclusively, write with bounded loops, set only safe mode bits, fsync file contents, and verify the staged digest.
+- For a new file, use no-replace semantics so an unexpected target cannot be overwritten. For an update, revalidate the old target immediately before atomic replacement. For a delete, unlink only the exact validated file entry through its parent directory FD.
+- Create missing directories one component at a time with restrictive permissions and verify each opened directory identity. Do not permit a plan to replace an existing directory or create a symlink.
+- Do not preserve owner/group, ACLs, xattrs, capabilities, setuid/setgid bits, timestamps, or arbitrary source permissions.
+- Fsync affected parent directories after namespace changes. Clean up staging artifacts on every failure path.
+- Atomic rename is atomic for one entry, not for a multi-file change set. A batch can partially apply if the process or machine stops between operations.
+
+A production batch applier therefore needs a durable transaction journal outside the task snapshot, recording the validated plan, source identity, per-operation preconditions, staged content digests, and each completed operation. Recovery must be deterministic and fail closed if the observed filesystem does not match either the recorded pre-state or post-state. Do not claim all-or-nothing behavior until crash recovery and rollback have been tested under interruption at every operation boundary. If that cannot be delivered safely, keep application limited to one explicitly approved file at a time.
+
+## Required test gates
+
+Before any runtime integration, add adversarial tests covering:
+
+- forged, missing, stale, cross-snapshot, and tampered baseline records;
+- path traversal, alternate separators, NUL, reserved names, and secret exclusions;
+- symlink swaps in every parent component between validation and open/rename/unlink;
+- hard links, FIFOs, sockets, devices, mount crossings, and concurrent file/directory replacement;
+- snapshot mutation during traversal and mutation after planning but before apply;
+- add/update/delete conflicts, including ignored and untracked live files;
+- destination appearing after an addition precheck and target changing after an update/delete precheck;
+- quota exhaustion, short writes, fsync errors, disk-full conditions, process termination, and recovery after each journal transition;
+- two concurrent plans targeting the same repository and active-repository switching during a plan;
+- ensuring `.git`, `.goober`, database files, credentials, and excluded paths can never be changed.
+
+The first implementation milestone should be a pure, read-only change planner with synthetic temporary trees and adversarial unit tests. A second milestone may add a descriptor-relative conflict checker. Filesystem application, transaction recovery, and command-runtime integration are separate security reviews and must not be bundled into the planner milestone.
+
+## Current implementation boundary
+
+As of this design, `orchestrator/repo_snapshot.py` only copies a trusted source tree into a private directory and returns a file manifest. It does not harvest sandbox output, detect additions/deletions against a baseline, compare live workspace contents, apply changes, or provide transactional rollback. `RestrictedExecutor` still requires an empty workspace, and neither `@RUN` nor `@SERVE` is connected to it. These limitations are intentional and remain open.
