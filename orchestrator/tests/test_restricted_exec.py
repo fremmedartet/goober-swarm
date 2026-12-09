@@ -15,6 +15,7 @@ class FakeCgroup:
     def __init__(self):
         self.attached = False
         self.cleaned = False
+        self.path = Path("/delegated/fake-cgroup")
 
     def attach_current_process(self):
         self.attached = True
@@ -158,7 +159,6 @@ class TestRestrictedExecutor(unittest.TestCase):
                 process.communicate.return_value = (None, None)
                 return process
             cgroup = FakeCgroup()
-            cgroup.path = Path("/delegated/fake-cgroup")
             with mock.patch.dict(R.os.environ, {"GOOBER_SANDBOX_CGROUP_ROOT": "/delegated"}), mock.patch.object(R.SandboxCgroup, "create", return_value=cgroup) as create_cgroup, mock.patch.object(R.shutil, "which", return_value="/usr/bin/bwrap"), mock.patch.object(R.subprocess, "Popen", side_effect=fake_popen):
                 result = R.RestrictedExecutor(root).run(["/bin/python", "-c", "pass"], work)
             create_cgroup.assert_called_once_with("/delegated", memory_limit_bytes=R.DEFAULT_MEMORY_LIMIT_BYTES)
