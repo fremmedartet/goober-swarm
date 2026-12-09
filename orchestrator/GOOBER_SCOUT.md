@@ -1,0 +1,45 @@
+# Goober Scout
+
+Goober Scout performs optional provider/model discovery. Scheduled discovery is disabled by default; manual scans remain available. The current source adapter is the public OpenRouter model catalogue. Catalogue rows are untrusted leads, not verified provider terms or capability claims.
+
+## Modes and approval
+
+- `discovery`: import catalogue candidates only; create no Goober profiles.
+- `suggest` (default): create proposed profiles for human review.
+- `auto`: currently remains approval-gated. A `:free` model ID, catalogue pricing hints, or a successful reachability probe do not prove recurring pricing, provider terms, or model quality. Auto-approval is blocked until trusted pricing/terms verification and a passing benchmark are connected. The report includes `auto_blocked`; candidates remain proposed.
+- Experimental isolated evaluation is not yet implemented as a separate mode.
+
+Human approval is an explicit operator action. Only supported OpenCode/OpenRouter model families can enter the dynamic roster; unsupported runtime families are marked blocked. Discovery never installs a CLI or sends private repository content to a provider.
+
+## Configuration
+
+The current JSON configuration is stored at `~/.config/goober/discovery.json`:
+
+```json
+{
+  "enabled": false,
+  "schedule": "weekly",
+  "mode": "suggest",
+  "limits": {
+    "max_models_per_scan": 30,
+    "max_candidates_per_run": 10,
+    "max_runtime_seconds": 60
+  }
+}
+```
+
+Supported schedules are `hourly`, `daily`, and `weekly`. Invalid or absent settings fall back to safe defaults. A manual scan is available while scheduled discovery is disabled.
+
+## Durability and concurrency
+
+Manual and scheduled scans share a non-blocking process lock. A second scan is reported as skipped rather than racing registry writes. Candidate decisions and configuration updates are rejected with HTTP 409 while a scan is active. State is written to a same-directory temporary file, flushed and fsynced, atomically replaced, and followed by a directory fsync. Persistence errors are surfaced.
+
+The audit tail and scan state are stored in the same JSON file. Registry candidates are independently persisted with deterministic IDs, so a process interruption partway through a scan does not create duplicate candidate identities on the next scan.
+
+## Current limitations
+
+- OpenRouter is the only implemented discovery source; other providers, official pricing/terms ingestion, GitHub releases, and Hugging Face ingestion remain outstanding.
+- The capability probe checks only basic chat-completions reachability. It does not verify pricing, terms, tool use, streaming, or model quality.
+- The ten benchmark definitions and adjudication recorder exist, but no end-to-end model benchmark runner is connected.
+- Automatic candidate registration and the isolated experimental mode remain disabled pending those evidence and sandbox gates.
+- The browser Goober-dex does not yet expose a complete Scout review/configuration experience.
