@@ -60,6 +60,18 @@ class Config(unittest.TestCase):
             self.assertEqual(cfg.max_models_per_scan, 30)
             self.assertEqual(cfg.max_candidates_per_run, 1)
 
+    def test_state_write_is_atomic_and_owner_only(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "discovery.json"
+            scout, _ = make_scout(Path(td))
+            scout.path = path
+            scout.state["last_run_at"] = 123.0
+            scout._save_state()
+            payload = json.loads(path.read_text())
+            self.assertEqual(payload["state"]["last_run_at"], 123.0)
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(list(Path(td).glob(".discovery-*.tmp")), [])
+
     def test_update_config_validates(self):
         scout, _ = make_scout(Path(tempfile.mkdtemp()))
         with self.assertRaises(ValueError):
@@ -129,15 +141,43 @@ class Pipeline(unittest.TestCase):
             self.assertEqual(report["proposed"], 2)
             self.assertEqual(len(reg.goobers), 2)
 
-    def test_auto_mode_labels_experimental(self):
-        """auto-add registers strict candidates itself, visibly labelled (7.5)."""
+    def test_auto_mode_fails_closed_without_verified_evidence_and_benchmark(self):
+        """Untrusted catalogue hints alone must never auto-register a model (7.5)."""
         with tempfile.TemporaryDirectory() as td:
             scout, reg = make_scout(Path(td), mode="auto")
             report = scout.run()
-            self.assertEqual(report["auto_approved"], report["proposed"])
+            self.assertEqual(report["auto_approved"], 0)
+            self.assertEqual(report["auto_blocked"], report["proposed"])
+            self.assertGreater(report["auto_blocked"], 0)
             for g in reg.goobers.values():
-                self.assertEqual(g["status"], "approved")
-                self.assertTrue(g["experimental"])
+                self.assertEqual(g["status"], "proposed")
+                self.assertFalse(g["experimental"])
+                self.assertEqual(g["auto_approval_blocked"],
+                                 "verified_pricing_terms_and_benchmark_required")
+
+    def test_concurrent_scan_is_rejected_without_duplicate_registry_writes(self):
+        import threading
+        with tempfile.TemporaryDirectory() as td:
+            entered = threading.Event()
+            release = threading.Event()
+            def slow_fetch(url):
+                entered.set()
+                if not release.wait(3):
+                    raise OSError("test fetch timed out")
+                return CATALOGUE
+            scout, reg = make_scout(Path(td))
+            scout.fetcher = slow_fetch
+            result = {}
+            worker = threading.Thread(target=lambda: result.setdefault("first", scout.run(manual=True)))
+            worker.start()
+            self.assertTrue(entered.wait(2))
+            second = scout.run(manual=True)
+            self.assertEqual(second.get("skipped"), "a discovery scan is already running")
+            release.set()
+            worker.join(3)
+            self.assertFalse(worker.is_alive())
+            self.assertGreater(result["first"]["proposed"], 0)
+            self.assertEqual(len(reg.goobers), result["first"]["proposed"])
 
     def test_scan_error_lands_in_report_and_reschedules(self):
         with tempfile.TemporaryDirectory() as td:
