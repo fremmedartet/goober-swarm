@@ -201,3 +201,192 @@ def _walk_snapshot(directory_fd, root_dev, prefix, depth, cfg, counters, harvest
 
     if not _same_object(before_dir, os.fstat(directory_fd)):
         raise SnapshotError("snapshot directory changed during harvest")
+
+
+def _validate_conflict_plan(plan, baseline, cfg):
+    if not isinstance(plan, dict) or set(plan) != {
+            "status", "files", "bytes", "changed_files", "plan"}:
+        raise ValueError("malformed snapshot plan")
+    if plan["status"] != "planned":
+        raise ValueError("snapshot plan is not in planned state")
+    for key in ("files", "bytes", "changed_files"):
+        value = plan[key]
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise ValueError("invalid snapshot plan counter")
+    if plan["files"] > cfg["max_files"] or plan["bytes"] > cfg["max_total_bytes"]:
+        raise ValueError("snapshot plan exceeds configured limits")
+    items = plan["plan"]
+    if not isinstance(items, list) or len(items) != plan["changed_files"]:
+        raise ValueError("invalid snapshot plan entries")
+    if len(items) > cfg["max_files"]:
+        raise ValueError("snapshot plan file count exceeds limit")
+
+    validated = []
+    previous = None
+    seen = set()
+    for item in items:
+        fields = {"action", "path", "baseline_sha256", "snapshot_sha256", "size", "executable"}
+        if not isinstance(item, dict) or set(item) != fields:
+            raise ValueError("malformed snapshot plan entry")
+        path = _validate_relative_path(item["path"], cfg["max_path_bytes"])
+        if path in seen or (previous is not None and path <= previous):
+            raise ValueError("duplicate or unordered snapshot plan path")
+        seen.add(path)
+        previous = path
+        action = item["action"]
+        old = baseline.get(path)
+        if action == "add":
+            if old is not None or item["baseline_sha256"] is not None:
+                raise ValueError("forged snapshot addition")
+            if not isinstance(item["snapshot_sha256"], str) or not _DIGEST.fullmatch(item["snapshot_sha256"]):
+                raise ValueError("invalid addition digest")
+            if isinstance(item["size"], bool) or not isinstance(item["size"], int) or not 0 <= item["size"] <= cfg["max_file_bytes"]:
+                raise ValueError("invalid addition size")
+            if not isinstance(item["executable"], bool):
+                raise ValueError("invalid addition executable flag")
+        elif action == "update":
+            if old is None or item["baseline_sha256"] != old["sha256"]:
+                raise ValueError("forged snapshot update")
+            if not isinstance(item["snapshot_sha256"], str) or not _DIGEST.fullmatch(item["snapshot_sha256"]):
+                raise ValueError("invalid update digest")
+            if isinstance(item["size"], bool) or not isinstance(item["size"], int) or not 0 <= item["size"] <= cfg["max_file_bytes"]:
+                raise ValueError("invalid update size")
+            if not isinstance(item["executable"], bool):
+                raise ValueError("invalid update executable flag")
+            if (item["snapshot_sha256"], item["size"], item["executable"]) == (
+                    old["sha256"], old["size"], old["executable"]):
+                raise ValueError("no-op snapshot update")
+        elif action == "delete":
+            if old is None or item["baseline_sha256"] != old["sha256"]:
+                raise ValueError("forged snapshot deletion")
+            if any(item[key] is not None for key in ("snapshot_sha256", "size", "executable")):
+                raise ValueError("malformed snapshot deletion")
+        else:
+            raise ValueError("unknown snapshot plan action")
+        validated.append((path, action, old))
+    return validated
+
+
+def _open_workspace_parent(root_fd, root_stat, path):
+    parts = path.split("/")
+    current_fd = os.dup(root_fd)
+    opened_dirs = []
+    try:
+        for component in parts[:-1]:
+            try:
+                before = os.stat(component, dir_fd=current_fd, follow_symlinks=False)
+            except FileNotFoundError:
+                return None, parts[-1], opened_dirs
+            except OSError as exc:
+                raise SnapshotError("unable to inspect workspace parent") from exc
+            if (not stat.S_ISDIR(before.st_mode) or before.st_dev != root_stat.st_dev):
+                raise SnapshotError("unsafe workspace parent directory")
+            child_fd = os.open(component, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=current_fd)
+            opened = os.fstat(child_fd)
+            if not _same_object(before, opened):
+                os.close(child_fd)
+                raise SnapshotError("workspace parent changed during traversal")
+            opened_dirs.append((os.dup(current_fd), component, opened))
+            os.close(current_fd)
+            current_fd = child_fd
+        return current_fd, parts[-1], opened_dirs
+    except Exception:
+        os.close(current_fd)
+        for parent_fd, _, _ in opened_dirs:
+            os.close(parent_fd)
+        raise
+
+
+def check_snapshot_plan_conflicts(workspace_root, baseline_entries, plan, *, limits=None):
+    """Read-only descriptor-relative comparison of planned targets with their baseline.
+
+    The caller must provide an immutable orchestrator-owned baseline. This function
+    validates its shape, not its provenance, and never writes to the workspace.
+    """
+    cfg = dict(DEFAULT_LIMITS)
+    if limits is not None:
+        if not isinstance(limits, dict) or set(limits) - set(cfg):
+            raise ValueError("unknown snapshot conflict-check limit")
+        cfg.update(limits)
+    for key, value in cfg.items():
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            raise ValueError(f"{key} must be a positive integer")
+    baseline = _validate_baseline(baseline_entries, cfg)
+    items = _validate_conflict_plan(plan, baseline, cfg)
+
+    root = Path(workspace_root)
+    if not root.is_absolute():
+        raise ValueError("workspace_root must be an absolute trusted path")
+    root_before = os.lstat(root)
+    if not stat.S_ISDIR(root_before.st_mode):
+        raise SnapshotError("workspace root must be a real directory")
+    root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    results = []
+    try:
+        root_opened = os.fstat(root_fd)
+        if not _same_object(root_before, root_opened):
+            raise SnapshotError("workspace root changed while opening")
+        for path, action, old in items:
+            parent_fd, name, opened_dirs = _open_workspace_parent(root_fd, root_opened, path)
+            if parent_fd is None:
+                results.append({"path": path, "action": action, "conflict": action != "add",
+                                "reason": "parent_missing"})
+                continue
+            try:
+                try:
+                    target = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+                except FileNotFoundError:
+                    exists = False
+                    target = None
+                except OSError as exc:
+                    raise SnapshotError("unable to inspect workspace target") from exc
+                if action == "add":
+                    conflict = target is not None
+                    reason = "target_exists" if conflict else "clear"
+                elif target is None:
+                    conflict, reason = True, "target_missing"
+                elif not stat.S_ISREG(target.st_mode) or target.st_nlink != 1 or target.st_dev != root_opened.st_dev:
+                    conflict, reason = True, "target_not_regular_single_link_file"
+                else:
+                    file_fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent_fd)
+                    try:
+                        opened = os.fstat(file_fd)
+                        if (not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1
+                                or opened.st_dev != root_opened.st_dev or not _same_object(target, opened)):
+                            raise SnapshotError("workspace target changed while opening")
+                        digest = hashlib.sha256()
+                        size = 0
+                        while True:
+                            block = os.read(file_fd, _CHUNK)
+                            if not block:
+                                break
+                            size += len(block)
+                            if size > cfg["max_file_bytes"]:
+                                raise SnapshotError("workspace target exceeds file size limit")
+                            digest.update(block)
+                        after = os.fstat(file_fd)
+                        if size != opened.st_size or not _same_object(opened, after):
+                            raise SnapshotError("workspace target changed while reading")
+                        current = (digest.hexdigest(), size, bool(opened.st_mode & 0o111))
+                        expected = (old["sha256"], old["size"], old["executable"])
+                        conflict = current != expected
+                        reason = "baseline_mismatch" if conflict else "clear"
+                    finally:
+                        os.close(file_fd)
+                if not _same_object(root_opened, os.fstat(root_fd)):
+                    raise SnapshotError("workspace root changed during conflict check")
+                for parent_fd_check, component, expected_dir in opened_dirs:
+                    current_dir = os.stat(component, dir_fd=parent_fd_check, follow_symlinks=False)
+                    if not _same_object(expected_dir, current_dir):
+                        raise SnapshotError("workspace parent replaced during conflict check")
+                results.append({"path": path, "action": action, "conflict": conflict, "reason": reason})
+            finally:
+                os.close(parent_fd)
+                for parent_fd_check, _, _ in opened_dirs:
+                    os.close(parent_fd_check)
+        if not _same_object(root_opened, os.fstat(root_fd)) or not _same_object(root_before, os.lstat(root)):
+            raise SnapshotError("workspace root changed during conflict check")
+    finally:
+        os.close(root_fd)
+    return {"status": "checked", "conflicts": sum(item["conflict"] for item in results),
+            "results": results}
