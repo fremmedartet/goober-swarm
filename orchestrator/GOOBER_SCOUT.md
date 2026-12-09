@@ -43,3 +43,24 @@ The audit tail and scan state are stored in the same JSON file. Registry candida
 - The ten benchmark definitions and adjudication recorder exist, but no end-to-end model benchmark runner is connected.
 - Automatic candidate registration and the isolated experimental mode remain disabled pending those evidence and sandbox gates.
 - The Goober-dex now includes a Scout tab for settings, manual scans, candidate review, and audit history. Provider-neutral ingestion, official pricing/terms verification, and benchmark integration remain outstanding.
+
+
+## Provider evidence records
+
+The orchestrator exposes authenticated `/api/provider-evidence` endpoints backed by
+`evidence_store.py`. Evidence types are pricing, quotas, terms, regions, and retention.
+Every record captures the provider (and optional model), a bounded claim, HTTPS source URL,
+source title/locator, SHA-256 digest of the reviewed source snapshot, creation time, and
+mandatory expiry. Submitted evidence starts **unverified**. A separate review action records
+the reviewer's supplied identifier, timestamp, decision, and rationale. Expired records are
+reported with effective status `expired` and cannot be verified; add a fresh record instead.
+
+The evidence API never fetches a submitted URL, so recording a link cannot trigger server-side
+requests or SSRF. URL syntax is restricted to public HTTPS DNS names. The JSON store is written
+atomically with owner-only permissions and fails closed on corrupt existing state.
+
+Important: the reviewer field is an attestation record, not an identity-provider signature or
+cryptographic proof of employment. This feature does not grant provider/model verified status,
+change cost classifications, authorize routing, or enable Scout auto-approval. Those decisions
+still require separately implemented identity/RBAC controls, policy checks, and passing
+end-to-end benchmark evidence.
