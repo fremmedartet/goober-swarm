@@ -113,7 +113,7 @@ who gets them.
 |---|---|
 | ⛔ Off | Goobers can't run commands; they're told to do without. |
 | ✋ Ask me | Read-only commands and your allowlist run directly; anything else waits for your **Allow once / Always allow / Deny**. |
-| ⚠ Allow everything | Everything runs (inside the VM, with secrets stripped from its environment). |
+| ⚠ Allow everything | Everything runs as `aiuser` in the VM; no per-command sandbox is applied. |
 
 Whatever the mode, every result a Goober gets back (command output, files, pages) is checked for your own secrets
 first: saved API keys and the CLIs' logins. A plain copy is replaced by `‹withheld›`; one in disguise (reversed,
