@@ -144,7 +144,20 @@ class RestrictedExecutor:
             str(self.memory_limit_bytes), "--", *command,
         ]
 
-        with tempfile.TemporaryFile() as stdout_file, tempfile.TemporaryFile() as stderr_file:
+        stdout_file = None
+        try:
+            stdout_file = tempfile.TemporaryFile()
+            stderr_file = tempfile.TemporaryFile()
+        except OSError as exc:
+            if stdout_file is not None:
+                stdout_file.close()
+            try:
+                cgroup.cleanup()
+            except SandboxCgroupError as cleanup_exc:
+                raise SandboxUnavailable("Unable to clean up sandbox cgroup") from cleanup_exc
+            raise SandboxUnavailable("Unable to create bounded sandbox output files") from exc
+
+        with stdout_file, stderr_file:
             try:
                 process = subprocess.Popen(
                     launch_command, stdin=subprocess.DEVNULL, stdout=stdout_file, stderr=stderr_file,
