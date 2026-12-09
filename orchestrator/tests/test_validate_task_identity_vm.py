@@ -10,8 +10,10 @@ import validate_task_identity_vm as V  # noqa: E402
 
 
 class TestTaskIdentityVMValidation(unittest.TestCase):
-    def test_probe_checks_protected_paths_and_procfs(self):
-        for token in ('for suffix in ("environ", "fd", "mem")', "protected_",
+    def test_probe_checks_protected_paths_procfs_and_cgroup_controls(self):
+        for token in ('for suffix in ("environ", "fd", "mem")',
+                      'for index, item in enumerate(config["protected"])',
+                      "os.O_WRONLY", "cgroup.procs", "cgroup.subtree_control",
                       "operator_signal_permission", "sudo_unavailable",
                       "no_supplementary_groups"):
             self.assertIn(token, V.TASK_PROBE)
@@ -26,7 +28,24 @@ class TestTaskIdentityVMValidation(unittest.TestCase):
             existing = Path(root) / "existing"
             existing.mkdir()
             with self.assertRaises(RuntimeError):
-                V._protected_paths(str(existing), str(Path(root) / "missing"), [], orchestrator_path=str(existing))
+                V._protected_paths(str(existing), str(Path(root) / "missing"), [],
+                                   orchestrator_path=str(existing))
+
+    def test_protected_paths_include_cgroup_write_controls(self):
+        with tempfile.TemporaryDirectory() as root:
+            base = Path(root)
+            operator = base / "operator"
+            mount = base / "mount"
+            cgroup = base / "cgroup"
+            operator.mkdir()
+            mount.mkdir()
+            cgroup.mkdir()
+            (cgroup / "cgroup.procs").touch()
+            (cgroup / "cgroup.subtree_control").touch()
+            paths = V._protected_paths(str(operator), str(cgroup), [],
+                                       orchestrator_path=str(mount))
+            self.assertIn((str(cgroup / "cgroup.procs"), False, False), paths)
+            self.assertIn((str(cgroup / "cgroup.subtree_control"), False, False), paths)
 
     def test_locked_account_status_parser(self):
         completed = mock.Mock(returncode=0, stdout="goober-task L 2026-12-09 0 99999 7 -1\n")
