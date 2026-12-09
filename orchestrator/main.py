@@ -356,6 +356,8 @@ async def api_scout_config(req: ScoutConfigReq):
         return scout_mgr.update_config(changes)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
+    except RuntimeError as e:
+        raise HTTPException(409, str(e)) from e
 
 
 @app.post("/api/discovery/scout/run")
@@ -379,6 +381,8 @@ async def api_scout_approve(cid: str):
         candidate = scout_mgr.approve(cid)
     except KeyError:
         raise HTTPException(404, "Unknown candidate") from None
+    except RuntimeError as e:
+        raise HTTPException(409, str(e)) from e
     return {"candidate": candidate,
             "note": "Approved candidates join the live roster at the next orchestrator start (runtime must support the model)."}
 
@@ -389,6 +393,8 @@ async def api_scout_reject(cid: str):
         return {"candidate": scout_mgr.reject(cid)}
     except KeyError:
         raise HTTPException(404, "Unknown candidate") from None
+    except RuntimeError as e:
+        raise HTTPException(409, str(e)) from e
 
 
 @app.post("/api/tasks")
