@@ -67,6 +67,8 @@ build {
   # allowing Packer to shut down the candidate image.
   provisioner "shell" {
     inline = [
+      "sudo install -o root -g root -m 0755 /tmp/validate_task_identity_vm.py /usr/local/sbin/validate_task_identity_vm.py",
+      "sudo rm -f /tmp/validate_task_identity_vm.py",
       "sudo cloud-init status --wait",
       "sudo systemctl is-active --quiet goober-identity-candidate.service"
     ]
