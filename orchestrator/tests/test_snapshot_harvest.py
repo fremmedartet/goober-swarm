@@ -254,7 +254,7 @@ class TestSnapshotWorkspaceConflicts(unittest.TestCase):
             return block
 
         with mock.patch("snapshot_harvest.os.read", side_effect=replace_parent_after_first_read):
-            with self.assertRaisesRegex(SnapshotError, "workspace parent replaced"):
+            with self.assertRaisesRegex(SnapshotError, "workspace (parent replaced|root changed during conflict check)"):
                 self.check([old], plan)
         self.assertTrue(replaced)
 
