@@ -90,9 +90,11 @@ The repository now has a separate `packer/identity-candidate.pkr.hcl` and
 
 - Requires a caller-supplied ed25519 public key and matching absolute private-key
   file path; there are no credential defaults.
-- Locks the `aiuser` password, disables SSH password authentication, and
-  configures key-only operator SSH with passwordless sudo solely inside this
-  disposable candidate.
+- Locks the `aiuser` password, explicitly disables SSH password and
+  keyboard-interactive authentication, and configures key-only operator SSH
+  with passwordless sudo solely inside this disposable candidate. It removes
+  the unused `ubuntu` account if present and makes the Packer build fail if
+  that account remains or the SSH policy does not report as disabled.
 - Creates a locked, non-login `goober-task` account with its own primary group
   and no supplementary groups.
 - Creates a small `aiuser` systemd service with CPU/memory/PID cgroup
