@@ -425,6 +425,17 @@ async def api_provider_evidence(provider_id: str = "", evidence_type: str = ""):
         raise HTTPException(422, str(e)) from e
 
 
+@app.get("/api/provider-evidence/readiness")
+async def api_provider_evidence_readiness(provider_id: str = "", model_id: str = ""):
+    """Advisory coverage of current reviewed evidence; never changes registry trust or routing."""
+    if not provider_id.strip():
+        raise HTTPException(422, "provider_id is required")
+    try:
+        return evidence_mgr.readiness(provider_id, model_id or None)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+
+
 @app.post("/api/provider-evidence")
 async def api_add_provider_evidence(req: ProviderEvidenceReq):
     try:
