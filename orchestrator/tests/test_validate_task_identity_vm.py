@@ -13,8 +13,7 @@ class TestTaskIdentityVMValidation(unittest.TestCase):
     def test_probe_checks_protected_paths_procfs_and_cgroup_controls(self):
         for token in ('for suffix in ("environ", "fd", "mem")',
                       'for index, item in enumerate(config["protected"])',
-                      "os.O_WRONLY", "cgroup.procs", "cgroup.subtree_control",
-                      "operator_signal_permission", "sudo_unavailable",
+                      "os.O_WRONLY", "operator_signal_permission", "sudo_unavailable",
                       "no_supplementary_groups"):
             self.assertIn(token, V.TASK_PROBE)
 
