@@ -1,6 +1,6 @@
 # Snapshot harvesting and conflict-safe application
 
-**Status: partial implementation.** `orchestrator/snapshot_harvest.py` implements a bounded, read-only change planner with adversarial unit tests. Baseline persistence/authentication, live-workspace conflict checking, filesystem application, transaction recovery, and runtime integration remain design-only. The planner and standalone copier remain disconnected from `@RUN`, `@SERVE`, and `RestrictedExecutor`.
+**Status: partial implementation.** `orchestrator/snapshot_harvest.py` implements a bounded, read-only change planner and a descriptor-relative live-workspace conflict checker, with adversarial unit tests. Baseline persistence/authentication, filesystem application, transaction recovery, and runtime integration remain design-only. The planner, checker, and standalone copier remain disconnected from `@RUN`, `@SERVE`, and `RestrictedExecutor`.
 
 ## Security boundary
 
@@ -62,6 +62,14 @@ A clean Git worktree is not a substitute for these checks: user edits may be unc
 
 If any path conflicts, the default is to apply none of the plan. Do not silently overwrite, merge, or choose the sandbox version. A future explicit conflict-resolution UI must show both versions and obtain user intent for each conflict; it must not accept free-form target paths or arbitrary filesystem operations.
 
+## Read-only live-workspace conflict checker
+
+`check_snapshot_plan_conflicts(workspace_root, baseline_entries, plan)` implements the second read-only milestone. It validates the plan's exact record shape, ordering, unique paths, action semantics, and baseline digests before inspecting any live target. The workspace root is opened once; each existing parent is traversed relative to directory descriptors with no-follow semantics. Regular targets are opened without following links and compared by byte digest, size, and executable bit against the baseline. Additions conflict with any existing target. Missing parents are reported as clear for additions and as conflicts for updates/deletions; missing update/delete targets are conflicts. Existing non-regular or multiply-linked targets are reported as conflicts.
+
+The checker never creates, writes, renames, or unlinks filesystem objects. Unsafe parent components, root replacement, target replacement during open/read, and detected directory identity changes fail closed. Results are deterministic and distinguish clear paths from expected conflicts. It validates baseline shape but **does not authenticate baseline provenance**, and it cannot guarantee a stable view while other processes mutate the workspace. It is not an applier or a lock: a future applier must re-open and revalidate every target immediately before each operation, under an orchestrator-owned repository lock. This checker does not establish batch atomicity.
+
+The workspace root must be an absolute trusted path selected by the orchestrator, and the baseline must be immutable orchestrator-owned state. Do not pass a model-selected root, baseline, or plan. The checker validates plan structure and baseline relationships, but a caller must still ensure the plan is the output for the correct snapshot identity. No runtime integration has been added.
+
 ## Application design (not implemented)
 
 Only after the read-only planner and conflict checker have independent review should a separate trusted applier be considered.
@@ -95,4 +103,4 @@ The first implementation milestone should be a pure, read-only change planner wi
 
 ## Current implementation boundary
 
-As of this design, `orchestrator/repo_snapshot.py` only copies a trusted source tree into a private directory and returns a file manifest. It does not harvest sandbox output, detect additions/deletions against a baseline, compare live workspace contents, apply changes, or provide transactional rollback. `RestrictedExecutor` still requires an empty workspace, and neither `@RUN` nor `@SERVE` is connected to it. These limitations are intentional and remain open.
+As of this design, `orchestrator/repo_snapshot.py` only copies a trusted source tree into a private directory and returns a file manifest. It does not authenticate/persist baselines, apply changes, or provide transactional rollback. The separate planner and conflict checker are read-only and are not runtime-integrated. `RestrictedExecutor` still requires an empty workspace, and neither `@RUN` nor `@SERVE` is connected to it. These limitations are intentional and remain open.
