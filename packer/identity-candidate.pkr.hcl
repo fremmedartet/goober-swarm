@@ -70,6 +70,12 @@ build {
       "sudo install -o root -g root -m 0755 /tmp/validate_task_identity_vm.py /usr/local/sbin/validate_task_identity_vm.py",
       "sudo rm -f /tmp/validate_task_identity_vm.py",
       "sudo cloud-init status --wait",
+      "test -z \"$(getent passwd ubuntu)\"",
+      "test \"$(getent passwd goober-task | cut -d: -f7)\" = /usr/sbin/nologin",
+      "test \"$(sudo passwd -S goober-task | awk '{print $2}')\" = L",
+      "test \"$(id -G goober-task | wc -w)\" -eq 1",
+      "sudo sshd -T | grep -Fx \"passwordauthentication no\"",
+      "sudo sshd -T | grep -Fx \"kbdinteractiveauthentication no\"",
       "sudo systemctl is-active --quiet goober-identity-candidate.service"
     ]
   }
