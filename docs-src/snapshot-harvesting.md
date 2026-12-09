@@ -139,3 +139,27 @@ The first two milestones are implemented as separate pure, read-only components:
 ## Current implementation boundary
 
 As of this design, `orchestrator/repo_snapshot.py` only copies a trusted source tree into a private directory and returns a file manifest. It does not authenticate/persist baselines, apply changes, or provide transactional rollback. The separate planner and conflict checker are read-only and are not runtime-integrated. `RestrictedExecutor` still requires an empty workspace, and neither `@RUN` nor `@SERVE` is connected to it. These limitations are intentional and remain open.
+
+
+## Runtime integration inspection (2026-12-09)
+
+The task lifecycle was inspected before wiring the execution-generation binding. The current runtime does **not** create a per-task repository snapshot:
+
+- `SwarmOrchestrator._new_task()` creates a task record and saves it through `SwarmDB.save_task()`; it does not call `repo_snapshot.snapshot_repository` or create a baseline.
+- `SwarmDB` stores task metadata in the SQLite `tasks.meta` JSON column. Its current `META_KEYS` does not include a task-run generation field.
+- On process startup, `SwarmOrchestrator.__init__()` marks previously running tasks paused, re-queues open subtasks, and saves them. There is no generation rotation or binding verification.
+- Worker messages carry task IDs and subtask IDs, but no execution-generation token. The worker dequeues and handles messages based on task status alone.
+- `_handle_msg()` invokes the agent with the active repository as its working directory. The general `@RUN` and `@SERVE` paths also operate on the active repository; neither receives a task-specific snapshot root.
+
+Consequently, attaching `create_task_binding()` here today would require inventing a snapshot/workspace association or silently treating the live repository as a snapshot. Neither is safe. The binding API remains deliberately uncalled.
+
+### Required integration sequence
+
+1. Introduce a trusted task-snapshot creation step and persist its returned `snapshot_id` plus an orchestrator-selected `workspace_id` before any worker is queued. Snapshot creation failure must leave the task non-runnable.
+2. Extend trusted SQLite task metadata with the current `task_run_id`, snapshot ID, and workspace ID. Persist the task-run binding and the current task record durably before workers can resume; a failed write must fail closed.
+3. Carry the generation token in each queued message as orchestrator-only metadata. At dequeue and again after each awaited agent turn, compare it with the current trusted task record; discard stale messages/results before they can mutate task state or enqueue follow-up work.
+4. On restart and every explicit resume/retry that begins a new execution generation, create a fresh binding and persist the new current generation before releasing parked messages or starting workers. Re-stamp released messages from current trusted state, never from their previous token.
+5. Load the binding with the current task ID and independently persisted expected run ID at every snapshot access. Never accept these identifiers from a model, worker response, plan, or message body.
+6. Add failure-injection tests for binding-store errors, SQLite persistence errors, restart/resume ordering, stale queued messages, stale in-flight responses, and generation rotation. Only then can the lifecycle be described as replay-protected.
+
+This inspection changes no runtime behavior. Until the sequence above is implemented and tested, the existing task worker lifecycle has no task-generation replay protection, and snapshot planning remains disconnected from task execution.
