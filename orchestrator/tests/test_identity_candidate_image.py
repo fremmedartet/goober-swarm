@@ -11,7 +11,7 @@ class TestIdentityCandidateImageInputs(unittest.TestCase):
         template = (ROOT / "packer/identity-candidate.pkr.hcl").read_text()
         self.assertIn('variable "operator_ssh_public_key"', template)
         self.assertIn('variable "operator_ssh_private_key_file"', template)
-        self.assertIn('startswith(trimspace(var.operator_ssh_public_key), "ssh-ed25519 ")', template)
+        self.assertIn('can(regex("^ssh-ed25519 [A-Za-z0-9+/]+={0,2}( .*)?$", trimspace(var.operator_ssh_public_key)))', template)
         self.assertIn("fileexists(var.operator_ssh_private_key_file)", template)
         self.assertIn('ssh_private_key_file = var.operator_ssh_private_key_file', template)
         self.assertNotIn('password =', template.lower())
