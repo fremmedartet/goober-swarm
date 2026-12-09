@@ -31,8 +31,8 @@ _CHUNK = 128 * 1024
 def _excluded(name):
     lowered = name.lower()
     return (
-        name in EXCLUDED_NAMES
-        or name.startswith(".env")
+        lowered in EXCLUDED_NAMES
+        or lowered.startswith(".env")
         or lowered.endswith(_SECRET_SUFFIXES)
         or lowered.startswith("service-account") and lowered.endswith(".json")
     )
