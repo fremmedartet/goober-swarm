@@ -80,6 +80,22 @@ class TestRestrictedExecutor(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     R.RestrictedExecutor(root).run(["/bin/python"], work)
 
+    def test_missing_delegated_cgroup_fails_closed(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "root"
+            root.mkdir()
+            (root / "proc").mkdir()
+            (root / "dev").mkdir()
+            (root / "bin").mkdir()
+            (root / "bin" / "python").touch()
+            work = Path(td) / "work"
+            work.mkdir()
+            with mock.patch.dict(R.os.environ, {}, clear=True), mock.patch.object(
+                R.shutil, "which", return_value="/usr/bin/bwrap"
+            ):
+                with self.assertRaisesRegex(R.SandboxUnavailable, "delegated cgroup-v2"):
+                    R.RestrictedExecutor(root).run(["/bin/python"], work)
+
     def test_missing_bubblewrap_fails_closed(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td) / "root"
