@@ -6,8 +6,11 @@ A trusted caller must run each case in its own restricted environment and submit
 """
 import json
 import math
+import os
 import re
+import stat
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import List
@@ -97,27 +100,46 @@ class BenchmarkRunner:
 
     def __init__(self, path=None):
         self.path = Path(path) if path is not None else Path.home() / ".config" / "goober" / "benchmarks.json"
+        self._lock = threading.RLock()
 
     @staticmethod
     def cases() -> List[dict]:
         return [dict(case) for case in BENCHMARK_CASES]
 
     def _load(self) -> dict:
-        if not self.path.exists():
-            return {"version": BENCHMARK_VERSION, "runs": []}
-        if self.path.stat().st_size > MAX_RESULT_FILE_BYTES:
-            raise ValueError("Benchmark history exceeds the 2 MiB safety limit")
         try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            fd = os.open(self.path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        except FileNotFoundError:
+            return {"version": BENCHMARK_VERSION, "runs": []}
+        except OSError as exc:
+            raise ValueError("Benchmark history cannot be opened safely") from exc
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode):
+                raise ValueError("Benchmark history must be a regular file")
+            if info.st_size > MAX_RESULT_FILE_BYTES:
+                raise ValueError("Benchmark history exceeds the 2 MiB safety limit")
+            with os.fdopen(fd, "rb") as handle:
+                fd = -1
+                raw = handle.read(MAX_RESULT_FILE_BYTES + 1)
+            if len(raw) > MAX_RESULT_FILE_BYTES:
+                raise ValueError("Benchmark history exceeds the 2 MiB safety limit")
+            data = json.loads(raw.decode("utf-8"))
+        except (OSError, UnicodeError, ValueError) as exc:
+            if isinstance(exc, ValueError) and str(exc).startswith("Benchmark history"):
+                raise
             raise ValueError("Benchmark history is unreadable or invalid JSON") from None
+        finally:
+            if fd >= 0:
+                os.close(fd)
         if not isinstance(data, dict) or data.get("version") != BENCHMARK_VERSION or not isinstance(data.get("runs"), list):
             raise ValueError("Benchmark history has an unsupported format")
         return data
 
     def summary(self) -> dict:
         """Return a read-only, per-model comparison of recorded benchmark runs."""
-        data = self._load()
+        with self._lock:
+            data = self._load()
         grouped = {}
         for run in data["runs"]:
             model_id = run.get("model_id")
@@ -215,19 +237,31 @@ class BenchmarkRunner:
             "limits": {"max_cost_usd": cost_limit, "max_runtime_seconds": runtime_limit},
             "evaluation": "externally measured and human/adjudicator supplied; not an automatic model-quality claim",
         }
-        data = self._load()
-        data["runs"].append(run)
-        data["runs"] = data["runs"][-MAX_HISTORY:]
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        encoded = json.dumps(data, ensure_ascii=False, allow_nan=False, indent=2) + "\n"
-        if len(encoded.encode("utf-8")) > MAX_RESULT_FILE_BYTES:
-            raise ValueError("Benchmark history would exceed the 2 MiB safety limit")
-        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=self.path.parent,
-                                         prefix=".benchmarks-", delete=False) as handle:
-            temp_path = Path(handle.name)
-            handle.write(encoded)
-            handle.flush()
-        temp_path.replace(self.path)
+        with self._lock:
+            data = self._load()
+            data["runs"].append(run)
+            data["runs"] = data["runs"][-MAX_HISTORY:]
+            self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            encoded = json.dumps(data, ensure_ascii=False, allow_nan=False, indent=2) + "\n"
+            if len(encoded.encode("utf-8")) > MAX_RESULT_FILE_BYTES:
+                raise ValueError("Benchmark history would exceed the 2 MiB safety limit")
+            temp_path = None
+            try:
+                with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=self.path.parent,
+                                                 prefix=".benchmarks-", delete=False) as handle:
+                    temp_path = Path(handle.name)
+                    handle.write(encoded)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                os.replace(temp_path, self.path)
+                dir_fd = os.open(self.path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+                try:
+                    os.fsync(dir_fd)
+                finally:
+                    os.close(dir_fd)
+            finally:
+                if temp_path is not None and temp_path.exists():
+                    temp_path.unlink()
         return run
 
 
