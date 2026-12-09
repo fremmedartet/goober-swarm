@@ -1243,8 +1243,8 @@ function renderScoutCandidates() {
       '<br>Catalogue pricing hint (unverified): '+esc(JSON.stringify(price))+' · Input modality hint: '+esc(modalities || 'not supplied')+
       (g.auto_approval_blocked ? '<br>Auto-approval blocked: '+esc(g.auto_approval_blocked) : '')+
       (g.blocked ? '<br>Runtime limitation: '+esc(g.blocked) : '')+'</div></div><div class="actions">'+
-      (canDecide ? '<button class="mini" onclick="decideScout(\''+escA(g.id)+'\',\'approve\')">Approve</button>'+
-       '<button class="mini bad" onclick="decideScout(\''+escA(g.id)+'\',\'reject\')">Reject</button>' : '')+
+      (canDecide ? '<button class="mini" data-scout-action="approve" data-candidate-id="'+escA(g.id)+'">Approve</button>'+
+       '<button class="mini bad" data-scout-action="reject" data-candidate-id="'+escA(g.id)+'">Reject</button>' : '')+
       '</div></article>';
   }).join('') : '<div class="meta" style="padding:12px 2px">No candidates match this filter.</div>';
   $('scoutCandidateList').querySelectorAll('[data-scout-action]').forEach(button => {
