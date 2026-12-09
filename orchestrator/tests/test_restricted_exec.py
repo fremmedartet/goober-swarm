@@ -31,7 +31,12 @@ class TestSandboxLauncher(unittest.TestCase):
             with mock.patch.object(L.os, 'getpid', return_value=9876), mock.patch.object(L.resource, 'setrlimit') as setrlimit, mock.patch.object(L.os, 'execv') as execv:
                 L.prepare_and_exec(str(cgroup), 7, 8192, 4096, ['/usr/bin/bwrap', '--version'])
             self.assertEqual((cgroup / 'cgroup.procs').read_text(), '9876')
-            self.assertEqual(setrlimit.call_count, 5)
+            limits = {call.args[0]: call.args[1] for call in setrlimit.call_args_list}
+            self.assertEqual(limits[L.resource.RLIMIT_CPU], (7, 7))
+            self.assertEqual(limits[L.resource.RLIMIT_FSIZE], (8192, 8192))
+            self.assertEqual(limits[L.resource.RLIMIT_AS], (4096, 4096))
+            self.assertEqual(limits[L.resource.RLIMIT_CORE], (0, 0))
+            self.assertEqual(limits[L.resource.RLIMIT_NOFILE], (32, 32))
             execv.assert_called_once_with('/usr/bin/bwrap', ['/usr/bin/bwrap', '--version'])
 
 class TestRestrictedExecutor(unittest.TestCase):
