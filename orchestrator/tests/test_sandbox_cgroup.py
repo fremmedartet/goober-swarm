@@ -4,7 +4,9 @@ from pathlib import Path
 import tempfile
 from unittest import mock
 import unittest
+import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from sandbox_cgroup import SandboxCgroup, SandboxCgroupError
 
 
