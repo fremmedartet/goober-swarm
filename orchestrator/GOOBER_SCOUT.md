@@ -1,6 +1,6 @@
 # Goober Scout
 
-Goober Scout performs optional provider/model discovery. Scheduled discovery is disabled by default; manual scans remain available. The current source adapter is the public OpenRouter model catalogue. Catalogue rows are untrusted leads, not verified provider terms or capability claims.
+Goober Scout performs optional provider/model discovery. Scheduled discovery is disabled by default; manual scans remain available. Discovery now uses a provider-neutral adapter contract (`DiscoverySource`) with a registry of explicitly registered source IDs. The implemented adapter is the public OpenRouter model catalogue; additional provider adapters can be registered without changing Scout's candidate pipeline. Catalogue rows are untrusted leads, not verified provider terms or capability claims. Source adapters return normalized hints only and cannot classify models as free or authorize routing.
 
 ## Modes and approval
 
@@ -38,7 +38,7 @@ The audit tail and scan state are stored in the same JSON file. Registry candida
 
 ## Current limitations
 
-- OpenRouter is the only implemented discovery source; other providers, official pricing/terms ingestion, GitHub releases, and Hugging Face ingestion remain outstanding.
+- OpenRouter is the only implemented discovery source; the adapter seam is in place, but adapters for other providers, official pricing/terms ingestion, GitHub releases, and Hugging Face ingestion remain outstanding.
 - The capability probe checks only basic chat-completions reachability. It does not verify pricing, terms, tool use, streaming, or model quality.
 - The ten benchmark definitions and adjudication recorder exist, but no end-to-end model benchmark runner is connected.
 - Automatic candidate registration and the isolated experimental mode remain disabled pending those evidence and sandbox gates.
