@@ -114,14 +114,15 @@ rejects missing, malformed, duplicate, or invalid Authorization headers before d
 the local interactive `auth_cli.py show-token` command above and configure it in each trusted MCP client.
 
 The root UI and `/llms.txt` remain public; they contain the login UI and endpoint pointers, not session data.
-The internal `/ws/link` daemon channel remains loopback-only and does not use browser sessions.
+The internal `/ws/link` daemon channel remains loopback-only and does not use browser sessions. Loopback is a network-location restriction, not process authentication: any process that can connect from inside the VM can attempt to speak this daemon protocol.
 
 ## Security {#security}
 
 > ⚠ The browser API, interactive terminal, and both MCP HTTP transports require the operator service credential.
 > The MCP listener still binds to all guest interfaces; its bearer check is application-level authentication, not
 > network isolation. Keep the token private and restrict network access to the VM. The internal `/ws/link` daemon
-> channel remains loopback-only and is not independently authenticated.
+> channel remains loopback-only and is not independently authenticated; local processes in the VM are inside that
+> trust boundary. Do not expose this WebSocket through a proxy or bind it to a non-loopback interface.
 
 - The VM is the sandbox: Goobers only work inside the VM's `~/workspace`, and their file access goes through the
   orchestrator, which blocks paths outside the workspace and secret files.
