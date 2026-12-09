@@ -1,4 +1,5 @@
 """Tests for fail-closed seccomp filter compilation."""
+import ctypes
 import os
 import sys
 from pathlib import Path
