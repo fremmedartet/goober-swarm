@@ -23,8 +23,21 @@ class SandboxCgroup:
             enabled = set((root / "cgroup.subtree_control").read_text().split())
         except OSError as exc:
             raise SandboxCgroupError("Unable to inspect delegated cgroup controllers") from exc
-        if not cls.REQUIRED_CONTROLLERS.issubset(available & enabled):
-            raise SandboxCgroupError("Delegated cpu, memory, and pids controllers must be enabled")
+        if not cls.REQUIRED_CONTROLLERS.issubset(available):
+            raise SandboxCgroupError("Required cpu, memory, and pids controllers are unavailable")
+        missing = cls.REQUIRED_CONTROLLERS - enabled
+        if missing:
+            try:
+                (root / "cgroup.subtree_control").write_text(
+                    " ".join("+" + name for name in sorted(missing))
+                )
+                enabled = set((root / "cgroup.subtree_control").read_text().split())
+            except OSError as exc:
+                raise SandboxCgroupError(
+                    "Unable to enable delegated cgroup controllers; ensure the service has an empty delegation root"
+                ) from exc
+        if not cls.REQUIRED_CONTROLLERS.issubset(enabled):
+            raise SandboxCgroupError("Delegated cpu, memory, and pids controllers are not enabled")
         try:
             path = Path(tempfile.mkdtemp(prefix="goober-sandbox-", dir=root))
             (path / "memory.max").write_text(str(memory_limit_bytes))
