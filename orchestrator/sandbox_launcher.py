@@ -9,6 +9,8 @@ from pathlib import Path
 import resource
 import sys
 
+from seccomp_policy import create_seccomp_filter_fd, SeccompPolicyError
+
 
 def prepare_and_exec(cgroup_path, cpu_seconds, file_size_bytes, address_space_bytes, argv):
     if not argv or not os.path.isabs(argv[0]):
@@ -19,7 +21,16 @@ def prepare_and_exec(cgroup_path, cpu_seconds, file_size_bytes, address_space_by
     resource.setrlimit(resource.RLIMIT_AS, (address_space_bytes, address_space_bytes))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     resource.setrlimit(resource.RLIMIT_NOFILE, (32, 32))
-    os.execv(argv[0], argv)
+    filter_fd = create_seccomp_filter_fd()
+    separator = argv.index("--") if "--" in argv else -1
+    if separator < 0:
+        os.close(filter_fd)
+        raise ValueError("bubblewrap command separator is missing")
+    argv[separator:separator] = ["--seccomp", str(filter_fd)]
+    try:
+        os.execv(argv[0], argv)
+    finally:
+        os.close(filter_fd)
 
 
 def main(argv=None):
@@ -33,7 +44,7 @@ def main(argv=None):
         prepare_and_exec(
             cgroup_path, int(cpu), int(file_size), int(address_space), command,
         )
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, SeccompPolicyError) as exc:
         print(f"sandbox launcher setup failed: {exc}", file=sys.stderr)
         raise SystemExit(125) from exc
 
