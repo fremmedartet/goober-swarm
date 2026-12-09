@@ -10,6 +10,7 @@ import os
 import re
 import tempfile
 import time
+import uuid
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -131,21 +132,18 @@ class ProviderEvidenceStore:
         if locator:
             locator = _clean(locator, 300, "locator")
         now = float(self.clock())
-        if expires_at is not None:
-            if isinstance(expires_at, bool) or not isinstance(expires_at, (int, float)) or expires_at <= now:
-                raise ValueError("expires_at must be a future Unix timestamp")
-            if expires_at > now + 5 * 366 * 86400:
-                raise ValueError("expires_at cannot be more than five years ahead")
+        if isinstance(expires_at, bool) or not isinstance(expires_at, (int, float)) or expires_at <= now:
+            raise ValueError("expires_at must be a future Unix timestamp")
+        if expires_at > now + 5 * 366 * 86400:
+            raise ValueError("expires_at cannot be more than five years ahead")
         if len(self.records) >= MAX_RECORDS:
             raise ValueError("provider evidence store is full")
-        record_id = hashlib.sha256(
-            f"{provider_id}|{evidence_type}|{source_url}|{digest}|{now}|{len(self.records)}".encode()
-        ).hexdigest()[:24]
+        record_id = uuid.uuid4().hex[:24]
         record = {
             "id": record_id, "provider_id": provider_id, "model_id": model_id,
             "evidence_type": evidence_type, "claim": claim, "source_url": source_url,
             "source_title": source_title, "locator": locator, "content_sha256": digest,
-            "created_at": now, "expires_at": float(expires_at) if expires_at is not None else None,
+            "created_at": now, "expires_at": float(expires_at),
             "status": "unverified", "reviewed_at": None, "reviewer": None, "review_note": "",
         }
         self.records[record_id] = record
@@ -165,8 +163,8 @@ class ProviderEvidenceStore:
         reviewer = _clean(reviewer, 120, "reviewer")
         review_note = _clean(review_note, 1000, "review_note")
         if decision == "verify":
-            if record.get("expires_at") is not None and record["expires_at"] <= self.clock():
-                raise ValueError("expired evidence cannot be verified; add a fresh record")
+            if not record.get("expires_at") or record["expires_at"] <= self.clock():
+                raise ValueError("expired or non-expiring evidence cannot be verified; add a fresh record with expiry")
             if not record.get("content_sha256") or not record.get("source_url"):
                 raise ValueError("evidence provenance is incomplete")
         old = dict(record)
