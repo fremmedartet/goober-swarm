@@ -81,3 +81,66 @@ The current browser runs outside the command sandbox and can reach guest loopbac
 5. Enable by default only after an independent security review and live disposable-VM validation.
 
 No part of this proposal is implemented by this document.
+
+
+## Unix identity and privilege boundary
+
+**Status: required architecture, not implemented.** The current VM does not have a separate task execution identity. Provisioning creates `aiuser` with passwordless sudo and a literal default password, enables password authentication, and configures the orchestrator and shared Chrome service to run as `aiuser`. The orchestrator is started from the writable host-backed `/mnt/orchestrator` 9p mount. The general `@RUN` and `@SERVE` paths launch child commands directly from the orchestrator process. Consequently, owner-only permissions on orchestrator files, CLI state, browser data, or a future baseline store do not isolate task code running under that same UID.
+
+Do not attempt to solve this by changing only the systemd `User=` field or by adding a nominal task account while continuing to expose the live workspace or orchestrator-owned paths. The identity boundary must be designed together with snapshot mounts, cgroup ownership, service sockets, and recovery.
+
+### Intended principals
+
+Use distinct principals with narrowly defined responsibilities:
+
+- **Operator / orchestrator principal:** owns the orchestrator service, task metadata, baseline store and HMAC key, trusted workspace selection, approvals, and orchestration credentials. It may retain explicitly controlled administrative capability during the migration; that capability must never be inherited by task processes.
+- **Task execution principal:** a dedicated non-login account (initially a single `goober-task` identity is a possible deployment step; per-task UIDs provide stronger separation where operationally practical). It has no password, SSH access, sudo rights, supplementary groups granting access to operator data, or reusable home-directory credentials. It receives only a private task snapshot and a minimal fixed environment.
+- **Browser principal:** must not share a writable Chrome profile, DevTools endpoint, or browser credential store with untrusted task execution. Browser access should be mediated by an authenticated, task-scoped relay or broker; do not grant the task UID access to the Chrome debugging socket or shared profile.
+- **Deployment / privileged-operation broker:** any future privileged host or remote operation is a separate, narrow authenticated service. It accepts closed structured operations, not arbitrary shell commands. Task processes cannot access its credentials or control socket.
+
+These are logical trust boundaries as well as Unix account names. Separate UIDs alone are insufficient if groups, writable parent directories, inherited file descriptors, environment variables, procfs visibility, or service sockets reconnect the principals.
+
+### Required task launch sequence
+
+1. The trusted orchestrator resolves the task and active repository, obtains a consistent source snapshot under an orchestrator-owned lock/revision strategy, and creates a private per-task workspace. It does not hand the task process the live repository, `/mnt/orchestrator`, `/home/aiuser`, or any parent directory from which those paths can be traversed.
+2. The trusted launcher creates and configures the task cgroup while it still has the authority needed to do so. It then starts the sandbox through the existing fail-closed namespace, Bubblewrap, seccomp, rlimit, and cgroup path, dropping to the task identity before untrusted code runs. The task UID must not be able to write the cgroup parent, move processes between sibling cgroups, or weaken limits.
+3. The sandbox receives only the private snapshot at `/workspace`, a read-only minimal root filesystem, a task-private temporary home, and an allowlisted non-secret environment. It receives no operator home, source mount, credential file, baseline store/key, database, SSH agent, browser profile, host socket, or inherited privileged descriptor.
+4. The task process and every descendant remain in the task cgroup and namespaces. Cancellation, timeout, task completion, orchestrator restart, and shutdown terminate the cgroup and verify it is empty before releasing the workspace.
+5. The trusted orchestrator validates harvested changes and applies them through a separate host-side transaction. The task UID never receives direct write access to the live repository or the baseline store.
+
+### Filesystem and process access requirements
+
+- The task account has no membership in `aiuser`'s groups and cannot traverse or read `/home/aiuser`, `.config`, `.local`, `.ssh`, the Chrome profile, CLI login state, service databases, orchestrator source, or secret directories.
+- The task account cannot read or replace the baseline HMAC key or records, task metadata, approval state, other tasks' snapshots, or broker credentials. Parent directories must deny traversal; file mode bits alone are not enough if a parent or shared group remains accessible.
+- The task account cannot access `/mnt/orchestrator` or the host's writable 9p source mount, including through alternate bind mounts or inherited file descriptors. Only the trusted snapshot copier may read the source tree.
+- The task account has no sudo, setuid helper, writable system path, device access, host namespace handle, Docker/Podman socket, SSH agent, or capability to ptrace or signal the orchestrator and sibling tasks.
+- Review `/proc` exposure and ptrace policy so task code cannot inspect orchestrator environment, file descriptors, or sibling processes. Validate the actual kernel and namespace configuration rather than assuming a UID switch provides this protection.
+- Do not share a writable home directory or credential cache between task and operator principals. A task-private `HOME` must be created with restrictive ownership and removed under bounded cleanup policy.
+
+### Cgroup and systemd ownership
+
+The current orchestrator systemd unit delegates cgroup-v2 CPU, memory, and PID controllers to the service. The migration must preserve the trusted launcher's ability to create and manage task cgroups while preventing the task UID from managing the delegated hierarchy. Create/configure each task cgroup before dropping privileges, or introduce a narrowly scoped cgroup manager with a fixed API. Never expose the delegated cgroup directory or writable controller files to task code. Confirm that the launcher can attach the child before exec, descendants inherit the intended cgroup, limits remain effective, and cleanup can kill and reap the full process tree. A configuration that merely changes the child UID but breaks cgroup attachment is not an acceptable fallback.
+
+### Operator SSH and default-credential migration
+
+The current cloud-init configuration provisions `aiuser` with a literal password, leaves password authentication enabled, and grants passwordless sudo. This is a separate operator-access risk; it must not be copied to the task account or repurposed as a broker credential.
+
+Before changing operator SSH or sudo policy, define and test a recovery path on a disposable VM: unique operator authentication, host identity enrollment and pinned host keys, console or other break-glass access, and a verified rollback if provisioning or network access fails. Remove shared/default password authentication only as part of that tested migration. Keep administrative capability limited to the trusted operator or a separately authenticated broker; the task identity never receives it. Do not make an unvalidated cloud-init change that could lock out the only operator.
+
+### Browser and auxiliary service separation
+
+Chrome currently runs as `aiuser`, uses `/home/aiuser/.chrome-shared`, and exposes its DevTools endpoint on guest loopback. The orchestrator and several user CLIs also run as `aiuser`. A task UID must not be able to inspect or control this browser merely because the endpoint is loopback-only. Before enabling task execution, either move browser state and service ownership behind a separate broker boundary or prove that only the trusted orchestrator can access the debugging interface and profile. Apply the same review to Tailscale operator privileges, the Goober link daemon, CLI configuration, Unix sockets, and any service running under the operator UID.
+
+### Acceptance tests for the identity migration
+
+Run these as the actual task UID inside the provisioned disposable VM, not as unit-test mocks:
+
+- Attempts to read operator home, `/mnt/orchestrator`, CLI state, Chrome data, task database, baseline records/key, SSH material, broker sockets, and another task's snapshot are denied.
+- Attempts to write or replace those paths, traverse protected parent directories, use symlink/hard-link tricks, or access inherited file descriptors are denied.
+- The task cannot sudo, use privileged helpers, ptrace or signal the orchestrator/sibling tasks, inspect their environment or descriptors through `/proc`, or alter cgroup controls.
+- The trusted launcher can still create a private snapshot, attach the child to its cgroup before exec, enforce resource limits, harvest validated output, and reliably kill all descendants.
+- The task cannot reach Chrome's DevTools endpoint/profile or any privileged service socket; only the approved task-scoped relay works.
+- No task credentials or operator secrets appear in the task environment, process arguments, logs, output, or snapshot.
+- Provisioning, service restart, task cancellation, host reboot, and operator recovery all work without sharing task and operator identities.
+
+Do not wire snapshot baselines or change `@RUN`/`@SERVE` to use them until these tests pass and the separate command-sandbox integration gates above are met. The current shared-UID runtime remains an explicit blocker; this section is a migration design, not evidence that the identity boundary exists.
