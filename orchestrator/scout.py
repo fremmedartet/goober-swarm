@@ -18,8 +18,8 @@ Pipeline (7.4), adapted to this codebase's seams:
                 suffixes and zero pricing hints are recorded as hints, never as facts.
   Candidate     If the mode allows, propose a Goober profile: deterministic name, role match,
                 talents and an original-artwork avatar concept, preferred runtime + fallbacks.
-  Approve       suggest mode (default): a human approves via the API. auto mode: candidates that
-                pass strict policy checks may be auto-approved, visibly labelled experimental (7.5).
+  Approve       suggest mode (default): a human approves via the API. auto mode remains approval-gated
+                until trusted pricing/terms evidence and a passing benchmark are available (7.5).
                 discovery mode: proposes nothing.
   Register      Approved OpenCode/OpenRouter candidates join the live roster at the next
                 orchestrator start (agents.load_dynamic_roster). Nothing is executed or installed
@@ -32,6 +32,9 @@ falls back to its safe default. Standard library only, like the rest of the orch
 import asyncio
 import hashlib
 import json
+import os
+import tempfile
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -144,6 +147,7 @@ class GooberScout:
         self.path = Path(path)
         self.clock = clock
         self.fetcher = fetcher          # test seam: catalogue fetcher (url) -> bytes
+        self._run_lock = threading.Lock()  # serialize scheduled/manual scans and registry writes
         self.config = load_config(self.path)
         self.state = self._load_state()
         self.report: dict = {}          # last run report (never contains secrets or prompts)
@@ -161,13 +165,34 @@ class GooberScout:
         return {"last_run_at": 0.0, "next_run_at": 0.0, "audit": []}
 
     def _save_state(self):
+        """Durably replace discovery state; a crash must not leave a truncated JSON file."""
         data = self.config.to_dict()
         data["state"] = self.state
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        encoded = (json.dumps(data, indent=1, allow_nan=False) + "\n").encode("utf-8")
+        fd, temporary = tempfile.mkstemp(prefix=".discovery-", suffix=".tmp",
+                                         dir=str(self.path.parent))
         try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            self.path.write_text(json.dumps(data, indent=1) + "\n")
-        except OSError:
-            pass
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "wb") as stream:
+                fd = -1
+                stream.write(encoded)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, self.path)
+            dir_fd = os.open(self.path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
+        except Exception:
+            if fd >= 0:
+                os.close(fd)
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+            raise
 
     def _audit(self, event: str, detail: dict):
         self.state.setdefault("audit", []).append({"at": self.clock(), "event": event, "detail": detail})
@@ -279,7 +304,16 @@ class GooberScout:
 
     # ---------- the pipeline (7.4) ----------
     def run(self, manual: bool = False, fetcher=None) -> dict:
-        """One bounded scan. Returns a metadata-only report; raises nothing (errors go in the report)."""
+        """Serialize scans so scheduled/manual requests cannot race registry or audit writes."""
+        if not self._run_lock.acquire(blocking=False):
+            return {"skipped": "a discovery scan is already running", "ran_at": self.clock()}
+        try:
+            return self._run_once(manual=manual, fetcher=fetcher)
+        finally:
+            self._run_lock.release()
+
+    def _run_once(self, manual: bool = False, fetcher=None) -> dict:
+        """One bounded scan. Returns a metadata-only report; errors are represented in the report."""
         started = self.clock()
         if not manual and not self.config.enabled:
             self.report = {"skipped": "discovery is disabled", "ran_at": started}
@@ -323,17 +357,17 @@ class GooberScout:
                 continue
             fresh.append(row)
 
-        proposed, auto_approved = [], 0
+        proposed, auto_approved, auto_blocked = [], 0, 0
         budget = 0 if mode == "discovery" else self.config.max_candidates_per_run
         for row in fresh[:budget]:
             profile = self._profile_for(row, taken_names)
             taken_names.add(profile["name"])
             if mode == "auto":
-                # strict checks: explicitly-suffixed free id, bounded context, known source (7.5)
-                profile["status"] = "approved"
-                profile["experimental"] = True      # auto-registered candidates stay visibly labelled
-                profile["decided_at"] = self.clock()
-                auto_approved += 1
+                # Catalogue suffixes and metadata are untrusted hints, not verification.
+                # Until trusted pricing/terms evidence AND a passing benchmark are wired
+                # into this pipeline, auto-add must fail closed and remain approval-gated.
+                profile["auto_approval_blocked"] = "verified_pricing_terms_and_benchmark_required"
+                auto_blocked += 1
             self.registry.add_goober_candidate(profile)
             proposed.append({"id": profile["id"], "model_id": profile["model_id"],
                              "name": profile["name"], "role": profile["role"],
@@ -343,10 +377,12 @@ class GooberScout:
         self.state["next_run_at"] = started + self.interval()
         report.update(scanned=len(scan), fresh_free=len(fresh), skipped_existing=skipped,
                       proposed=len(proposed), auto_approved=auto_approved,
+                      auto_blocked=auto_blocked,
                       candidates=proposed, elapsed_s=round(self.clock() - started, 2),
                       next_run_at=self.state["next_run_at"])
         self._audit("scan", {"manual": bool(manual), "mode": mode, "scanned": len(scan),
-                             "proposed": len(proposed), "auto_approved": auto_approved})
+                             "proposed": len(proposed), "auto_approved": auto_approved,
+                             "auto_blocked": auto_blocked})
         self._save_state()
         self.report = report
         return report
