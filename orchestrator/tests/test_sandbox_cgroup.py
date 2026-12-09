@@ -19,6 +19,46 @@ class TestSandboxCgroup(unittest.TestCase):
             with self.assertRaises(SandboxCgroupError):
                 SandboxCgroup.create(root, memory_limit_bytes=1024)
 
+    def test_enables_available_controllers_before_creating_child(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "cgroup.controllers").write_text("cpu memory pids")
+            (root / "cgroup.subtree_control").write_text("")
+            real_write_text = Path.write_text
+            real_mkdtemp = tempfile.mkdtemp
+
+            def fake_write_text(path, data, *args, **kwargs):
+                if path.name == "cgroup.subtree_control":
+                    data = " ".join(token.lstrip("+") for token in data.split())
+                return real_write_text(path, data, *args, **kwargs)
+
+            def fake_mkdtemp(*, prefix, dir):
+                path = Path(real_mkdtemp(prefix=prefix, dir=dir))
+                for name in ("memory.max", "cpu.max", "pids.max", "cgroup.procs",
+                             "cgroup.kill", "cgroup.events"):
+                    (path / name).write_text("populated 0\\n" if name == "cgroup.events" else "")
+                return str(path)
+
+            with mock.patch.object(Path, "write_text", fake_write_text), mock.patch(
+                "sandbox_cgroup.tempfile.mkdtemp", side_effect=fake_mkdtemp
+            ):
+                cgroup = SandboxCgroup.create(root, memory_limit_bytes=2048)
+            self.assertEqual(
+                set((root / "cgroup.subtree_control").read_text().split()),
+                {"cpu", "memory", "pids"},
+            )
+            removed = []
+
+            def fake_rmdir(path):
+                for child in path.iterdir():
+                    child.unlink()
+                os.rmdir(path)
+                removed.append(path)
+
+            with mock.patch.object(Path, "rmdir", fake_rmdir):
+                cgroup.cleanup()
+            self.assertEqual(len(removed), 1)
+
     def test_applies_limits_attaches_and_cleans_up_process_tree(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
