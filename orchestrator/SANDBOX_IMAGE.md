@@ -163,3 +163,10 @@ image or service configuration.
 This check is evidence for these specific runtime paths, not a general sandbox
 escape assessment. It does not validate network egress, AppArmor policy, hostile
 workloads beyond the listed probes, or production readiness by itself.
+
+
+### Goober Scout safety gates
+
+Goober Scout imports public catalogue entries as untrusted candidates. A model-name suffix such as `:free`, catalogue pricing hints, and a successful reachability probe are not proof of provider terms, recurring pricing, or model quality. Consequently, `auto` mode currently remains approval-gated: it records why auto-approval was blocked and leaves candidates proposed until trusted pricing/terms verification and a passing benchmark are connected. This is intentional fail-closed behaviour; it does not claim that automatic registration is production-ready.
+
+Discovery scans are serialized across manual and scheduled triggers. State is written using a same-directory temporary file, fsync, atomic replacement, and directory fsync so interruption cannot leave a partially truncated configuration/state document. A persistence error is surfaced rather than silently reported as a successful save.
