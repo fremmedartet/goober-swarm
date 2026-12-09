@@ -458,6 +458,8 @@ class Registry:
         rows = source.fetch_models(fetcher=fetcher, limit=max(1, min(int(limit), 30)))
         discovered = []
         for row in rows:
+            if len(discovered) >= max(1, min(int(limit), 30)):
+                break
             if not isinstance(row, dict):
                 continue
             upstream_id = row.get("upstream_id")
