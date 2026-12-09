@@ -183,8 +183,8 @@ class TestRestrictedExecutor(unittest.TestCase):
             def first_run():
                 outcomes.append(runner.run(["/bin/python", "-c", "pass"], work1))
 
-            with mock.patch.object(R.shutil, "which", return_value="/usr/bin/bwrap"), \\
-                 mock.patch.object(R.subprocess, "Popen", return_value=BlockingProcess()):
+            with (mock.patch.object(R.shutil, "which", return_value="/usr/bin/bwrap"),
+                  mock.patch.object(R.subprocess, "Popen", return_value=BlockingProcess())):
                 thread = threading.Thread(target=first_run)
                 thread.start()
                 self.assertTrue(entered.wait(2), "first sandbox did not start")
