@@ -209,6 +209,15 @@ class GooberScout:
 
     # ---------- config updates ----------
     def update_config(self, changes: dict) -> dict:
+        """Validate and apply a partial config update; do not race an active scan."""
+        if not self._run_lock.acquire(blocking=False):
+            raise RuntimeError("cannot update discovery settings while a scan is running")
+        try:
+            return self._update_config_locked(changes)
+        finally:
+            self._run_lock.release()
+
+    def _update_config_locked(self, changes: dict) -> dict:
         """Validate and apply a partial config update; invalid values are rejected, not guessed."""
         allowed = {"enabled", "schedule", "mode", "max_models_per_scan",
                    "max_candidates_per_run", "max_runtime_seconds"}
@@ -395,14 +404,20 @@ class GooberScout:
         return rows
 
     def _decide(self, cid: str, status: str) -> dict:
-        g = self.registry.goobers.get(cid)
-        if not g:
-            raise KeyError(cid)
-        g["status"] = status
-        g["decided_at"] = self.clock()
-        self._audit(status, {"candidate": cid, "model": g.get("model_id", "")})
-        self.registry.save()
-        return g
+        if not self._run_lock.acquire(blocking=False):
+            raise RuntimeError("cannot decide a candidate while a discovery scan is running")
+        try:
+            g = self.registry.goobers.get(cid)
+            if not g:
+                raise KeyError(cid)
+            g["status"] = status
+            g["decided_at"] = self.clock()
+            self._audit(status, {"candidate": cid, "model": g.get("model_id", "")})
+            self.registry.save()
+            self._save_state()
+            return g
+        finally:
+            self._run_lock.release()
 
     def approve(self, cid: str) -> dict:
         return self._decide(cid, "approved")
