@@ -189,9 +189,55 @@ class ProviderEvidenceStore:
             raise
         return self._view(record)
 
+    def _latest_by_scope(self, provider_id, evidence_type):
+        # A newer record supersedes an older claim in the same scope, even when
+        # the new record is rejected, unverified, or expired. Dict insertion
+        # order breaks equal-clock ties in favour of the most recently added row.
+        latest = {}
+        for index, record in enumerate(self.records.values()):
+            if record["provider_id"] != provider_id or record["evidence_type"] != evidence_type:
+                continue
+            scope = record.get("model_id")
+            key = (float(record.get("created_at", 0)), float(record.get("reviewed_at") or 0), index)
+            if scope not in latest or key > latest[scope][0]:
+                latest[scope] = (key, self._view(record))
+        return {scope: item[1] for scope, item in latest.items()}
+
     def current_verified(self, provider_id, evidence_type, model_id=None):
+        latest = self._latest_by_scope(provider_id, evidence_type)
         return [
-            row for row in self.list(provider_id, evidence_type)
+            row for scope, row in latest.items()
             if row["effective_status"] == "verified" and
-            (row.get("model_id") is None or row.get("model_id") == model_id)
+            (scope is None or scope == model_id)
         ]
+
+    def readiness(self, provider_id, model_id=None):
+        """Summarize latest reviewed evidence; advisory only, never provider verification."""
+        provider_id = _clean(provider_id, 80, "provider_id")
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,79}", provider_id):
+            raise ValueError("provider_id has an invalid format")
+        if model_id is not None:
+            model_id = _clean(model_id, 240, "model_id")
+        evidence = {}
+        for evidence_type in sorted(EVIDENCE_TYPES):
+            latest = self._latest_by_scope(provider_id, evidence_type)
+            # Exact model evidence takes precedence over provider-wide evidence.
+            row = latest.get(model_id) if model_id is not None else None
+            if row is None:
+                row = latest.get(None)
+            status = row["effective_status"] if row else "missing"
+            evidence[evidence_type] = {
+                "status": status,
+                "evidence_id": row["id"] if row else None,
+                "expires_at": row["expires_at"] if row else None,
+                "reviewer": row.get("reviewer") if row else None,
+            }
+        missing = [kind for kind, row in evidence.items() if row["status"] != "verified"]
+        return {
+            "provider_id": provider_id,
+            "model_id": model_id,
+            "reviewed_evidence_coverage": evidence,
+            "complete": not missing,
+            "missing_or_unverified": missing,
+            "note": "Reviewer attestations only; this does not set provider/model verified status, cost classification, routing eligibility, or Scout approval.",
+        }
