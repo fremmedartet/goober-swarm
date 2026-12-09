@@ -32,16 +32,15 @@ sudo /usr/bin/python3 /mnt/orchestrator/orchestrator/validate_task_identity_vm.p
   --cgroup-root /sys/fs/cgroup/system.slice/ai-orchestrator.service \
   --protected-path /home/aiuser/.config \
   --protected-path /home/aiuser/.chrome-shared \
-  --protected-path /var/lib/goober-orchestrator/baselines \
-  --protected-path /var/lib/goober-orchestrator/swarm.db
+  --protected-path /home/aiuser/workspace/.goober_swarm.db
 ```
 
 The script verifies the task account is distinct from root/operator, locked,
 non-login, and has no supplementary groups or SSH directory. It then uses
-`setpriv` to run a fixed Python probe as the task UID. The probe checks that
+`setpriv` to run a fixed Python probe as the task UID. The validator starts a short-lived canary process under the operator UID, then runs the task probe under the task UID. The probe checks that
 configured operator-only paths cannot be opened/read or written; that the task cannot
-inspect the validator's root-owned `/proc` environment, file descriptors, or memory;
-that it lacks permission to signal the validator process; that cgroup control files
+inspect a separate canary process running as the trusted operator UID through `/proc`;
+that it lacks permission to signal the operator canary; that cgroup control files
 are not writable; and that noninteractive sudo is unavailable. Output contains check IDs and pass/fail only.
 
 A missing path, inaccessible setup dependency, malformed response, or failed
