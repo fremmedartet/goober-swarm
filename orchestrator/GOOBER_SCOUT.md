@@ -42,4 +42,4 @@ The audit tail and scan state are stored in the same JSON file. Registry candida
 - The capability probe checks only basic chat-completions reachability. It does not verify pricing, terms, tool use, streaming, or model quality.
 - The ten benchmark definitions and adjudication recorder exist, but no end-to-end model benchmark runner is connected.
 - Automatic candidate registration and the isolated experimental mode remain disabled pending those evidence and sandbox gates.
-- The browser Goober-dex does not yet expose a complete Scout review/configuration experience.
+- The Goober-dex now includes a Scout tab for settings, manual scans, candidate review, and audit history. Provider-neutral ingestion, official pricing/terms verification, and benchmark integration remain outstanding.
