@@ -69,14 +69,14 @@ def snapshot_repository(source_root, destination_parent, *, limits=None):
         raise SnapshotError("destination parent must be a real directory")
 
     root_fd = os.open(source, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    target = Path(tempfile.mkdtemp(prefix="goober-snapshot-", dir=str(parent)))
-    os.chmod(target, 0o700)
+    target = None
     target_fd = None
     counters = {"files": 0, "bytes": 0}
     entries = []
-    root_stat = os.fstat(root_fd)
     try:
+        target = Path(tempfile.mkdtemp(prefix="goober-snapshot-", dir=str(parent)))
         target_fd = os.open(target, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        root_stat = os.fstat(root_fd)
         _copy_directory(root_fd, target_fd, root_stat.st_dev, "", 0, cfg, counters, entries)
         if not _same_object(root_stat, os.fstat(root_fd)):
             raise SnapshotError("source root changed during snapshot")
@@ -88,7 +88,8 @@ def snapshot_repository(source_root, destination_parent, *, limits=None):
             "entries": sorted(entries, key=lambda item: item["path"]),
         }
     except Exception:
-        shutil.rmtree(target, ignore_errors=True)
+        if target is not None:
+            shutil.rmtree(target, ignore_errors=True)
         raise
     finally:
         if target_fd is not None:
