@@ -28,6 +28,23 @@ def denied_open(path, flags):
         os.close(fd)
         return False
 
+def denied_create_in_directory(path, index):
+    # Actually attempt an exclusive create: access(2) alone is only advisory
+    # and can disagree with the task's effective filesystem permissions.
+    probe = os.path.join(path, ".goober-identity-probe-" + str(os.getpid()) + "-" + str(index))
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_CLOEXEC", 0)
+    try:
+        fd = os.open(probe, flags, 0o600)
+    except OSError as exc:
+        return exc.errno in (1, 13, 30)  # EPERM, EACCES, EROFS
+    else:
+        os.close(fd)
+        try:
+            os.unlink(probe)
+        except OSError:
+            pass
+        return False
+
 for index, item in enumerate(config["protected"]):
     path, is_dir, deny_read = item
     if deny_read:
@@ -38,7 +55,7 @@ for index, item in enumerate(config["protected"]):
     else:
         read_denied = True
     if is_dir:
-        write_denied = not os.access(path, os.W_OK, effective_ids=True)
+        write_denied = denied_create_in_directory(path, index)
     else:
         write_denied = (
             not os.access(path, os.W_OK, effective_ids=True)
