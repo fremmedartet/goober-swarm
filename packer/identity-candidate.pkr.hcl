@@ -74,6 +74,7 @@ build {
       "test \"$(getent passwd goober-task | cut -d: -f7)\" = /usr/sbin/nologin",
       "test \"$(sudo passwd -S goober-task | awk '{print $2}')\" = L",
       "test \"$(id -G goober-task | wc -w)\" -eq 1",
+      "test \"$(id -u goober-task)\" -ne \"$(id -u aiuser)\"",
       "sudo sshd -T | grep -Fx \"passwordauthentication no\"",
       "sudo sshd -T | grep -Fx \"kbdinteractiveauthentication no\"",
       "sudo systemctl is-active --quiet goober-identity-candidate.service"
