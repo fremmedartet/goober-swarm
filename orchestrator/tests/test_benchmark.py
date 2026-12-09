@@ -103,6 +103,28 @@ class TestBenchmarkRunner(unittest.TestCase):
             with self.assertRaises(ValueError):
                 B.BenchmarkRunner(path).record_run("provider/model", [result()])
 
+    def test_history_rejects_symlink_targets(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "benchmarks.json"
+            target = Path(td) / "target.json"
+            target.write_text(json.dumps({"version": B.BENCHMARK_VERSION, "runs": []}))
+            path.symlink_to(target)
+            with self.assertRaises(ValueError):
+                B.BenchmarkRunner(path).summary()
+            self.assertEqual(json.loads(target.read_text())["runs"], [])
+
+    def test_adjudicated_run_requires_exact_case_measurement_match(self):
+        with tempfile.TemporaryDirectory() as td:
+            runner = B.BenchmarkRunner(Path(td) / "benchmarks.json")
+            adjudication = {
+                "case_id": "repo-exploration", "task_success": True,
+                "correctness": True, "tests_passed": True, "tool_success": True,
+                "evidence_codes": ["reference_match"],
+            }
+            with self.assertRaises(ValueError):
+                B.record_adjudicated_run(runner, "provider/model", [adjudication], [])
+            self.assertFalse(runner.path.exists())
+
 
 if __name__ == "__main__":
     unittest.main()
