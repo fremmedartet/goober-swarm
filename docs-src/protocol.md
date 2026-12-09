@@ -54,8 +54,7 @@ for next; `@READ:path:200-400` returns just those lines.
   ignored). Messages meant for the lead follow it when the lead changes.
 - Changing how a Goober's CLI is run? `@RUN` the exact command with a trivial prompt before proposing it: a flag
   that appears in `--help` can still reject the value you give it.
-- `@RUN` and `@SERVE` follow your [run permissions](concepts.html#running). Commands run in the repo inside the VM,
-  with secrets stripped from the environment. Servers stop when the task ends.
+- `@RUN` and `@SERVE` follow your [run permissions](concepts.html#running), but these permissions are authorization prompts, not a sandbox. Both currently launch shell commands directly as `aiuser` in the VM; the general command path is not connected to `RestrictedExecutor`/Bubblewrap. Environment-variable filtering does not stop a command from reading files that `aiuser` can access, including credential stores, CLI login state, browser data, and the mounted orchestrator source. Treat commands and repository scripts as fully trusted code; do not run untrusted repositories or commands here. `@SERVE` processes are stopped when the task ends, but that lifecycle does not provide filesystem or privilege isolation.
 - `@SHOT` screenshots a repo file or `http://localhost:PORT` ([seeing the work](concepts.html#seeing)); `@FETCH`
   renders a web page in the same browser and returns it as markdown, marked as untrusted data. The initial URL is
   checked, but redirects and subresource requests are not independently checked, and DNS may change before Chrome
