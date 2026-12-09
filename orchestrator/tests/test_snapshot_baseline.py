@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from repo_snapshot import SnapshotError
 from snapshot_baseline import SnapshotBaselineError, SnapshotBaselineStore
 
 
@@ -82,7 +83,7 @@ class SnapshotBaselineStoreTests(unittest.TestCase):
                 with self.subTest(workspace_id=bad_workspace):
                     with self.assertRaises(ValueError):
                         store.create(bad_workspace, [])
-            with self.assertRaises(ValueError):
+            with self.assertRaises((ValueError, SnapshotError)):
                 store.create("repo", [item("../escape", b"x")])
 
     def test_rejects_non_private_store_directory(self):
