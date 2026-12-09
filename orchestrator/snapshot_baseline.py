@@ -312,12 +312,16 @@ class SnapshotBaselineStore:
         os.fsync(self._root_fd)
         return dict(payload)
 
-    def load_task_binding(self, task_run_id, task_id):
-        """Load a run binding by the current run ID held in trusted task state."""
+    def load_task_binding(self, task_run_id, task_id, *, expected_task_run_id):
+        """Load only the run binding named by the current trusted task record."""
         if self._root_fd is None:
             raise SnapshotBaselineError("baseline store is closed")
         if not isinstance(task_run_id, str) or not _ID.fullmatch(task_run_id):
             raise ValueError("invalid task_run_id")
+        if not isinstance(expected_task_run_id, str) or not _ID.fullmatch(expected_task_run_id):
+            raise ValueError("expected_task_run_id must come from trusted task state")
+        if task_run_id != expected_task_run_id:
+            raise SnapshotBaselineError("task run is stale or does not match current trusted task state")
         task_id = self._validate_task_id(task_id)
         raw = self._read_file("task-run-" + task_run_id + ".json",
                               _MAX_RECORD_BYTES, "task binding")
