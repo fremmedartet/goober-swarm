@@ -1,6 +1,5 @@
 """Deployment tests for aggregate systemd resource ceilings."""
 from pathlib import Path
-import re
 import unittest
 
 
@@ -14,9 +13,10 @@ class TestOrchestratorServiceLimits(unittest.TestCase):
         heredoc_start = provision.index("\n", unit_start) + 1
         heredoc_end = provision.index("\nINNER_EOF", heredoc_start)
         unit = provision[heredoc_start:heredoc_end]
-        service = re.search(r"(?ms)^\\[Service\\]\\n(.*?)(?=^\\[)", unit)
-        self.assertIsNotNone(service, "ai-orchestrator.service must contain a [Service] section")
-        directives = set(service.group(1).splitlines())
+        lines = unit.splitlines()
+        service_start = lines.index("[Service]") + 1
+        install_start = lines.index("[Install]")
+        directives = set(lines[service_start:install_start])
         self.assertIn("MemoryHigh=5G", directives)
         self.assertIn("MemoryMax=6G", directives)
         self.assertIn("TasksMax=512", directives)
