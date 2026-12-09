@@ -276,7 +276,10 @@ def _open_workspace_parent(root_fd, root_stat, path):
             try:
                 before = os.stat(component, dir_fd=current_fd, follow_symlinks=False)
             except FileNotFoundError:
-                return None, parts[-1], opened_dirs
+                for parent_fd, _, _ in opened_dirs:
+                    os.close(parent_fd)
+                os.close(current_fd)
+                return None, parts[-1], []
             except OSError as exc:
                 raise SnapshotError("unable to inspect workspace parent") from exc
             if (not stat.S_ISDIR(before.st_mode) or before.st_dev != root_stat.st_dev):
