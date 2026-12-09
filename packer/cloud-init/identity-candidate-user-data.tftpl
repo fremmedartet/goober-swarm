@@ -1,0 +1,43 @@
+#cloud-config
+hostname: goober-identity-candidate
+users:
+  - default
+  - name: aiuser
+    groups: [adm, sudo]
+    sudo: ["ALL=(ALL) NOPASSWD:ALL"]
+    shell: /bin/bash
+    lock_passwd: true
+    ssh_authorized_keys:
+      - ${operator_ssh_public_key}
+ssh_pwauth: false
+disable_root: true
+packages:
+  - python3
+  - sudo
+  - util-linux
+write_files:
+  - path: /etc/systemd/system/goober-identity-candidate.service
+    owner: root:root
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=Disposable delegated cgroup for Goober identity validation
+      After=local-fs.target
+
+      [Service]
+      Type=simple
+      User=aiuser
+      Group=aiuser
+      Delegate=cpu memory pids
+      ExecStart=/usr/bin/sleep infinity
+      Restart=no
+
+      [Install]
+      WantedBy=multi-user.target
+runcmd:
+  - [bash, -lc, "useradd --system --user-group --create-home --home-dir /var/lib/goober-task --shell /usr/sbin/nologin goober-task"]
+  - [passwd, -l, goober-task]
+  - [install, -d, -o, root, -g, root, -m, "0700", /mnt/orchestrator]
+  - [chmod, "0700", /home/aiuser]
+  - [systemctl, daemon-reload]
+  - [systemctl, enable, --now, goober-identity-candidate.service]
