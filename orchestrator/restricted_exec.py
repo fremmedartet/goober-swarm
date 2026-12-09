@@ -118,6 +118,8 @@ class RestrictedExecutor:
             "--", *argv,
         ]
 
+        if os.name != "posix":
+            raise SandboxUnavailable("Per-sandbox cgroup attachment requires a POSIX host")
         cgroup_root = os.environ.get("GOOBER_SANDBOX_CGROUP_ROOT")
         if not cgroup_root:
             raise SandboxUnavailable("A delegated cgroup-v2 root is required for sandbox execution")
