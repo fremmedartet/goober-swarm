@@ -149,6 +149,35 @@
   .bar { display:flex; gap:5px; padding:4px; border-top:1px solid #30363d; background:#1c2128; align-items:center; }
   .bar a { color:#58a6ff; font-size:10px; max-width:40%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .A-READY { color:#3fb950; } .A-NEEDS_AUTH { color:#f85149; } .A-UNKNOWN { color:#8b949e; }
+
+  #pane-scout .scoutwrap { max-width:1180px; margin:0 auto; padding:14px; display:flex; flex-direction:column; gap:12px; }
+  .scouthero,.scoutpanel { background:#161b22; border:1px solid #30363d; border-radius:10px; padding:14px 16px; }
+  .scouthero { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+  .scouthero .meta,.scoutfoot { color:#8b949e; font-size:11.5px; }
+  .scoutnotice { padding:8px 12px; border:1px solid #30363d; border-radius:7px; color:#c9d1d9; background:#161b22; }
+  .scoutnotice.err { border-color:#f85149; color:#ff7b72; } .scoutnotice.ok { border-color:#238636; color:#3fb950; }
+  .scoutstats { display:grid; grid-template-columns:repeat(auto-fit,minmax(120px,1fr)); gap:8px; }
+  .scoutstat { background:#161b22; border:1px solid #30363d; border-radius:8px; padding:10px; }
+  .scoutstat b { display:block; font-size:20px; } .scoutstat span { color:#8b949e; font-size:11px; }
+  .scoutpanel h3 { margin:0 0 10px; font-size:13px; }
+  .scoutsettings { display:grid; grid-template-columns:repeat(auto-fit,minmax(155px,1fr)); gap:10px; align-items:end; }
+  .scoutsettings label { display:flex; flex-direction:column; gap:5px; color:#8b949e; font-size:11px; }
+  .scoutsettings label input,.scoutsettings label select { width:100%; }
+  .scoutsettings .scoutcheck { flex-direction:row; align-items:center; color:#e6edf3; }
+  .scoutactions,.scoutheading { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-top:12px; }
+  .scoutheading h3 { margin:0 auto 0 0; }
+  .scoutcandidate { border-top:1px solid #30363d; padding:12px 2px; display:grid; grid-template-columns:minmax(0,1fr) auto; gap:10px; }
+  .scoutcandidate:first-child { border-top:0; }
+  .scoutcandidate .model { font-size:12px; color:#58a6ff; overflow-wrap:anywhere; }
+  .scoutcandidate .detail { color:#8b949e; font-size:11px; margin-top:4px; line-height:1.55; }
+  .scoutcandidate .actions { display:flex; gap:5px; align-items:flex-start; flex-wrap:wrap; }
+  .scoutcandidate .state { display:inline-block; padding:2px 7px; border-radius:10px; background:#21262d; font-size:10px; color:#c9d1d9; }
+  .scoutpre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:260px; overflow:auto; background:#0d1117; padding:10px; border-radius:7px; font-size:11px; color:#c9d1d9; }
+  .scoutaudit { display:flex; flex-direction:column; gap:5px; max-height:240px; overflow:auto; }
+  .scoutaudit div { padding:6px 8px; background:#0d1117; border-radius:5px; color:#8b949e; font-size:11px; }
+  .scoutfoot { line-height:1.6; padding:0 3px; }
+  @media(max-width:650px) { .scoutcandidate { grid-template-columns:1fr; } .scouthero { align-items:flex-start; } }
+
   nav.tabs { display:flex; gap:2px; padding:0 14px; overflow-x:auto; background:#161b22; border-bottom:1px solid #30363d; }
   nav.tabs button { background:none; border:none; border-bottom:2px solid transparent; border-radius:0; color:#8b949e; padding:8px 14px; }
   nav.tabs button.on { color:#e6edf3; border-bottom-color:#f78166; }
@@ -329,6 +358,7 @@
   <button id="tab-tasks" onclick="showTab('tasks')">📋 Tasks<span class="cnt" id="runc" style="display:none"></span></button>
   <button id="tab-chat" onclick="showTab('chat')">💬 Chat</button>
   <button id="tab-terms" onclick="showTab('terms')">📟 Goobers <span class="cnt" id="readytab"></span></button>
+  <button id="tab-scout" onclick="showTab('scout')">🧭 Scout</button>
   <button id="tab-verse" onclick="showTab('verse')">🌌 Gooberverse <span class="cnt" id="versetab" style="display:none"></span></button>
 </nav>
 
@@ -472,6 +502,35 @@
   </div>
   <div class="terms" id="terms"></div>
 </div>
+</div>
+<div class="pane" id="pane-scout">
+  <div class="scoutwrap">
+    <div class="scouthero"><div style="font-size:34px">🧭</div>
+      <div style="flex:1;min-width:220px"><h2 style="margin:0 0 4px">Goober Scout</h2>
+        <div class="meta">Discover candidate models, review evidence hints, and explicitly approve or reject additions. Catalogue metadata is unverified.</div></div>
+      <button class="sec" onclick="refreshScout()">↻ Refresh</button><button onclick="runScout()" id="scoutRun">🔎 Scan catalogue now</button>
+    </div>
+    <div id="scoutNotice" class="scoutnotice" role="status">Loading Scout status…</div>
+    <div class="scoutstats" id="scoutStats"></div>
+    <section class="scoutpanel"><h3>Discovery settings</h3>
+      <div class="scoutsettings">
+        <label class="scoutcheck"><input type="checkbox" id="scoutEnabled"> Enable scheduled scans</label>
+        <label>Schedule<select id="scoutSchedule"><option value="hourly">Hourly</option><option value="daily">Daily</option><option value="weekly">Weekly</option></select></label>
+        <label>Mode<select id="scoutMode"><option value="discovery">Discovery only</option><option value="suggest">Suggest candidates</option><option value="auto">Auto (approval-gated)</option></select></label>
+        <label>Models per scan<input id="scoutModels" type="number" min="1" max="30"></label>
+        <label>New candidates per run<input id="scoutCandidates" type="number" min="1" max="30"></label>
+        <label>Runtime limit (seconds)<input id="scoutRuntime" type="number" min="10" max="3600"></label>
+      </div>
+      <div class="scoutactions"><button onclick="saveScoutConfig()">Save settings</button><span class="meta">Scheduled discovery is disabled by default. Manual scans remain available.</span></div>
+    </section>
+    <section class="scoutpanel"><div class="scoutheading"><h3>Candidate review</h3>
+      <select id="scoutFilter" onchange="loadScoutCandidates()"><option value="">All candidates</option><option value="proposed">Proposed</option><option value="approved">Approved</option><option value="rejected">Rejected</option></select></div>
+      <div id="scoutCandidateList" class="scoutcandidateList">Loading candidates…</div>
+    </section>
+    <section class="scoutpanel"><h3>Last scan report</h3><pre id="scoutReport" class="scoutpre">No scan report yet.</pre></section>
+    <section class="scoutpanel"><h3>Recent audit events</h3><div id="scoutAudit" class="scoutaudit">No audit events.</div></section>
+    <div class="scoutfoot">Approval adds a supported candidate to the dynamic roster on the next orchestrator start. It does not install software or verify provider pricing, terms, or model quality.</div>
+  </div>
 </div>
 <div id="gitdlg" class="dlg" onclick="if(event.target===this)this.classList.remove('open')"><div class="box">
   <div style="display:flex;justify-content:space-between;align-items:center"><b>🐙 GitHub &amp; repos <a class="q" data-doc="webapp.html#git"></a></b>
@@ -1125,12 +1184,109 @@ function avatar(n) {
 }
 const who = (n, big) => `<img class="av${big ? ' big' : ''}" src="${avatar(n)}" alt=""><b style="color:${colorOf(n)}">${esc(n)}</b>`;
 
+
+let scoutStatusCache = null, scoutCandidateCache = [];
+function scoutNotice(message, kind='') {
+  const el = $('scoutNotice'); el.textContent = message; el.className = 'scoutnotice' + (kind ? ' ' + kind : '');
+}
+function scoutTime(ts) {
+  if (!ts) return '—';
+  const d = new Date(Number(ts) * 1000);
+  return Number.isNaN(d.getTime()) ? '—' : d.toLocaleString();
+}
+async function refreshScout() {
+  try {
+    const r = await fetch('/api/discovery/scout');
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'Could not load Scout status');
+    scoutStatusCache = d;
+    const c = d.config || {}, lim = c.limits || {};
+    $('scoutEnabled').checked = !!c.enabled;
+    $('scoutSchedule').value = c.schedule || 'weekly';
+    $('scoutMode').value = c.mode || 'suggest';
+    $('scoutModels').value = lim.max_models_per_scan ?? 30;
+    $('scoutCandidates').value = lim.max_candidates_per_run ?? 10;
+    $('scoutRuntime').value = lim.max_runtime_seconds ?? 60;
+    const counts = d.candidate_counts || {};
+    const stats = [['Scheduled scans', d.enabled ? 'Enabled' : 'Disabled'], ['Proposed', counts.proposed || 0],
+      ['Approved', counts.approved || 0], ['Rejected', counts.rejected || 0],
+      ['Last scan', scoutTime(d.last_run_at)], ['Next scheduled', d.enabled ? scoutTime(d.next_run_at) : 'Not scheduled']];
+    $('scoutStats').innerHTML = stats.map(x => '<div class="scoutstat"><b>'+esc(x[1])+'</b><span>'+esc(x[0])+'</span></div>').join('');
+    $('scoutReport').textContent = d.last_report ? JSON.stringify(d.last_report, null, 2) : 'No scan report yet.';
+    $('scoutAudit').innerHTML = (d.audit || []).slice().reverse().map(x =>
+      '<div><b>'+esc(x.event || x.action || 'event')+'</b> · '+esc(scoutTime(x.at || x.ts))+' · '+esc(JSON.stringify(x.details || x.data || {}))+'</div>'
+    ).join('') || 'No audit events.';
+    scoutNotice(d.enabled ? (d.due ? 'Scheduled scan is due.' : 'Scheduled discovery is enabled.') :
+      'Scheduled discovery is disabled. You can still run a manual scan.', 'ok');
+    await loadScoutCandidates();
+  } catch (e) { scoutNotice(e.message || 'Scout request failed', 'err'); }
+}
+async function loadScoutCandidates() {
+  const filter = $('scoutFilter').value;
+  try {
+    const r = await fetch('/api/discovery/scout/candidates' + (filter ? '?status=' + encodeURIComponent(filter) : ''));
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'Could not load candidates');
+    scoutCandidateCache = d.candidates || [];
+    renderScoutCandidates();
+  } catch (e) { $('scoutCandidateList').textContent = e.message || 'Could not load candidates'; }
+}
+function renderScoutCandidates() {
+  const rows = scoutCandidateCache;
+  $('scoutCandidateList').innerHTML = rows.length ? rows.map(g => {
+    const ev = g.evidence || {}, price = ev.pricing_hint || {};
+    const modalities = Array.isArray(ev.input_modalities_hint) ? ev.input_modalities_hint.join(', ') : '';
+    const canDecide = g.status === 'proposed';
+    return '<article class="scoutcandidate"><div><div><b>'+esc(g.name)+'</b> <span class="state">'+esc(g.status)+'</span></div>'+
+      '<div class="model">'+esc(g.model_id)+'</div><div class="detail">Role: '+esc(g.role)+' · Runtime: '+esc(g.runtime_id)+
+      ' · Context hint: '+esc(g.context || 'unknown')+'<br>Source: '+esc(g.source || 'unknown')+' · Created: '+esc(scoutTime(g.created_at))+
+      '<br>Catalogue pricing hint (unverified): '+esc(JSON.stringify(price))+' · Input modality hint: '+esc(modalities || 'not supplied')+
+      (g.auto_approval_blocked ? '<br>Auto-approval blocked: '+esc(g.auto_approval_blocked) : '')+
+      (g.blocked ? '<br>Runtime limitation: '+esc(g.blocked) : '')+'</div></div><div class="actions">'+
+      (canDecide ? '<button class="mini" onclick="decideScout(\''+escA(g.id)+'\',\'approve\')">Approve</button>'+
+       '<button class="mini bad" onclick="decideScout(\''+escA(g.id)+'\',\'reject\')">Reject</button>' : '')+
+      '</div></article>';
+  }).join('') : '<div class="meta" style="padding:12px 2px">No candidates match this filter.</div>';
+}
+async function saveScoutConfig() {
+  const body = {enabled:$('scoutEnabled').checked, schedule:$('scoutSchedule').value, mode:$('scoutMode').value,
+    max_models_per_scan:Number($('scoutModels').value), max_candidates_per_run:Number($('scoutCandidates').value),
+    max_runtime_seconds:Number($('scoutRuntime').value)};
+  if (!Number.isInteger(body.max_models_per_scan) || body.max_models_per_scan < 1 || body.max_models_per_scan > 30 ||
+      !Number.isInteger(body.max_candidates_per_run) || body.max_candidates_per_run < 1 || body.max_candidates_per_run > 30 ||
+      !Number.isInteger(body.max_runtime_seconds) || body.max_runtime_seconds < 10 || body.max_runtime_seconds > 3600) {
+    scoutNotice('Limits must be integers: models/candidates 1–30, runtime 10–3600 seconds.', 'err'); return;
+  }
+  const d = await api('/api/discovery/scout/config', body, 'Scout settings saved');
+  if (d) await refreshScout();
+}
+async function runScout() {
+  const btn = $('scoutRun'); btn.disabled = true; btn.textContent = 'Scanning…';
+  scoutNotice('Fetching the public model catalogue. No prompts or credentials are sent to providers.');
+  try {
+    const r = await fetch('/api/discovery/scout/run', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'});
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'Scan failed');
+    scoutNotice(d.skipped || ('Scan complete: '+(d.scanned || 0)+' catalogue rows, '+(d.proposed || 0)+' proposed, '+(d.skipped_existing || 0)+' skipped.'), d.skipped ? 'err' : 'ok');
+    await refreshScout();
+  } catch (e) { scoutNotice(e.message || 'Scan failed', 'err'); }
+  finally { btn.disabled = false; btn.textContent = '🔎 Scan catalogue now'; }
+}
+async function decideScout(id, decision) {
+  const verb = decision === 'approve' ? 'approve' : 'reject';
+  if (!await ask({title: decision === 'approve' ? 'Approve candidate?' : 'Reject candidate?',
+      text: decision === 'approve' ? 'This candidate joins the dynamic roster after the next orchestrator restart. Approval does not verify pricing, terms, or quality.' : 'This candidate will be marked rejected.', ok: verb[0].toUpperCase()+verb.slice(1)})) return;
+  const d = await api('/api/discovery/scout/candidates/' + encodeURIComponent(id) + '/' + verb, {}, 'Candidate '+verb+'d');
+  if (d) await refreshScout();
+}
+
 // ---------- tabs ----------
 function showTab(t) {
-  ['tasks', 'chat', 'terms', 'verse'].forEach(x => { $(`pane-${x}`).classList.toggle('on', x === t); $(`tab-${x}`).classList.toggle('on', x === t); });
+  ['tasks', 'chat', 'terms', 'scout', 'verse'].forEach(x => { $(`pane-${x}`).classList.toggle('on', x === t); $(`tab-${x}`).classList.toggle('on', x === t); });
   history.replaceState(null, '', t === 'chat' && selTask ? '#task=' + selTask : '#' + t);
   if (t === 'terms') setTimeout(() => Object.keys(terms).forEach(sendSize), 50);  // xterm can't measure while hidden
   else if (t === 'chat') { feedKey = ''; if (last) render(last); $('chatin').focus(); }
+  else if (t === 'scout') refreshScout();
 }
 
 // ---------- chat & tasks ----------
