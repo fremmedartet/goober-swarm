@@ -38,7 +38,9 @@ The candidate build must satisfy all of the following:
   UID. Do not grant it access to operator home, service state, or host mounts.
 - Build the image without launching the production `vm.sh` workflow. Do not
   attach the production persistent overlay, mount the live source tree with 9p,
-  forward UI/MCP/SSH ports, or reuse production browser/CLI state.
+  add persistent UI/MCP/SSH host forwards, or reuse production browser/CLI
+  state. Packer itself uses a temporary builder-managed SSH communicator forward
+  during image creation; it is not retained as a VM launcher configuration.
 - Keep the candidate's disk, cloud-init seed, temporary credentials, and logs
   in a dedicated disposable directory with restrictive permissions. Destroy
   temporary credentials after the recovery test and retain only non-secret
