@@ -125,3 +125,41 @@ history stores only the four outcome booleans and numeric measurements. The brid
 does not run an evaluator, verify evidence, call a provider, execute a model, or
 promote a model. Its caller must be a trusted external evaluator/measurement source;
 recorded results remain human/adjudicator-supplied metrics, not automatic quality claims.
+
+
+## Provisioned VM runtime and seccomp validation
+
+After installing the trusted image and configuring the service's delegated cgroup-v2
+root, run the operator validation as the same Unix identity and with the same environment
+as the orchestrator service. The image manifest must explicitly allow both
+`/usr/bin/python3` and `/usr/bin/node`; provision Node in the image and update the
+manifest/archive digest through the trusted image build process if it is not present.
+
+```sh
+sudo -u aiuser -H env \
+  GOOBER_SANDBOX_MANIFEST=/path/to/manifest.json \
+  GOOBER_SANDBOX_ARTIFACT=/path/to/image.tar \
+  GOOBER_SANDBOX_ROOTFS=/path/to/rootfs \
+  GOOBER_SANDBOX_CGROUP_ROOT=/sys/fs/cgroup/system.slice/ai-orchestrator.service \
+  /usr/bin/python3 /mnt/orchestrator/orchestrator/validate_sandbox_vm.py
+```
+
+The script constructs the production `RestrictedExecutor.from_manifest` and runs
+three independent commands, each with a fresh temporary workspace and the normal
+cgroup, launcher, Bubblewrap, namespace, and seccomp path:
+
+- Python starts a child interpreter and a thread.
+- Python invokes the host-ABI `ptrace(PTRACE_TRACEME)` syscall and requires
+  `EPERM` from the installed seccomp filter.
+- Node starts a child Node process and a worker thread.
+
+It prints only case identifiers and pass/fail flags; command output and host paths
+are not returned. Exit status is zero only when all checks pass. A setup error,
+missing Node runtime allowlist entry, unsupported syscall ABI, unavailable cgroup
+delegation, or any failed workload is a failure—not a skip. Run this only on a
+disposable/provisioned test VM with the intended image; it does not change the
+image or service configuration.
+
+This check is evidence for these specific runtime paths, not a general sandbox
+escape assessment. It does not validate network egress, AppArmor policy, hostile
+workloads beyond the listed probes, or production readiness by itself.
