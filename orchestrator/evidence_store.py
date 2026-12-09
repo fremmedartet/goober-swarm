@@ -4,8 +4,8 @@ Evidence is never fetched from supplied URLs. Recording a URL creates an unverif
 a named human reviewer must attest that the source was checked. Expiry is enforced at read time.
 This store deliberately does not change model pricing classifications or approval state.
 """
-import hashlib
 import json
+import ipaddress
 import os
 import re
 import tempfile
@@ -33,12 +33,20 @@ def _clean(value, limit, field):
 def _source_url(value):
     value = _clean(value, 2048, "source_url")
     parsed = urlsplit(value)
-    host = (parsed.hostname or "").lower().rstrip(".")
+    try:
+        host = (parsed.hostname or "").lower().rstrip(".")
+        port = parsed.port
+        ipaddress.ip_address(host)
+        is_ip = True
+    except ValueError:
+        is_ip = False
+        port = None
     if (parsed.scheme != "https" or not host or parsed.username or parsed.password or
-            parsed.fragment or host in {"localhost", "localhost.localdomain"} or
-            host.endswith(".localhost") or host.endswith(".local") or
-            re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}", host) or ":" in host):
-        raise ValueError("source_url must be a public HTTPS URL without credentials or fragment")
+            parsed.fragment or is_ip or port not in (None, 443) or
+            host in {"localhost", "localhost.localdomain"} or
+            host.endswith((".localhost", ".local", ".internal", ".test", ".example", ".invalid")) or
+            "." not in host or not re.fullmatch(r"[a-z0-9.-]+", host)):
+        raise ValueError("source_url must be a public HTTPS DNS URL without credentials or fragment")
     return value
 
 
@@ -102,7 +110,7 @@ class ProviderEvidenceStore:
         item = dict(record)
         expiry = item.get("expires_at")
         item["expired"] = bool(expiry and expiry <= self.clock())
-        if item.get("status") == "verified" and item["expired"]:
+        if item["expired"]:
             item["effective_status"] = "expired"
         else:
             item["effective_status"] = item.get("status", "unverified")
