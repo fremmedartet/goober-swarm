@@ -12,7 +12,7 @@ variable "operator_ssh_public_key" {
   description = "Ephemeral ed25519 public key for the disposable candidate operator."
 
   validation {
-    condition     = startswith(trimspace(var.operator_ssh_public_key), "ssh-ed25519 ")
+    condition     = can(regex("^ssh-ed25519 [A-Za-z0-9+/]+={0,2}( .*)?$", trimspace(var.operator_ssh_public_key)))
     error_message = "operator_ssh_public_key must be an OpenSSH ed25519 public key."
   }
 }
