@@ -13,8 +13,9 @@ reviewed candidate configuration. Before running the validator, confirm:
 - `goober-task` has a locked password, a `nologin` (or `false`) shell, no SSH
   configuration, no supplementary group memberships, and no sudo privileges.
 - `aiuser` remains the trusted operator/orchestrator principal.
-- `/mnt/orchestrator`, the operator home, and the orchestrator's delegated cgroup
-  root exist and are not intended to be readable or writable by the task account.
+- `/mnt/orchestrator` and the operator home exist and are unreadable/unwritable by
+  the task account. The delegated cgroup root exists and its directory and control
+  files are not writable by the task account (read-only metadata visibility is allowed).
 - Any additional protected paths (task DB, baseline store/key, browser profile,
   CLI state, broker sockets) exist and are supplied explicitly.
 - The VM has `setpriv` and Python 3 installed.
@@ -38,9 +39,9 @@ sudo /usr/bin/python3 /mnt/orchestrator/orchestrator/validate_task_identity_vm.p
 The script verifies the task account is distinct from root/operator, locked,
 non-login, and has no supplementary groups or SSH directory. It then uses
 `setpriv` to run a fixed Python probe as the task UID. The probe checks that
-configured protected paths cannot be opened/read or written, that the task cannot
+configured operator-only paths cannot be opened/read or written, that the task cannot
 inspect the validator's root-owned `/proc` environment/file descriptors/memory,
-that it lacks permission to signal the validator process, and that noninteractive
+that it lacks permission to signal the validator process, that cgroup control files are not writable, and that noninteractive
 sudo is unavailable. Output contains check IDs and pass/fail only.
 
 A missing path, inaccessible setup dependency, malformed response, or failed
