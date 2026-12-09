@@ -327,8 +327,12 @@ class Registry:
     Merge rule: a curated id always wins (the code is the reviewed baseline); discovered entries only
     add NEW ids. Nothing here ever stores a credential value - providers reference env-var NAMES."""
 
-    def __init__(self, path: Path = REGISTRY_FILE):
+    def __init__(self, path: Path = REGISTRY_FILE, discovery_sources=None):
         self.path = path
+        self.discovery_sources: Dict[str, DiscoverySource] = {"openrouter": OpenRouterCatalogueSource()}
+        if discovery_sources:
+            for source_id, source in discovery_sources.items():
+                self.register_discovery_source(source_id, source)
         self.providers: Dict[str, ProviderRecord] = {p.id: p for p in CURATED_PROVIDERS}
         self.models: Dict[str, ModelRecord] = {m.id: m for m in CURATED_MODELS}
         self.runtimes: Dict[str, RuntimeRecord] = {r.id: r for r in CURATED_RUNTIMES}
