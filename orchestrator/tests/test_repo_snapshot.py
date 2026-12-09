@@ -5,9 +5,11 @@ import stat
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import repo_snapshot
 from repo_snapshot import SnapshotError, snapshot_repository
 
 
@@ -121,6 +123,29 @@ class TestRepositorySnapshot(unittest.TestCase):
         alias.symlink_to(self.parent, target_is_directory=True)
         with self.assertRaises((OSError, SnapshotError)):
             snapshot_repository(self.source, alias)
+
+    def test_rejects_source_root_replaced_between_lstat_and_open(self):
+        alternate = self.base / "alternate"
+        alternate.mkdir()
+        real_open = os.open
+
+        def swapped_open(path, flags, *args, **kwargs):
+            if Path(path) == self.source:
+                return real_open(alternate, flags, *args, **kwargs)
+            return real_open(path, flags, *args, **kwargs)
+
+        with mock.patch.object(repo_snapshot.os, "open", side_effect=swapped_open):
+            with self.assertRaisesRegex(SnapshotError, "root changed while opening"):
+                snapshot_repository(self.source, self.parent)
+        self.assertEqual(list(self.parent.iterdir()), [])
+
+    def test_excludes_private_key_material_and_service_account_files(self):
+        for name in ("deploy.pem", "private.key", "backup.p12", "backup.pfx",
+                     "id_rsa", "id_ed25519", "service-account-prod.json"):
+            (self.source / name).write_text("private material")
+        (self.source / "ordinary.json").write_text("{}")
+        result = snapshot_repository(self.source, self.parent)
+        self.assertEqual([x["path"] for x in result["entries"]], ["ordinary.json"])
 
     def test_rejects_unknown_or_invalid_limits(self):
         with self.assertRaises(ValueError):
