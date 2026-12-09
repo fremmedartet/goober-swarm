@@ -29,6 +29,7 @@ agent_mgr = AgentManager(WS_ROOT, db)
 swarm = SwarmOrchestrator(agent_mgr, ws_mgr, db)
 scout_mgr = scout.GooberScout(agent_mgr.registry)   # optional scheduled discovery (issue 7.2, disabled by default)
 evidence_mgr = evidence_store.ProviderEvidenceStore()  # provenance store; URLs are never fetched
+benchmark_mgr = benchmark.BenchmarkRunner()  # records only externally adjudicated measurements
 verse = Verse(log=lambda text: swarm.log_msg("ORCHESTRATOR", "USER", "SYSTEM", text))
 tg = Telegram(swarm, verse, agent_mgr)
 
@@ -415,6 +416,51 @@ class ProviderEvidenceReviewReq(BaseModel):
     decision: str
     reviewer: str
     review_note: str
+
+
+@app.get("/api/benchmarks/cases")
+async def api_benchmark_cases():
+    """Return the versioned, bounded benchmark case definitions."""
+    return {"benchmark_version": benchmark.BENCHMARK_VERSION, "cases": benchmark_mgr.cases()}
+
+
+@app.get("/api/benchmarks/fixtures")
+async def api_benchmark_fixtures():
+    """Return synthetic fixture payloads; these are data, not code to execute."""
+    return benchmark_fixtures.fixtures()
+
+
+@app.get("/api/benchmarks")
+async def api_benchmark_summary():
+    """Read-only aggregate results; recorded outcomes are not automatic quality certification."""
+    try:
+        return benchmark_mgr.summary()
+    except ValueError as e:
+        raise HTTPException(500, "Benchmark history is invalid or unavailable") from e
+
+
+@app.post("/api/benchmarks/runs")
+async def api_benchmark_record(req: Request):
+    """Record externally measured and adjudicated outcomes; this endpoint never invokes a model."""
+    try:
+        payload = await req.json()
+    except Exception as e:
+        raise HTTPException(400, "Request body must be valid JSON") from e
+    allowed = {"model_id", "adjudications", "measurements", "max_cost_usd", "max_runtime_seconds"}
+    required = {"model_id", "adjudications", "measurements"}
+    if not isinstance(payload, dict) or not required <= set(payload) or set(payload) - allowed:
+        raise HTTPException(422, "Expected model_id, adjudications, measurements, and optional budget limits")
+    try:
+        run = benchmark.record_adjudicated_run(
+            benchmark_mgr, payload["model_id"], payload["adjudications"], payload["measurements"],
+            max_cost_usd=payload.get("max_cost_usd", 0.0),
+            max_runtime_seconds=payload.get("max_runtime_seconds", 300.0),
+        )
+        return {"run": run, "note": "Externally supplied adjudication; not an automatic model-quality certification."}
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    except OSError as e:
+        raise HTTPException(500, "Could not persist benchmark history") from e
 
 
 @app.get("/api/provider-evidence")
