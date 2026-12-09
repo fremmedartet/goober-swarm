@@ -156,6 +156,20 @@ def plan_snapshot_changes(snapshot_root, baseline_record, *, expected_snapshot_i
             "size": after["size"] if after else None,
             "executable": after["executable"] if after else None,
         })
+
+    planned_paths = set()
+    planned_ancestors = set()
+    for item in plan:
+        path = item["path"]
+        components = path.split("/")
+        if (path in planned_ancestors
+                or any("/".join(components[:index]) in planned_paths
+                       for index in range(1, len(components)))):
+            raise SnapshotError("snapshot changes include unsupported file/directory path transition")
+        planned_paths.add(path)
+        planned_ancestors.update("/".join(components[:index])
+                                 for index in range(1, len(components)))
+
     return {
         "status": "planned",
         "snapshot_id": snapshot_id,
