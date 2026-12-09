@@ -39,10 +39,10 @@ sudo /usr/bin/python3 /mnt/orchestrator/orchestrator/validate_task_identity_vm.p
 The script verifies the task account is distinct from root/operator, locked,
 non-login, and has no supplementary groups or SSH directory. It then uses
 `setpriv` to run a fixed Python probe as the task UID. The probe checks that
-configured operator-only paths cannot be opened/read or written, that the task cannot
-inspect the validator's root-owned `/proc` environment/file descriptors/memory,
-that it lacks permission to signal the validator process, that cgroup control files are not writable, and that noninteractive
-sudo is unavailable. Output contains check IDs and pass/fail only.
+configured operator-only paths cannot be opened/read or written; that the task cannot
+inspect the validator's root-owned `/proc` environment, file descriptors, or memory;
+that it lacks permission to signal the validator process; that cgroup control files
+are not writable; and that noninteractive sudo is unavailable. Output contains check IDs and pass/fail only.
 
 A missing path, inaccessible setup dependency, malformed response, or failed
 check is a failure, not a skip. The validator does not test arbitrary descendant
