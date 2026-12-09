@@ -23,6 +23,7 @@ thread.join()
 """
 
 PYTHON_SECCOMP = r"""
+# ptrace(PTRACE_TRACEME, 0, 0, 0): request value 0 is PTRACE_TRACEME.
 import ctypes, errno, platform
 numbers = {"x86_64": 101, "amd64": 101, "aarch64": 117, "arm64": 117}
 number = numbers.get(platform.machine().lower())
