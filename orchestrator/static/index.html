@@ -1214,7 +1214,7 @@ async function refreshScout() {
     $('scoutStats').innerHTML = stats.map(x => '<div class="scoutstat"><b>'+esc(x[1])+'</b><span>'+esc(x[0])+'</span></div>').join('');
     $('scoutReport').textContent = d.last_report ? JSON.stringify(d.last_report, null, 2) : 'No scan report yet.';
     $('scoutAudit').innerHTML = (d.audit || []).slice().reverse().map(x =>
-      '<div><b>'+esc(x.event || x.action || 'event')+'</b> · '+esc(scoutTime(x.at || x.ts))+' · '+esc(JSON.stringify(x.details || x.data || {}))+'</div>'
+      '<div><b>'+esc(x.event || x.action || 'event')+'</b> · '+esc(scoutTime(x.at || x.ts))+' · '+esc(JSON.stringify(x.detail || x.details || x.data || {}))+'</div>'
     ).join('') || 'No audit events.';
     scoutNotice(d.enabled ? (d.due ? 'Scheduled scan is due.' : 'Scheduled discovery is enabled.') :
       'Scheduled discovery is disabled. You can still run a manual scan.', 'ok');
@@ -1247,6 +1247,9 @@ function renderScoutCandidates() {
        '<button class="mini bad" onclick="decideScout(\''+escA(g.id)+'\',\'reject\')">Reject</button>' : '')+
       '</div></article>';
   }).join('') : '<div class="meta" style="padding:12px 2px">No candidates match this filter.</div>';
+  $('scoutCandidateList').querySelectorAll('[data-scout-action]').forEach(button => {
+    button.addEventListener('click', () => decideScout(button.dataset.candidateId, button.dataset.scoutAction));
+  });
 }
 async function saveScoutConfig() {
   const body = {enabled:$('scoutEnabled').checked, schedule:$('scoutSchedule').value, mode:$('scoutMode').value,
