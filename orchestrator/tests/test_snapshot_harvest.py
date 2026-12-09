@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from repo_snapshot import SnapshotError
-from snapshot_harvest import plan_snapshot_changes
+from snapshot_harvest import plan_snapshot_changes, check_snapshot_plan_conflicts
 
 
 def entry(path, data, executable=False):
@@ -152,3 +152,105 @@ class TestSnapshotHarvestPlanner(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestSnapshotWorkspaceConflicts(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name).resolve()
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def make_plan(self, action, path, old=None, new=None):
+        item = {"action": action, "path": path,
+                "baseline_sha256": old["sha256"] if old else None,
+                "snapshot_sha256": new["sha256"] if new else None,
+                "size": new["size"] if new else None,
+                "executable": new["executable"] if new else None}
+        return {"status": "planned", "files": 0, "bytes": 0,
+                "changed_files": 1, "plan": [item]}
+
+    def check(self, baseline, plan):
+        return check_snapshot_plan_conflicts(self.root, baseline, plan)
+
+    def test_unchanged_update_and_delete_targets_are_clear(self):
+        old = entry("file.txt", b"baseline")
+        (self.root / "file.txt").write_bytes(b"baseline")
+        update = self.make_plan("update", "file.txt", old, entry("file.txt", b"changed"))
+        delete = self.make_plan("delete", "file.txt", old)
+        self.assertFalse(self.check([old], update)["results"][0]["conflict"])
+        self.assertFalse(self.check([old], delete)["results"][0]["conflict"])
+
+    def test_add_target_exists_is_conflict(self):
+        (self.root / "new.txt").write_text("user data")
+        new = entry("new.txt", b"task data")
+        result = self.check([], self.make_plan("add", "new.txt", new=new))
+        self.assertEqual(result["results"][0]["reason"], "target_exists")
+
+    def test_add_with_missing_parent_is_clear(self):
+        new = entry("nested/new.txt", b"task data")
+        result = self.check([], self.make_plan("add", "nested/new.txt", new=new))
+        self.assertFalse(result["results"][0]["conflict"])
+        self.assertEqual(result["results"][0]["reason"], "parent_missing")
+
+    def test_update_and_delete_changed_or_missing_targets_conflict(self):
+        old = entry("file.txt", b"baseline")
+        (self.root / "file.txt").write_bytes(b"user edit")
+        update = self.make_plan("update", "file.txt", old, entry("file.txt", b"task edit"))
+        delete = self.make_plan("delete", "file.txt", old)
+        self.assertEqual(self.check([old], update)["results"][0]["reason"], "baseline_mismatch")
+        self.assertTrue(self.check([old], delete)["results"][0]["conflict"])
+        (self.root / "file.txt").unlink()
+        self.assertEqual(self.check([old], delete)["results"][0]["reason"], "target_missing")
+
+    def test_symlink_parent_fails_closed(self):
+        outside = self.root.parent / (self.root.name + "-outside")
+        outside.mkdir()
+        try:
+            (self.root / "parent").symlink_to(outside, target_is_directory=True)
+            new = entry("parent/file", b"x")
+            with self.assertRaises(SnapshotError):
+                self.check([], self.make_plan("add", "parent/file", new=new))
+        finally:
+            outside.rmdir()
+
+    def test_symlink_hardlink_and_special_targets_conflict(self):
+        old = entry("target", b"baseline")
+        outside = self.root.parent / (self.root.name + "-outside-file")
+        outside.write_bytes(b"baseline")
+        try:
+            (self.root / "target").symlink_to(outside)
+            plan = self.make_plan("update", "target", old, entry("target", b"new"))
+            self.assertEqual(self.check([old], plan)["results"][0]["reason"],
+                             "target_not_regular_single_link_file")
+            (self.root / "target").unlink()
+            (self.root / "target").write_bytes(b"baseline")
+            os.link(self.root / "target", self.root / "alias")
+            self.assertTrue(self.check([old], self.make_plan("delete", "target", old))["results"][0]["conflict"])
+            (self.root / "target").unlink()
+            (self.root / "alias").unlink()
+            os.mkfifo(self.root / "target")
+            self.assertTrue(self.check([old], self.make_plan("delete", "target", old))["results"][0]["conflict"])
+        finally:
+            outside.unlink(missing_ok=True)
+
+    def test_rejects_forged_and_unsafe_plans(self):
+        old = entry("file", b"baseline")
+        forged = self.make_plan("delete", "file", old)
+        forged["plan"][0]["baseline_sha256"] = "0" * 64
+        with self.assertRaisesRegex(ValueError, "forged"):
+            self.check([old], forged)
+        unsafe = self.make_plan("add", "../escape", new=entry("x", b"x"))
+        with self.assertRaises(ValueError):
+            self.check([], unsafe)
+
+    def test_rejects_symlink_workspace_root(self):
+        alias = self.root.parent / (self.root.name + "-alias")
+        alias.symlink_to(self.root, target_is_directory=True)
+        try:
+            new = entry("x", b"x")
+            with self.assertRaises((OSError, SnapshotError)):
+                check_snapshot_plan_conflicts(alias, [], self.make_plan("add", "x", new=new))
+        finally:
+            alias.unlink()
