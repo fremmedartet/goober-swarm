@@ -150,10 +150,6 @@ class TestSnapshotHarvestPlanner(unittest.TestCase):
             self.plan(limits={"unbounded": 10})
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestSnapshotWorkspaceConflicts(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -254,3 +250,7 @@ class TestSnapshotWorkspaceConflicts(unittest.TestCase):
                 check_snapshot_plan_conflicts(alias, [], self.make_plan("add", "x", new=new))
         finally:
             alias.unlink()
+
+
+if __name__ == "__main__":
+    unittest.main()
