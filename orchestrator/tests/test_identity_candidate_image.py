@@ -20,7 +20,7 @@ class TestIdentityCandidateImageInputs(unittest.TestCase):
         import re
 
         template = (ROOT / "packer/identity-candidate.pkr.hcl").read_text()
-        match = re.search(r'can\\(regex\\("([^"]+)"', template)
+        match = re.search(r'can\(regex\("([^"]+)"', template)
         self.assertIsNotNone(match)
         pattern = match.group(1)
 
