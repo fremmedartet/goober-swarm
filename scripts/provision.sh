@@ -6,7 +6,7 @@ export DEBIAN_FRONTEND=noninteractive
 echo "==> [STEP 1/9] Installing Headless Base Tools & Python"
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends \
-  python3 python3-pip python3-venv git curl wget jq unzip ca-certificates gnupg fonts-liberation socat \
+  python3 python3-pip python3-venv git curl wget jq unzip ca-certificates gnupg fonts-liberation \
   ripgrep fonts-noto-color-emoji ffmpeg imagemagick gifsicle webp bubblewrap   # @SEARCH; emoji in @SHOT; media tools; codex sandbox
 
 # Codex sandboxes its commands with bubblewrap, which needs user namespaces; Ubuntu 24.04 restricts those through
@@ -85,24 +85,12 @@ INNER_EOF
 
 sudo systemctl enable chrome-headless.service
 
-cat << 'INNER_EOF' | sudo tee /etc/systemd/system/chrome-cdp-proxy.service >/dev/null
-[Unit]
-Description=Expose Shared Chrome CDP (127.0.0.1:9222) to QEMU Host Forward (0.0.0.0:9223)
-After=chrome-headless.service
-Requires=chrome-headless.service
+# Older images exposed Chrome's raw DevTools Protocol through a guest-wide TCP proxy.
+# Goober tools already connect to Chrome on guest loopback, so remove that proxy entirely.
+sudo systemctl disable --now chrome-cdp-proxy.service 2>/dev/null || true
+sudo rm -f /etc/systemd/system/chrome-cdp-proxy.service
+sudo systemctl daemon-reload
 
-[Service]
-Type=simple
-User=aiuser
-ExecStart=/usr/bin/socat TCP-LISTEN:9223,bind=0.0.0.0,reuseaddr,fork TCP:127.0.0.1:9222
-Restart=always
-RestartSec=2
-
-[Install]
-WantedBy=multi-user.target
-INNER_EOF
-
-sudo systemctl enable chrome-cdp-proxy.service
 
 
 echo "==> [STEP 5/9] Installing Python uv & Orchestrator Python Dependencies"
