@@ -67,6 +67,7 @@ class TestSeccompPolicy(unittest.TestCase):
 
     def test_export_failure_fails_closed_and_closes_memfd(self):
         lib = self.make_library()
+        lib.seccomp_export_bpf.side_effect = None
         lib.seccomp_export_bpf.return_value = -1
         with mock.patch.object(S.ctypes.util, "find_library", return_value="libseccomp.so.2"), mock.patch.object(
             S.ctypes, "CDLL", return_value=lib
