@@ -1,5 +1,6 @@
 """Unit tests for the disposable-VM task identity validator."""
 import sys
+import inspect
 import tempfile
 from pathlib import Path
 import unittest
@@ -14,9 +15,11 @@ class TestTaskIdentityVMValidation(unittest.TestCase):
         for token in ('for suffix in ("environ", "fd", "mem")',
                       'for index, item in enumerate(config["protected"])',
                       "os.O_WRONLY", "operator_signal_permission", "sudo_unavailable",
-                      "no_supplementary_groups", "operator.pw_uid",
-                      '"operator_pid": canary.pid', "canary.terminate()"):
+                      "no_supplementary_groups"):
             self.assertIn(token, V.TASK_PROBE)
+        self.assertIn("operator.pw_uid", inspect.getsource(V._start_operator_canary))
+        self.assertIn('"operator_pid": canary.pid', inspect.getsource(V.validate))
+        self.assertIn("canary.terminate()", inspect.getsource(V.validate))
 
     def test_probe_never_executes_task_supplied_commands(self):
         self.assertNotIn("shell=True", V.TASK_PROBE)
