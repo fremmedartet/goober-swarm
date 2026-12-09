@@ -96,7 +96,8 @@ The repository now has a separate `packer/identity-candidate.pkr.hcl` and
   the unused `ubuntu` account if present and makes the Packer build fail if
   that account remains or the SSH policy does not report as disabled.
 - Creates a locked, non-login `goober-task` account with its own primary group
-  and no supplementary groups.
+  and no supplementary groups. The Packer build now also fails if its UID matches
+  the `aiuser` operator UID; a static regression test guards that assertion.
 - Creates a small `aiuser` systemd service with CPU/memory/PID cgroup
   delegation for the validator's protected-control checks.
 - Copies only the read-only identity validator into the image and waits for
