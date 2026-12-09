@@ -91,7 +91,8 @@ def _validate_baseline_record(record, cfg, *, expected_snapshot_id=None, expecte
     return snapshot_id, workspace_id, baseline
 
 
-def plan_snapshot_changes(snapshot_root, baseline_record, *, limits=None):
+def plan_snapshot_changes(snapshot_root, baseline_record, *, expected_snapshot_id,
+                           expected_workspace_id, limits=None):
     """Return a deterministic add/update/delete plan without touching a live repo.
 
     The baseline record must come from SnapshotBaselineStore.load() and be retained
@@ -106,7 +107,9 @@ def plan_snapshot_changes(snapshot_root, baseline_record, *, limits=None):
         if isinstance(value, bool) or not isinstance(value, int) or value < 1:
             raise ValueError(f"{key} must be a positive integer")
 
-    snapshot_id, workspace_id, baseline = _validate_baseline_record(baseline_record, cfg)
+    snapshot_id, workspace_id, baseline = _validate_baseline_record(
+        baseline_record, cfg, expected_snapshot_id=expected_snapshot_id,
+        expected_workspace_id=expected_workspace_id)
     root = Path(snapshot_root)
     root_before = os.lstat(root)
     if not stat.S_ISDIR(root_before.st_mode):
