@@ -83,7 +83,7 @@ current roadmap, in priority order.
 | 3 | Self-edit policy is implicit | `@RUN` gating exists, but nothing stops a Goober editing `orchestrator/` while hot reload makes the change live mid-task | A `selfdev` setting: edits to `orchestrator/` land on a branch only, and the orchestrator restarts on them only after a green test run |
 | 4 | Scout HTTP endpoints lack integration tests | The Scout pipeline has 29 unit checks, but the six `/api/discovery/scout` endpoints are untested: an auth or CSRF regression there would be silent | `TestClient` coverage for the six endpoints (authentication required, 422 on bad config, the approve/reject flows) |
 | 5 | Updates are manual | The release is rolling, but an installed swarm never learns that a new version exists | In-app "check for update" plus an `--update` flag in the AppImage launcher |
-| 6 | One platform | The AppImage is Linux-only; Windows and macOS users have no path, mostly because the VM rides on QEMU | A packaging study per OS: WSL2 on Windows, QEMU/HVF on macOS, or a remote-VM mode that needs no local hypervisor |
+| 6 | One platform | The AppImage is Linux-only; Windows and macOS users have no path, mostly because the VM rides on QEMU | A packaging study per OS: WSL2 on Windows, QEMU/HVF on macOS, or a remote-VM mode that needs no local hypervisor — the study is written: `docs-src/packaging.md` |
 | 7 | Non-coding use cases lack tools | The roster and the tags (`@READ`, `@WRITE`, `@RUN`, `@SHOT`) are coding-shaped; marketing, social, blog, email/calendar or personal-assistant work needs broader browser automation, OAuth surfaces and scheduling | A per-use-case tool audit before promising anything |
 
 ### Handover checklist {#selfdev-handover}
