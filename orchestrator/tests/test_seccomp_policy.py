@@ -36,10 +36,13 @@ class TestSeccompPolicy(unittest.TestCase):
         try:
             self.assertTrue(os.get_inheritable(fd))
             self.assertEqual(os.read(fd, 64), b"compiled-bpf")
+            lib.seccomp_init.assert_called_once_with(0x7FFF0000)
             self.assertEqual(lib.seccomp_rule_add.call_count, len(S.REQUIRED_DENIED_SYSCALLS) + 1)
-            clone3_number = 900
+            first_rule = lib.seccomp_rule_add.call_args_list[0]
+            self.assertEqual(first_rule.args[1], 0x00050000 | S.errno.EPERM)
+            self.assertEqual(first_rule.args[2], 100)
             clone3_rule = lib.seccomp_rule_add.call_args_list[-1]
-            self.assertEqual(clone3_rule.args[2], clone3_number)
+            self.assertEqual(clone3_rule.args[2], 900)
             self.assertEqual(clone3_rule.args[1] & 0xFFFF, S.errno.ENOSYS)
             lib.seccomp_release.assert_called_once_with(1234)
         finally:
