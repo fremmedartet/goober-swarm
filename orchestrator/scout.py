@@ -330,7 +330,7 @@ class GooberScout:
         mode = self.config.mode
         report: dict = {"ran_at": started, "manual": bool(manual), "mode": mode}
         try:
-            scan = self.registry.discover_openrouter(
+            scan = self.registry.discover_models("openrouter",
                 fetcher=fetcher if fetcher is not None else self.fetcher,
                 limit=self.config.max_models_per_scan)
         except (ValueError, RuntimeError, OSError) as exc:
