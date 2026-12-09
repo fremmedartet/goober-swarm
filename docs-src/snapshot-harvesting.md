@@ -70,6 +70,27 @@ The checker never creates, writes, renames, or unlinks filesystem objects. Unsaf
 
 The workspace root must be an absolute trusted path selected by the orchestrator, and the baseline must be immutable orchestrator-owned state. Do not pass a model-selected root, baseline, or plan. The checker validates plan structure and baseline relationships, but a caller must still ensure the plan is the output for the correct snapshot identity. No runtime integration has been added.
 
+## Immutable snapshot baseline store
+
+`orchestrator/snapshot_baseline.py` adds a standalone, immutable baseline store. The orchestrator creates a baseline record from the trusted manifest returned by the snapshot copier, and receives a random 256-bit hexadecimal `snapshot_id`. Each record is bound to that ID and to an orchestrator-selected opaque `workspace_id`; loading requires both values to match. Records are canonical JSON, sorted by path, created with exclusive/no-follow file creation, owner-only permissions, and fsync of the record and store directory. The store exposes create/load operations only; it has no update or delete API.
+
+The store directory must be an absolute, orchestrator-owned directory with mode 0700 (or stricter), outside every task snapshot and inaccessible to task processes. Record and signing-key files must be regular, single-link, owner-only files. A per-store 256-bit HMAC key detects record tampering, malformed schemas, and accidental corruption. **This HMAC is not a defense against compromise of the orchestrator UID or anyone who can write the store directory**, because that principal can also replace the key. The security boundary is the private directory and its separation from task execution. Do not mount this directory or key into a task sandbox, browser, or extension.
+
+Example trusted-caller flow:
+
+```python
+from snapshot_baseline import SnapshotBaselineStore
+
+# copied["entries"] is the manifest from snapshot_repository(...).
+with SnapshotBaselineStore("/var/lib/goober-orchestrator/baselines") as store:
+    snapshot_id = store.create("workspace-opaque-id", copied["entries"])
+    baseline = store.load(snapshot_id, "workspace-opaque-id")
+    plan = plan_snapshot_changes(task_snapshot, baseline["entries"])
+    # Retain snapshot_id and workspace_id alongside the plan in trusted task state.
+```
+
+The example illustrates API shape only; the store is not wired into the snapshot copier, task lifecycle, planner, conflict checker, or runtime. The current planner result does not itself carry a snapshot ID, so trusted orchestration must retain and compare the ID/workspace pair with the plan's task record. Cross-snapshot plan binding and lifecycle/expiry policy remain follow-up work before an applier. The store validates baseline contents and provenance at the store boundary; it cannot prove that the original caller supplied the correct repository manifest.
+
 ## Application design (not implemented)
 
 Only after the read-only planner and conflict checker have independent review should a separate trusted applier be considered.
