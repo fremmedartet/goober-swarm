@@ -163,3 +163,26 @@ Consequently, attaching `create_task_binding()` here today would require inventi
 6. Add failure-injection tests for binding-store errors, SQLite persistence errors, restart/resume ordering, stale queued messages, stale in-flight responses, and generation rotation. Only then can the lifecycle be described as replay-protected.
 
 This inspection changes no runtime behavior. Until the sequence above is implemented and tested, the existing task worker lifecycle has no task-generation replay protection, and snapshot planning remains disconnected from task execution.
+
+
+## Trust-boundary blocker: shared orchestrator/task Unix identity (verified 2026-12-09)
+
+The baseline store's owner-only directory checks are **not currently a security boundary against task code** in this repository's deployed configuration:
+
+- `scripts/provision.sh` writes `ai-orchestrator.service` with `User=aiuser` and `HOME=/home/aiuser`.
+- The general `@RUN` path uses `asyncio.create_subprocess_shell` in the orchestrator process, without a sandbox, so the command runs with the orchestrator's Unix identity. The general `@SERVE` path also starts commands directly from that process.
+- `packer/cloud-init/user-data` provisions `aiuser` with a literal default password, leaves password login enabled, and grants passwordless sudo. This is an additional provisioning security issue, separate from snapshot handling.
+
+Therefore a task command running as `aiuser` can access files owned by `aiuser` regardless of mode 0600/0700, including the baseline store and its HMAC key. HMAC verification does not help when the same principal can replace both the record and key. The current store documentation's phrase “inaccessible to task processes” describes a required future property, **not a property the current runtime enforces**.
+
+There is a second prerequisite: `snapshot_repository()` explicitly requires the caller to quiesce source writes, but the task lifecycle does not hold a repository-wide lock or otherwise freeze the active repository while copying. Concurrent commands, user edits, active-repository switching, or another task can therefore invalidate the assumption that the copy represents one coherent source revision. Its metadata checks detect many races but do not provide a point-in-time filesystem snapshot.
+
+### Required before production task snapshots
+
+1. Establish a distinct, least-privileged task execution identity (or a demonstrably equivalent isolation boundary) that cannot read or write orchestrator state, the baseline directory/key, user credentials, or other tasks' snapshots. Merely changing file modes or creating another directory owned by `aiuser` is insufficient.
+2. Remove shared/default SSH password access and broad passwordless sudo from the task identity; keep privileged operations behind a separately authenticated, narrowly scoped broker. Validate migration on a disposable VM before changing the operator recovery path.
+3. Run all untrusted task commands, including read-only shortcuts and servers, inside the approved sandbox; authorization mode must never select a host-execution path.
+4. Add an orchestrator-owned repository selection lock and a documented source consistency strategy for snapshot creation. Reject active-repository changes and concurrent writes during the copy, or snapshot from an immutable filesystem/revision with verified semantics.
+5. Add adversarial tests proving task identity cannot open, replace, unlink, or chmod the baseline store/key or another task's snapshot, plus integration tests for lock contention, source mutation, and active-repository switching.
+
+Until these conditions are met, do not connect task commands to the baseline store or claim that task snapshots, baseline HMACs, or task-run IDs provide production integrity or replay protection. The snapshot copier, baseline store, planner, conflict checker, and generation-binding API remain standalone primitives. The command sandbox and dedicated identity migration remain unimplemented.
