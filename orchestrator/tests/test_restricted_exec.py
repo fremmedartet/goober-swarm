@@ -91,7 +91,7 @@ class TestRestrictedExecutor(unittest.TestCase):
             (root / "bin" / "python").touch()
             work = Path(td) / "work"
             work.mkdir()
-            def fake_run(command, **kwargs):
+            def fake_popen(command, **kwargs):
                 self.assertIn("--unshare-all", command)
                 self.assertIn("--clearenv", command)
                 self.assertIn("--ro-bind", command)
@@ -107,6 +107,7 @@ class TestRestrictedExecutor(unittest.TestCase):
                 self.assertEqual(command[tmpfs_index - 1], str(R.MAX_TMPFS_BYTES))
                 self.assertEqual(command[tmpfs_index + 1], "/tmp")
                 self.assertEqual(kwargs["env"], {"PATH": "/usr/bin:/bin", "HOME": "/nonexistent"})
+                self.assertTrue(kwargs["start_new_session"])
                 with mock.patch("resource.setrlimit") as setrlimit:
                     kwargs["preexec_fn"]()
                 limits = {call.args[0]: call.args[1] for call in setrlimit.call_args_list}
@@ -114,12 +115,41 @@ class TestRestrictedExecutor(unittest.TestCase):
                 self.assertEqual(limits[resource.RLIMIT_AS],
                                  (R.DEFAULT_MEMORY_LIMIT_BYTES, R.DEFAULT_MEMORY_LIMIT_BYTES))
                 self.assertEqual(limits[resource.RLIMIT_CORE], (0, 0))
-                return mock.Mock(returncode=0)
+                process = mock.Mock(pid=1234, returncode=0)
+                process.communicate.return_value = (None, None)
+                return process
             with mock.patch.object(R.shutil, "which", return_value="/usr/bin/bwrap"), \
-                 mock.patch.object(R.subprocess, "run", side_effect=fake_run):
+                 mock.patch.object(R.subprocess, "Popen", side_effect=fake_popen):
                 result = R.RestrictedExecutor(root).run(["/bin/python", "-c", "pass"], work)
             self.assertEqual(result["status"], "completed")
             self.assertEqual(result["returncode"], 0)
+
+    def test_timeout_kills_process_group_and_reaps_child(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "root"
+            root.mkdir()
+            (root / "proc").mkdir()
+            (root / "dev").mkdir()
+            (root / "bin").mkdir()
+            (root / "bin" / "python").touch()
+            work = Path(td) / "work"
+            work.mkdir()
+            process = mock.Mock(pid=4321, returncode=-9)
+            process.communicate.side_effect = [
+                __import__("subprocess").TimeoutExpired(["bwrap"], 1),
+                (None, None),
+            ]
+            with mock.patch.object(R.shutil, "which", return_value="/usr/bin/bwrap"), \
+                 mock.patch.object(R.subprocess, "Popen", return_value=process), \
+                 mock.patch.object(R.os, "killpg") as killpg:
+                result = R.RestrictedExecutor(root, timeout_seconds=2).run(
+                    ["/bin/python", "-c", "pass"], work
+                )
+            killpg.assert_called_once_with(4321, R.signal.SIGKILL)
+            self.assertEqual(process.communicate.call_count, 2)
+            self.assertEqual(result, {
+                "status": "timeout", "returncode": None, "stdout": "", "stderr": ""
+            })
 
     def test_from_manifest_fails_closed_when_image_is_not_ready(self):
         with mock.patch("sandbox_image.validate_sandbox_manifest",
