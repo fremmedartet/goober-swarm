@@ -36,7 +36,7 @@ class TestSandboxCgroup(unittest.TestCase):
                     "pids.max": "",
                     "cgroup.procs": "",
                     "cgroup.kill": "",
-                    "cgroup.events": "populated 0\\n",
+                    "cgroup.events": "populated 0\n",
                 }.items():
                     (path / name).write_text(value)
                 return str(path)
