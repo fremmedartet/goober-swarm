@@ -240,6 +240,7 @@ A planned capability expansion for issue #7: give Goobers a browser tool approac
 - `orchestrator/browser.py` and `orchestrator/shot.js` provide rendered-page `@FETCH`, screenshots, a text/layout digest, and a small scripted interaction vocabulary (click, hover, type, key press, scroll, mouse click, wait, screenshot, short frame recording).
 - The VM provisions a shared headless Chrome and Puppeteer. The existing `chrome-devtools-mcp` registration exposes browser capabilities to selected local CLIs.
 - This is not yet a general-purpose, orchestrator-managed browser session API: there is no consistent tab/session lifecycle, rich accessibility-tree interface, durable task-scoped context, or unified policy/approval layer for consequential actions.
+- **Security finding to resolve before broadening access:** `scripts/provision.sh` starts `chrome-cdp-proxy.service` with `socat TCP-LISTEN:9223,bind=0.0.0.0` inside the VM, while `vm.sh` forwards host `127.0.0.1:9222` to guest port 9223. The host-side QEMU forward is loopback-bound, but the guest-side proxy listens on every VM interface; assess and close the potential Tailscale/guest-network exposure before enabling broader browser access. Raw CDP grants powerful browser control and must not be treated as an ordinary read-only endpoint.
 
 ### Target capability
 
