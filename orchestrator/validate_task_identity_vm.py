@@ -1,8 +1,8 @@
 """Operator-run identity isolation checks for a disposable, provisioned VM.
 
 Run as root only on a disposable candidate VM after provisioning a dedicated
-non-login task account. This validates account metadata and launches a fixed,
-read-only probe as that UID; it never runs model or repository code.
+non-login task account. This validates account metadata and launches fixed,
+read-only probes as the task and operator UIDs; it never runs repository code.
 """
 import argparse
 import json
@@ -82,6 +82,8 @@ print(json.dumps({"checks": [{"id": name, "passed": bool(ok)} for name, ok in ch
                  sort_keys=True))
 """
 
+OPERATOR_CANARY = "import time; time.sleep(30)"
+
 
 def _account_status(username):
     result = subprocess.run(
@@ -105,8 +107,14 @@ def _protected_paths(operator_home, cgroup_root, extra_paths, orchestrator_path=
     seen = set()
     for raw, deny_read in values:
         path = Path(raw)
-        if not path.is_absolute() or path.is_symlink() or not path.exists():
-            raise RuntimeError("protected path must exist, be absolute, and not be a symlink")
+        if not path.is_absolute() or not path.exists():
+            raise RuntimeError("protected path must exist and be absolute")
+        # Reject symlinks in every component, not only at the leaf.
+        current = Path("/")
+        for component in path.parts[1:]:
+            current = current / component
+            if current.is_symlink():
+                raise RuntimeError("protected path contains a symlink component")
         resolved = str(path)
         if resolved in seen:
             continue
@@ -126,7 +134,30 @@ def _protected_paths(operator_home, cgroup_root, extra_paths, orchestrator_path=
     return result
 
 
-def validate(task_user, operator_user, cgroup_root, extra_paths=()):
+def _start_operator_canary(setpriv, python, operator, env):
+    command = [
+        setpriv, "--reuid", str(operator.pw_uid),
+        "--regid", str(operator.pw_gid), "--init-groups",
+        "--", python, "-I", "-c", OPERATOR_CANARY,
+    ]
+    process = subprocess.Popen(
+        command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL, env=env, close_fds=True,
+        start_new_session=True,
+    )
+    try:
+        # Ensure the process exists before its PID is handed to the task probe.
+        if process.poll() is not None:
+            raise RuntimeError("operator-identity canary exited during startup")
+        return process
+    except Exception:
+        process.kill()
+        process.wait(timeout=3)
+        raise
+
+
+def validate(task_user, operator_user, cgroup_root, extra_paths=(),
+             orchestrator_path="/mnt/orchestrator"):
     if os.geteuid() != 0:
         raise RuntimeError("run this validator as root on the disposable VM")
     task = pwd.getpwnam(task_user)
@@ -143,36 +174,46 @@ def validate(task_user, operator_user, cgroup_root, extra_paths=()):
     if task_home.exists() and ((task_home / ".ssh").exists() or (task_home / ".ssh").is_symlink()):
         raise RuntimeError("task account must not have an SSH configuration directory")
 
-    protected = _protected_paths(operator.pw_dir, cgroup_root, extra_paths)
-    config = {
-        "protected": protected,
-        "operator_pid": os.getpid(),
-        "task_uid": task.pw_uid,
-        "task_gid": task.pw_gid,
-        "sudo": shutil.which("sudo"),
-    }
+    protected = _protected_paths(operator.pw_dir, cgroup_root, extra_paths,
+                                  orchestrator_path=orchestrator_path)
     setpriv = shutil.which("setpriv")
     if not setpriv:
         raise RuntimeError("setpriv is required to run the fixed probe as the task UID")
     python = os.path.abspath(sys.executable)
     env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"}
-    result = subprocess.run(
-        [setpriv, "--reuid", str(task.pw_uid), "--regid", str(task.pw_gid),
-         "--clear-groups", "--", python, "-I", "-c", TASK_PROBE, json.dumps(config)],
-        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-        text=True, timeout=15, check=False, env=env,
-    )
-    if result.returncode != 0:
-        raise RuntimeError("task identity probe failed to start or complete")
+    canary = _start_operator_canary(setpriv, python, operator, env)
     try:
-        report = json.loads(result.stdout)
-    except (TypeError, ValueError) as exc:
-        raise RuntimeError("task identity probe returned an invalid report") from exc
-    checks = report.get("checks")
-    if not isinstance(checks, list) or not checks:
-        raise RuntimeError("task identity probe returned no checks")
-    return {"passed": all(item.get("passed") is True for item in checks),
-            "checks": checks}
+        config = {
+            "protected": protected,
+            "operator_pid": canary.pid,
+            "task_uid": task.pw_uid,
+            "task_gid": task.pw_gid,
+            "sudo": shutil.which("sudo"),
+        }
+        result = subprocess.run(
+            [setpriv, "--reuid", str(task.pw_uid), "--regid", str(task.pw_gid),
+             "--clear-groups", "--", python, "-I", "-c", TASK_PROBE, json.dumps(config)],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            text=True, timeout=15, check=False, env=env,
+        )
+        if result.returncode != 0:
+            raise RuntimeError("task identity probe failed to start or complete")
+        try:
+            report = json.loads(result.stdout)
+        except (TypeError, ValueError) as exc:
+            raise RuntimeError("task identity probe returned an invalid report") from exc
+        checks = report.get("checks")
+        if not isinstance(checks, list) or not checks:
+            raise RuntimeError("task identity probe returned no checks")
+        return {"passed": all(item.get("passed") is True for item in checks),
+                "checks": checks}
+    finally:
+        canary.terminate()
+        try:
+            canary.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            canary.kill()
+            canary.wait(timeout=3)
 
 
 def main(argv=None):
@@ -181,12 +222,14 @@ def main(argv=None):
     parser.add_argument("--operator-user", default="aiuser")
     parser.add_argument("--cgroup-root", required=True,
                         help="trusted delegated cgroup directory; task UID must not be able to write it")
+    parser.add_argument("--orchestrator-path", default="/mnt/orchestrator",
+                        help="host-backed orchestrator source mount to protect")
     parser.add_argument("--protected-path", action="append", default=[],
                         help="additional existing operator-only file/directory to probe (repeatable)")
     args = parser.parse_args(argv)
     try:
         report = validate(args.task_user, args.operator_user, args.cgroup_root,
-                          args.protected_path)
+                          args.protected_path, args.orchestrator_path)
     except Exception as exc:
         print(json.dumps({"passed": False, "setup_error": type(exc).__name__}))
         return 2
