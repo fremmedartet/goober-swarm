@@ -132,7 +132,10 @@ class BenchmarkRunner:
         finally:
             if fd >= 0:
                 os.close(fd)
-        if not isinstance(data, dict) or data.get("version") != BENCHMARK_VERSION or not isinstance(data.get("runs"), list):
+        if (not isinstance(data, dict) or data.get("version") != BENCHMARK_VERSION
+                or not isinstance(data.get("runs"), list)
+                or len(data["runs"]) > MAX_HISTORY
+                or any(not isinstance(run, dict) for run in data["runs"])):
             raise ValueError("Benchmark history has an unsupported format")
         return data
 
