@@ -11,6 +11,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from repo_snapshot import SnapshotError
 from snapshot_harvest import plan_snapshot_changes, check_snapshot_plan_conflicts
 
+TEST_SNAPSHOT_ID = "a" * 64
+TEST_WORKSPACE_ID = "repo:test"
+
 
 def entry(path, data, executable=False):
     return {"path": path, "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
@@ -28,7 +31,11 @@ class TestSnapshotHarvestPlanner(unittest.TestCase):
         self.temp.cleanup()
 
     def plan(self, baseline=(), **kwargs):
-        return plan_snapshot_changes(self.snapshot, list(baseline), **kwargs)
+        entries = list(baseline)
+        record = {"snapshot_id": TEST_SNAPSHOT_ID, "workspace_id": TEST_WORKSPACE_ID,
+                  "files": len(entries), "bytes": sum(item["size"] for item in entries),
+                  "entries": entries}
+        return plan_snapshot_changes(self.snapshot, record, **kwargs)
 
     def test_classifies_add_update_delete_and_sorts_deterministically(self):
         (self.snapshot / "new.txt").write_bytes(b"new")
@@ -164,11 +171,19 @@ class TestSnapshotWorkspaceConflicts(unittest.TestCase):
                 "snapshot_sha256": new["sha256"] if new else None,
                 "size": new["size"] if new else None,
                 "executable": new["executable"] if new else None}
-        return {"status": "planned", "files": 0, "bytes": 0,
+        return {"status": "planned", "snapshot_id": TEST_SNAPSHOT_ID,
+                "workspace_id": TEST_WORKSPACE_ID, "files": 0, "bytes": 0,
                 "changed_files": 1, "plan": [item]}
 
-    def check(self, baseline, plan):
-        return check_snapshot_plan_conflicts(self.root, baseline, plan)
+    def check(self, baseline, plan, *, expected_snapshot_id=TEST_SNAPSHOT_ID,
+              expected_workspace_id=TEST_WORKSPACE_ID):
+        entries = list(baseline)
+        record = {"snapshot_id": TEST_SNAPSHOT_ID, "workspace_id": TEST_WORKSPACE_ID,
+                  "files": len(entries), "bytes": sum(item["size"] for item in entries),
+                  "entries": entries}
+        return check_snapshot_plan_conflicts(
+            self.root, record, plan, expected_snapshot_id=expected_snapshot_id,
+            expected_workspace_id=expected_workspace_id)
 
     def test_unchanged_update_and_delete_targets_are_clear(self):
         old = entry("file.txt", b"baseline")
@@ -240,6 +255,31 @@ class TestSnapshotWorkspaceConflicts(unittest.TestCase):
         unsafe = self.make_plan("add", "../escape", new=entry("x", b"x"))
         with self.assertRaises((ValueError, SnapshotError)):
             self.check([], unsafe)
+
+    def test_planner_carries_snapshot_and_workspace_identity(self):
+        result = self.plan()
+        self.assertEqual(result["snapshot_id"], TEST_SNAPSHOT_ID)
+        self.assertEqual(result["workspace_id"], TEST_WORKSPACE_ID)
+
+    def test_checker_rejects_cross_snapshot_and_cross_workspace_plans(self):
+        old = entry("file.txt", b"baseline")
+        (self.root / "file.txt").write_bytes(b"baseline")
+        plan = self.make_plan("delete", "file.txt", old)
+        with self.assertRaisesRegex(SnapshotError, "identity"):
+            self.check([old], plan, expected_snapshot_id="b" * 64)
+        with self.assertRaisesRegex(SnapshotError, "identity"):
+            self.check([old], plan, expected_workspace_id="repo:other")
+        forged = dict(plan, snapshot_id="b" * 64)
+        with self.assertRaisesRegex(SnapshotError, "identity"):
+            self.check([old], forged)
+
+    def test_checker_rejects_malformed_identity_metadata(self):
+        with self.assertRaisesRegex(ValueError, "snapshot_id"):
+            check_snapshot_plan_conflicts(
+                self.root, {"snapshot_id": "bad", "workspace_id": TEST_WORKSPACE_ID,
+                            "files": 0, "bytes": 0, "entries": []},
+                self.make_plan("add", "new", new=entry("new", b"x")),
+                expected_snapshot_id=TEST_SNAPSHOT_ID, expected_workspace_id=TEST_WORKSPACE_ID)
 
     def test_rejects_symlink_workspace_root(self):
         alias = self.root.parent / (self.root.name + "-alias")
