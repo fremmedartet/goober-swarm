@@ -345,10 +345,9 @@ def _open_workspace_parent(root_fd, root_stat, path):
             try:
                 before = os.stat(component, dir_fd=current_fd, follow_symlinks=False)
             except FileNotFoundError:
-                for parent_fd, _, _ in opened_dirs:
-                    os.close(parent_fd)
-                os.close(current_fd)
-                return None, parts[-1], []
+                # Keep the deepest existing parent and its ancestry open so the
+                # caller can verify they were not replaced before returning.
+                return current_fd, None, opened_dirs
             except OSError as exc:
                 raise SnapshotError("unable to inspect workspace parent") from exc
             if (not stat.S_ISDIR(before.st_mode) or before.st_dev != root_stat.st_dev):
@@ -408,9 +407,22 @@ def check_snapshot_plan_conflicts(workspace_root, baseline_record, plan, *,
             raise SnapshotError("workspace root changed while opening")
         for path, action, old in items:
             parent_fd, name, opened_dirs = _open_workspace_parent(root_fd, root_opened, path)
-            if parent_fd is None:
-                results.append({"path": path, "action": action, "conflict": action != "add",
-                                "reason": "parent_missing"})
+            if name is None:
+                try:
+                    if (not _same_object(root_opened, os.fstat(root_fd))
+                            or not _same_object(root_before, os.lstat(root))):
+                        raise SnapshotError("workspace root changed during conflict check")
+                    for parent_fd_check, component, expected_dir in opened_dirs:
+                        current_dir = os.stat(component, dir_fd=parent_fd_check,
+                                              follow_symlinks=False)
+                        if not _same_object(expected_dir, current_dir):
+                            raise SnapshotError("workspace parent replaced during conflict check")
+                    results.append({"path": path, "action": action, "conflict": action != "add",
+                                    "reason": "parent_missing"})
+                finally:
+                    os.close(parent_fd)
+                    for parent_fd_check, _, _ in opened_dirs:
+                        os.close(parent_fd_check)
                 continue
             try:
                 try:
