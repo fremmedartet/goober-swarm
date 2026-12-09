@@ -124,13 +124,11 @@ The internal `/ws/link` daemon channel remains loopback-only and does not use br
 > channel remains loopback-only and is not independently authenticated; local processes in the VM are inside that
 > trust boundary. Do not expose this WebSocket through a proxy or bind it to a non-loopback interface.
 
-- The VM is the sandbox: Goobers only work inside the VM's `~/workspace`, and their file access goes through the
-  orchestrator, which blocks paths outside the workspace and secret files.
+- The VM is only a coarse outer isolation boundary from the host; it is **not** a per-Goober or per-command sandbox. The orchestrator, agent CLIs, and command execution share the `aiuser` account and VM filesystem permissions.
 - The VM's user is `aiuser` / `aiuser`, reachable by SSH on `127.0.0.1:2222` only.
 - Goobers marked 🔍 use stealth/alpha models whose providers log prompts: don't send them secrets.
 - Keys never enter the git repository: they're stored only in the VM.
-- `@RUN` and `@SERVE` follow your [run permissions](concepts.html#running) (default: ask). Commands run in the repo
-  with every variable named like `*KEY*`, `*TOKEN*`, `*SECRET*` or `*PASSWORD*` removed from their environment.
+- `@RUN` and `@SERVE` follow your [run permissions](concepts.html#running) (default: ask), but approval is not containment. `@RUN` and `@SERVE` currently launch shell commands directly as `aiuser` in the VM; they are **not wired to `RestrictedExecutor`/Bubblewrap**. Filtering environment-variable names does not prevent reading credential files, CLI login state, browser data, or other files accessible to `aiuser`. Treat commands and repository build/test scripts as fully trusted code until the general command path is moved into a dedicated per-task sandbox. Do not run untrusted repositories or commands in this VM.
 - `@SHOT` only opens repo files and `localhost` dev servers; `@FETCH` validates its initial URL against public DNS
   addresses. Both block the orchestrator's own ports (5700, 5762) and Chrome's debug port. **This is not yet a complete
   browser egress boundary:** redirects and subresource requests are not independently validated, and DNS can change
