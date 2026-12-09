@@ -22,8 +22,9 @@ overwrite `images/base/base-ai.qcow2` or the normal session overlay.
 The candidate build must satisfy all of the following:
 
 - Require an ephemeral operator SSH key pair generated outside the repository.
-  Supply the private-key path and rendered cloud-init input as required Packer
-  variables; do not provide defaults or commit generated files.
+  Supply the private-key path and public-key value as required Packer
+  variables; the cloud-init user-data is rendered in memory from the committed
+  template. Do not provide credential defaults or commit generated files.
 - Render cloud-init into a temporary, permission-restricted file outside the
   repository. Provision only the public key for the disposable operator account.
   Do not place a password, private key, token, or reusable credential in image
@@ -71,7 +72,8 @@ review gates pass.
 
 - Repository inspection only: current Packer and cloud-init inputs are not
   suitable for a disposable identity candidate.
-- No candidate-specific Packer template or cloud-init input has been built.
+- A separate candidate Packer template and cloud-init template are committed,
+  but have not yet been validated or run.
 - No image has been built or booted; no credentials have been generated.
 - No VM, production configuration, or persistent overlay has been modified.
 - No authorized VM command interface is available in this workflow.
@@ -109,9 +111,11 @@ ssh-keygen -q -t ed25519 -N '' -f "$CANDIDATE_DIR/operator_ed25519"
 ```
 
 From the repository's `packer/` directory, initialize and validate the
-candidate template before building:
+candidate template before building. Set the key directory again in this shell:
 
 ```sh
+CANDIDATE_DIR="$HOME/.cache/goober-identity-candidate"
+test -f "$CANDIDATE_DIR/operator_ed25519" && test -f "$CANDIDATE_DIR/operator_ed25519.pub"
 packer init identity-candidate.pkr.hcl
 packer validate \
   -var "operator_ssh_public_key=$(cat "$CANDIDATE_DIR/operator_ed25519.pub")" \
