@@ -7,6 +7,7 @@ import os
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import threading
 from pathlib import Path
@@ -130,24 +131,25 @@ class RestrictedExecutor:
         except SandboxCgroupError as exc:
             raise SandboxUnavailable("Unable to enforce per-sandbox cgroup limits") from exc
 
-        def limits():
-            import resource
-            cgroup.attach_current_process()
-            resource.setrlimit(resource.RLIMIT_CPU, (self.timeout_seconds, self.timeout_seconds))
-            resource.setrlimit(resource.RLIMIT_FSIZE, (self.output_limit, self.output_limit))
-            resource.setrlimit(resource.RLIMIT_AS, (self.memory_limit_bytes, self.memory_limit_bytes))
-            resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-            resource.setrlimit(resource.RLIMIT_NOFILE, (32, 32))
-            if hasattr(resource, "RLIMIT_NPROC"):
-                resource.setrlimit(resource.RLIMIT_NPROC, (32, 32))
+        launcher = Path(__file__).with_name("sandbox_launcher.py")
+        if not launcher.is_file():
+            try:
+                cgroup.cleanup()
+            except SandboxCgroupError as exc:
+                raise SandboxUnavailable("Unable to clean up sandbox cgroup") from exc
+            raise SandboxUnavailable("The trusted sandbox launcher is missing")
+        launch_command = [
+            sys.executable, str(launcher), str(cgroup.path),
+            str(self.timeout_seconds), str(self.output_limit),
+            str(self.memory_limit_bytes), "--", *command,
+        ]
 
         with tempfile.TemporaryFile() as stdout_file, tempfile.TemporaryFile() as stderr_file:
             try:
                 process = subprocess.Popen(
-                    command, stdin=subprocess.DEVNULL, stdout=stdout_file, stderr=stderr_file,
+                    launch_command, stdin=subprocess.DEVNULL, stdout=stdout_file, stderr=stderr_file,
                     close_fds=True, cwd="/",
                     env={"PATH": "/usr/bin:/bin", "HOME": "/nonexistent"},
-                    preexec_fn=limits if os.name == "posix" else None,
                     start_new_session=True,
                 )
                 try:
