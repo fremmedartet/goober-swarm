@@ -121,6 +121,14 @@ class TestSnapshotHarvestPlanner(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.plan([entry("a", b"x") | {"size": True}])
 
+    def test_rejects_baseline_file_and_descendant_paths_in_either_order(self):
+        parent = entry("config", b"file")
+        child = entry("config/app.yml", b"nested")
+        for entries in ([parent, child], [child, parent]):
+            with self.subTest(entries=[item["path"] for item in entries]):
+                with self.assertRaisesRegex(ValueError, "file and descendant"):
+                    self.plan(entries)
+
     def test_rejects_symlink_root(self):
         alias = self.base / "alias"
         alias.symlink_to(self.snapshot, target_is_directory=True)
@@ -320,6 +328,21 @@ class TestSnapshotWorkspaceConflicts(unittest.TestCase):
         unsafe = self.make_plan("add", "../escape", new=entry("x", b"x"))
         with self.assertRaises((ValueError, SnapshotError)):
             self.check([], unsafe)
+
+    def test_rejects_forged_plan_with_file_and_descendant_paths(self):
+        def addition(path, data):
+            item = entry(path, data)
+            return {"action": "add", "path": path, "baseline_sha256": None,
+                    "snapshot_sha256": item["sha256"], "size": item["size"],
+                    "executable": item["executable"]}
+
+        forged = {"status": "planned", "snapshot_id": TEST_SNAPSHOT_ID,
+                  "workspace_id": TEST_WORKSPACE_ID, "files": 0, "bytes": 0,
+                  "changed_files": 2,
+                  "plan": [addition("config", b"file"),
+                           addition("config/app.yml", b"nested")]}
+        with self.assertRaisesRegex(ValueError, "file and descendant"):
+            self.check([], forged)
 
     def test_planner_carries_snapshot_and_workspace_identity(self):
         snapshot = self.root / "snapshot"
