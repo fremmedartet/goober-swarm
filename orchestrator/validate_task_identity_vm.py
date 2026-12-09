@@ -82,8 +82,8 @@ def _account_status(username):
         raise RuntimeError("unexpected task account status response")
     return fields[1]
 
-def _protected_paths(operator_home, cgroup_root, extra_paths):
-    values = [operator_home, "/mnt/orchestrator", cgroup_root, *extra_paths]
+def _protected_paths(operator_home, cgroup_root, extra_paths, orchestrator_path="/mnt/orchestrator"):
+    values = [operator_home, orchestrator_path, cgroup_root, *extra_paths]
     result = []
     seen = set()
     for raw in values:
