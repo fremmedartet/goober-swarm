@@ -69,3 +69,10 @@ end-to-end benchmark evidence.
 ### Evidence coverage and supersession
 
 `GET /api/provider-evidence/readiness?provider_id=...` (optionally with `model_id=...`) reports the latest evidence status for each of the five evidence types. A model-specific record overrides provider-wide evidence for that type; otherwise provider-wide evidence applies. A newer unverified, rejected, or expired record supersedes an older record in the same scope, so stale approval cannot silently survive a correction or expiry. The response is explicitly advisory and does not change registry verification, pricing classification, routing, or candidate approval.
+
+
+### Benchmark API and trust boundary
+
+The authenticated benchmark API exposes versioned case definitions at `GET /api/benchmarks/cases`, synthetic data-only fixtures at `GET /api/benchmarks/fixtures`, and aggregate recorded results at `GET /api/benchmarks`. `POST /api/benchmarks/runs` accepts explicit adjudications plus independent per-case measurements, with zero-cost default and bounded cost/runtime ceilings. Adjudication and measurement case IDs must match exactly. The endpoint only records supplied results; it never invokes a provider, model, shell, or candidate code. Raw prompts, responses, and evidence text are not persisted. Recorded scores remain externally supplied attestations, not automatic model-quality certification or Scout approval.
+
+Benchmark history writes are serialized within the process, reject symlink/non-regular-file reads, and use owner-only temporary files, file fsync, atomic replacement, and directory fsync. This is process-local serialization, not a cross-process locking protocol.
