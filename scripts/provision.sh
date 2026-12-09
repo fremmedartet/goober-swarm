@@ -219,6 +219,12 @@ Environment="WATCHFILES_FORCE_POLLING=true"
 ExecStart=/usr/bin/python3 -m uvicorn main:app --host 0.0.0.0 --port 5700 --reload --timeout-graceful-shutdown 1
 Restart=always
 RestartSec=3
+# Aggregate ceilings for the orchestrator and every child CLI/sandbox process.
+# The VM is provisioned with 8 GiB RAM and 4 vCPUs; Chrome runs in its own service.
+MemoryHigh=5G
+MemoryMax=6G
+TasksMax=512
+CPUQuota=350%
 
 [Install]
 WantedBy=multi-user.target
