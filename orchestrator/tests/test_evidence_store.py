@@ -102,6 +102,36 @@ class EvidenceStoreTests(unittest.TestCase):
         self.assertEqual(len(self.store.current_verified("openrouter", "pricing", "openrouter/vendor/model-a")), 1)
         self.assertEqual(self.store.current_verified("openrouter", "pricing", "openrouter/vendor/model-b"), [])
 
+    def test_newer_rejected_record_supersedes_older_verified_record(self):
+        first = self.add()
+        self.store.review(first["id"], "verify", "reviewer", "Checked published price")
+        second = self.add(claim="Corrected price claim")
+        self.store.review(second["id"], "reject", "reviewer", "Source no longer supports claim")
+        self.assertEqual(self.store.current_verified("openrouter", "pricing"), [])
+        self.assertEqual(self.store.readiness("openrouter")["reviewed_evidence_coverage"]["pricing"]["status"], "rejected")
+
+    def test_readiness_uses_provider_wide_and_model_specific_scope_safely(self):
+        for kind in ("pricing", "quotas", "terms", "regions", "retention"):
+            row = self.add(evidence_type=kind)
+            self.store.review(row["id"], "verify", "reviewer", "Reviewed provider-level policy")
+        ready = self.store.readiness("openrouter", "openrouter/vendor/model-a")
+        self.assertTrue(ready["complete"])
+        self.assertEqual(ready["missing_or_unverified"], [])
+        override = self.add(evidence_type="pricing", model_id="openrouter/vendor/model-a")
+        self.assertEqual(self.store.readiness("openrouter", "openrouter/vendor/model-a")["reviewed_evidence_coverage"]["pricing"]["status"], "unverified")
+        self.store.review(override["id"], "verify", "reviewer", "Reviewed exact model price")
+        self.assertEqual(self.store.readiness("openrouter", "openrouter/vendor/model-a")["reviewed_evidence_coverage"]["pricing"]["evidence_id"], override["id"])
+        self.assertEqual(self.store.readiness("openrouter", "openrouter/vendor/model-b")["reviewed_evidence_coverage"]["pricing"]["evidence_id"], row["id"] if row["evidence_type"] == "pricing" else self.store._latest_by_scope("openrouter", "pricing")[None]["id"])
+
+    def test_expired_latest_record_does_not_fall_back_to_older_verified_record(self):
+        first = self.add()
+        self.store.review(first["id"], "verify", "reviewer", "Reviewed")
+        second = self.add()
+        self.now[0] += 86401
+        status = self.store.readiness("openrouter")["reviewed_evidence_coverage"]["pricing"]["status"]
+        self.assertEqual(status, "expired")
+        self.assertEqual(self.store.current_verified("openrouter", "pricing"), [])
+
 
 if __name__ == "__main__":
     unittest.main()
