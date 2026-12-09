@@ -71,6 +71,8 @@ class EvidenceStoreTests(unittest.TestCase):
             "https://user:pass@openrouter.ai/pricing",
             "https://openrouter.ai/pricing#fragment",
             "https://openrouter.ai:444/pricing",
+            "https://openrouter.ai:99999/pricing",
+            "https://[::1]/pricing",
         ):
             with self.subTest(url=url), self.assertRaises(ValueError):
                 self.add(source_url=url)
