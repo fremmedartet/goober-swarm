@@ -55,7 +55,7 @@ class EvidenceStoreTests(unittest.TestCase):
     def test_expired_evidence_is_not_current_and_cannot_be_verified(self):
         row = self.add()
         self.now[0] += 86401
-        self.assertEqual(self.store.list()[0]["effective_status"], "unverified")
+        self.assertEqual(self.store.list()[0]["effective_status"], "expired")
         with self.assertRaisesRegex(ValueError, "expired"):
             self.store.review(row["id"], "verify", "operator", "Too old")
         with self.assertRaisesRegex(ValueError, "future Unix timestamp"):
