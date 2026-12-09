@@ -45,5 +45,6 @@ runcmd:
   - [passwd, -l, goober-task]
   - [install, -d, -o, root, -g, root, -m, "0700", /mnt/orchestrator]
   - [chmod, "0700", /home/aiuser]
+  - [systemctl, reload, ssh.service]
   - [systemctl, daemon-reload]
   - [systemctl, enable, --now, goober-identity-candidate.service]
