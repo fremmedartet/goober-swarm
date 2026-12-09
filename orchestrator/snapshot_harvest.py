@@ -281,6 +281,7 @@ def _validate_conflict_plan(plan, baseline, cfg):
     previous = None
     seen = set()
     proposed_bytes = 0
+    proposed_files = 0
     for item in items:
         fields = {"action", "path", "baseline_sha256", "snapshot_sha256", "size", "executable"}
         if not isinstance(item, dict) or set(item) != fields:
@@ -305,6 +306,7 @@ def _validate_conflict_plan(plan, baseline, cfg):
             if not isinstance(item["executable"], bool):
                 raise ValueError("invalid addition executable flag")
             proposed_bytes += item["size"]
+            proposed_files += 1
         elif action == "update":
             if old is None or item["baseline_sha256"] != old["sha256"]:
                 raise ValueError("forged snapshot update")
@@ -318,6 +320,7 @@ def _validate_conflict_plan(plan, baseline, cfg):
                     old["sha256"], old["size"], old["executable"]):
                 raise ValueError("no-op snapshot update")
             proposed_bytes += item["size"]
+            proposed_files += 1
         elif action == "delete":
             if old is None or item["baseline_sha256"] != old["sha256"]:
                 raise ValueError("forged snapshot deletion")
@@ -328,6 +331,8 @@ def _validate_conflict_plan(plan, baseline, cfg):
         if proposed_bytes > cfg["max_total_bytes"]:
             raise ValueError("proposed snapshot content exceeds total size limit")
         validated.append((path, action, old))
+    if plan["files"] < proposed_files or plan["bytes"] < proposed_bytes:
+        raise ValueError("snapshot plan counters understate proposed files or bytes")
     return validated
 
 
