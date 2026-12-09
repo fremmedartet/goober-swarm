@@ -12,6 +12,8 @@ from pathlib import Path
 from repo_snapshot import DEFAULT_LIMITS, SnapshotError, _excluded, _same_object
 
 _DIGEST = re.compile(r"^[0-9a-f]{64}$")
+_SNAPSHOT_ID = re.compile(r"^[0-9a-f]{64}$")
+_WORKSPACE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 _CHUNK = 128 * 1024
 
 
@@ -62,11 +64,34 @@ def _validate_baseline(entries, cfg):
     return baseline
 
 
-def plan_snapshot_changes(snapshot_root, baseline_entries, *, limits=None):
+def _validate_baseline_record(record, cfg, *, expected_snapshot_id=None, expected_workspace_id=None):
+    """Validate the identity-bearing record returned by SnapshotBaselineStore.load()."""
+    fields = {"snapshot_id", "workspace_id", "files", "bytes", "entries"}
+    if not isinstance(record, dict) or set(record) != fields:
+        raise ValueError("malformed snapshot baseline record")
+    snapshot_id, workspace_id = record["snapshot_id"], record["workspace_id"]
+    if not isinstance(snapshot_id, str) or not _SNAPSHOT_ID.fullmatch(snapshot_id):
+        raise ValueError("invalid baseline snapshot_id")
+    if not isinstance(workspace_id, str) or not _WORKSPACE_ID.fullmatch(workspace_id):
+        raise ValueError("invalid baseline workspace_id")
+    if expected_snapshot_id is not None and snapshot_id != expected_snapshot_id:
+        raise SnapshotError("baseline snapshot identity does not match trusted task identity")
+    if expected_workspace_id is not None and workspace_id != expected_workspace_id:
+        raise SnapshotError("baseline workspace identity does not match trusted task identity")
+    baseline = _validate_baseline(record["entries"], cfg)
+    files, total = record["files"], sum(item["size"] for item in baseline.values())
+    if isinstance(files, bool) or not isinstance(files, int) or files != len(baseline):
+        raise ValueError("baseline record file count mismatch")
+    if isinstance(record["bytes"], bool) or not isinstance(record["bytes"], int) or record["bytes"] != total:
+        raise ValueError("baseline record byte count mismatch")
+    return snapshot_id, workspace_id, baseline
+
+
+def plan_snapshot_changes(snapshot_root, baseline_record, *, limits=None):
     """Return a deterministic add/update/delete plan without touching a live repo.
 
-    The root path and baseline must be selected and retained by trusted orchestrator
-    code. This function validates baseline shape, but cannot authenticate its origin.
+    The baseline record must come from SnapshotBaselineStore.load() and be retained
+    in trusted orchestrator task state. This validates its identity-bearing shape.
     """
     cfg = dict(DEFAULT_LIMITS)
     if limits is not None:
@@ -77,7 +102,7 @@ def plan_snapshot_changes(snapshot_root, baseline_entries, *, limits=None):
         if isinstance(value, bool) or not isinstance(value, int) or value < 1:
             raise ValueError(f"{key} must be a positive integer")
 
-    baseline = _validate_baseline(baseline_entries, cfg)
+    snapshot_id, workspace_id, baseline = _validate_baseline_record(baseline_record, cfg)
     root = Path(snapshot_root)
     root_before = os.lstat(root)
     if not stat.S_ISDIR(root_before.st_mode):
@@ -118,6 +143,8 @@ def plan_snapshot_changes(snapshot_root, baseline_entries, *, limits=None):
         })
     return {
         "status": "planned",
+        "snapshot_id": snapshot_id,
+        "workspace_id": workspace_id,
         "files": counters["files"],
         "bytes": counters["bytes"],
         "changed_files": len(plan),
@@ -205,7 +232,7 @@ def _walk_snapshot(directory_fd, root_dev, prefix, depth, cfg, counters, harvest
 
 def _validate_conflict_plan(plan, baseline, cfg):
     if not isinstance(plan, dict) or set(plan) != {
-            "status", "files", "bytes", "changed_files", "plan"}:
+            "status", "snapshot_id", "workspace_id", "files", "bytes", "changed_files", "plan"}:
         raise ValueError("malformed snapshot plan")
     if plan["status"] != "planned":
         raise ValueError("snapshot plan is not in planned state")
@@ -305,11 +332,13 @@ def _open_workspace_parent(root_fd, root_stat, path):
         raise
 
 
-def check_snapshot_plan_conflicts(workspace_root, baseline_entries, plan, *, limits=None):
+def check_snapshot_plan_conflicts(workspace_root, baseline_record, plan, *,
+                                  expected_snapshot_id, expected_workspace_id, limits=None):
     """Read-only descriptor-relative comparison of planned targets with their baseline.
 
-    The caller must provide an immutable orchestrator-owned baseline. This function
-    validates its shape, not its provenance, and never writes to the workspace.
+    The baseline record must come from SnapshotBaselineStore.load(). The expected
+    IDs must come from trusted orchestrator task state, not the plan or task process.
+    The plan must match both identities before the workspace is opened.
     """
     cfg = dict(DEFAULT_LIMITS)
     if limits is not None:
@@ -319,7 +348,12 @@ def check_snapshot_plan_conflicts(workspace_root, baseline_entries, plan, *, lim
     for key, value in cfg.items():
         if isinstance(value, bool) or not isinstance(value, int) or value < 1:
             raise ValueError(f"{key} must be a positive integer")
-    baseline = _validate_baseline(baseline_entries, cfg)
+    snapshot_id, workspace_id, baseline = _validate_baseline_record(
+        baseline_record, cfg, expected_snapshot_id=expected_snapshot_id,
+        expected_workspace_id=expected_workspace_id)
+    if (not isinstance(plan, dict) or plan.get("snapshot_id") != snapshot_id
+            or plan.get("workspace_id") != workspace_id):
+        raise SnapshotError("snapshot plan identity does not match trusted baseline")
     items = _validate_conflict_plan(plan, baseline, cfg)
 
     root = Path(workspace_root)
