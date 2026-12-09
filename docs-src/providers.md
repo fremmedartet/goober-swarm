@@ -362,6 +362,8 @@ Prepare both the source code and a running Goober Swarm deployment for continuou
 
 ### Dedicated deployment and remote operations channel
 
+The detailed [SSH deployment broker design](ssh-deployment.md) defines the proposed trust boundary, request contract, credential handling, deployment transaction, approvals, failure behavior, and acceptance tests. It is design-only; no remote access is implemented.
+
 Plan for a dedicated, SSH-based deployment and host-operations capability if the product
 needs to manage provisioned VMs beyond the current image/provisioning workflow. Treat
 this as a separate privileged control-plane integration—not as an unrestricted shell
