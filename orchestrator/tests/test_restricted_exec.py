@@ -8,6 +8,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import restricted_exec as R  # noqa: E402
+import sandbox_launcher as L  # noqa: E402
 
 
 class FakeCgroup:
@@ -21,6 +22,16 @@ class FakeCgroup:
     def cleanup(self):
         self.cleaned = True
 
+
+class TestSandboxLauncher(unittest.TestCase):
+    def test_attaches_and_sets_limits_before_exec(self):
+        with tempfile.TemporaryDirectory() as td:
+            cgroup = Path(td)
+            with mock.patch.object(L.os, 'getpid', return_value=9876), mock.patch.object(L.resource, 'setrlimit') as setrlimit, mock.patch.object(L.os, 'execv') as execv:
+                L.prepare_and_exec(str(cgroup), 7, 8192, 4096, ['/usr/bin/bwrap', '--version'])
+            self.assertEqual((cgroup / 'cgroup.procs').read_text(), '9876')
+            self.assertEqual(setrlimit.call_count, 5)
+            execv.assert_called_once_with('/usr/bin/bwrap', ['/usr/bin/bwrap', '--version'])
 
 class TestRestrictedExecutor(unittest.TestCase):
     def test_requires_existing_rootfs_and_bounded_limits(self):
@@ -121,33 +132,33 @@ class TestRestrictedExecutor(unittest.TestCase):
             work = Path(td) / "work"
             work.mkdir()
             def fake_popen(command, **kwargs):
-                self.assertIn("--unshare-all", command)
-                self.assertIn("--clearenv", command)
-                self.assertIn("--ro-bind", command)
-                self.assertNotIn("--bind", command)
-                self.assertNotIn(str(work), command)
-                self.assertNotIn("--share-net", command)
-                workspace_tmpfs = command.index("--tmpfs")
-                self.assertEqual(command[workspace_tmpfs - 2], "--size")
-                self.assertEqual(command[workspace_tmpfs - 1], str(R.MAX_WORKSPACE_TMPFS_BYTES))
-                self.assertEqual(command[workspace_tmpfs + 1], "/workspace")
-                tmpfs_index = command.index("--tmpfs", workspace_tmpfs + 1)
-                self.assertEqual(command[tmpfs_index - 2], "--size")
-                self.assertEqual(command[tmpfs_index - 1], str(R.MAX_TMPFS_BYTES))
-                self.assertEqual(command[tmpfs_index + 1], "/tmp")
+                self.assertEqual(Path(command[1]).name, "sandbox_launcher.py")
+                self.assertEqual(command[2], "/delegated/fake-cgroup")
+                separator = command.index("--")
+                bubblewrap_command = command[separator + 1:]
+                self.assertIn("--unshare-all", bubblewrap_command)
+                self.assertIn("--clearenv", bubblewrap_command)
+                self.assertIn("--ro-bind", bubblewrap_command)
+                self.assertNotIn("--bind", bubblewrap_command)
+                self.assertNotIn(str(work), bubblewrap_command)
+                self.assertNotIn("--share-net", bubblewrap_command)
+                workspace_tmpfs = bubblewrap_command.index("--tmpfs")
+                self.assertEqual(bubblewrap_command[workspace_tmpfs - 2], "--size")
+                self.assertEqual(bubblewrap_command[workspace_tmpfs - 1], str(R.MAX_WORKSPACE_TMPFS_BYTES))
+                self.assertEqual(bubblewrap_command[workspace_tmpfs + 1], "/workspace")
+                tmpfs_index = bubblewrap_command.index("--tmpfs", workspace_tmpfs + 1)
+                self.assertEqual(bubblewrap_command[tmpfs_index - 2], "--size")
+                self.assertEqual(bubblewrap_command[tmpfs_index - 1], str(R.MAX_TMPFS_BYTES))
+                self.assertEqual(bubblewrap_command[tmpfs_index + 1], "/tmp")
                 self.assertEqual(kwargs["env"], {"PATH": "/usr/bin:/bin", "HOME": "/nonexistent"})
                 self.assertTrue(kwargs["start_new_session"])
-                with mock.patch("resource.setrlimit") as setrlimit:
-                    kwargs["preexec_fn"]()
-                limits = {call.args[0]: call.args[1] for call in setrlimit.call_args_list}
-                import resource
-                self.assertEqual(limits[resource.RLIMIT_AS],
-                                 (R.DEFAULT_MEMORY_LIMIT_BYTES, R.DEFAULT_MEMORY_LIMIT_BYTES))
-                self.assertEqual(limits[resource.RLIMIT_CORE], (0, 0))
+                self.assertNotIn("preexec_fn", kwargs)
+                cgroup.attach_current_process()
                 process = mock.Mock(pid=1234, returncode=0)
                 process.communicate.return_value = (None, None)
                 return process
             cgroup = FakeCgroup()
+            cgroup.path = Path("/delegated/fake-cgroup")
             with mock.patch.dict(R.os.environ, {"GOOBER_SANDBOX_CGROUP_ROOT": "/delegated"}), mock.patch.object(R.SandboxCgroup, "create", return_value=cgroup) as create_cgroup, mock.patch.object(R.shutil, "which", return_value="/usr/bin/bwrap"), mock.patch.object(R.subprocess, "Popen", side_effect=fake_popen):
                 result = R.RestrictedExecutor(root).run(["/bin/python", "-c", "pass"], work)
             create_cgroup.assert_called_once_with("/delegated", memory_limit_bytes=R.DEFAULT_MEMORY_LIMIT_BYTES)
