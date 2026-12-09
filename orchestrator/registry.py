@@ -25,6 +25,8 @@ from dataclasses import dataclass, field, asdict
 from pathlib import Path
 from typing import Dict, List, Optional
 
+from discovery_sources import DiscoverySource, OpenRouterCatalogueSource
+
 REGISTRY_FILE = Path.home() / ".config" / "goober" / "registry.json"
 
 FREE_RECURRING = "FREE_RECURRING"   # free to use again and again (no account or a free account; pool rotates)
@@ -431,85 +433,72 @@ class Registry:
         """Classifications the swarm may treat as usable now (never UNKNOWN as free)."""
         return [FREE_RECURRING, FREE_LIMITED, LOCAL]
 
-    # ---------- safe, manual discovery (issue 7.4) ----------
-    def discover_openrouter(self, fetcher=None, limit: int = 30) -> List[dict]:
-        """Import unknown candidates from OpenRouter's public catalogue; never verify or activate them.
+    # ---------- provider-neutral catalogue discovery (issue 7.4) ----------
+    def register_discovery_source(self, source_id: str, source: DiscoverySource):
+        """Register an explicit adapter; source IDs are local keys, not arbitrary URLs."""
+        if not isinstance(source_id, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", source_id):
+            raise ValueError("discovery source id is invalid")
+        if not isinstance(getattr(source, "source_id", None), str) or not isinstance(
+            getattr(source, "provider_id", None), str
+        ) or not callable(getattr(source, "fetch_models", None)):
+            raise ValueError("discovery source does not implement the adapter contract")
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", source.provider_id):
+            raise ValueError("discovery source provider id is invalid")
+        self.discovery_sources[source_id] = source
 
-        This deliberately does not send credentials or prompts. Public catalogue metadata is only
-        a lead: every imported model remains UNKNOWN/unverified until official terms, pricing and
-        capabilities are independently checked.
-        """
-        limit = max(1, min(int(limit), 30))
-        url = "https://openrouter.ai/api/v1/models"
-        if fetcher is None:
-            req = urllib.request.Request(url, headers={"Accept": "application/json",
-                                                       "User-Agent": "GooberSwarm-discovery/1.0"})
-            with urllib.request.urlopen(req, timeout=8) as response:
-                payload = response.read(4 * 1024 * 1024 + 1)
-        else:
-            payload = fetcher(url)
-        if isinstance(payload, str):
-            payload = payload.encode("utf-8")
-        if not isinstance(payload, bytes) or len(payload) > 4 * 1024 * 1024:
-            raise ValueError("OpenRouter catalogue response is invalid or exceeds 4 MiB")
-        try:
-            rows = json.loads(payload).get("data")
-        except (ValueError, AttributeError, TypeError):
-            raise ValueError("OpenRouter catalogue returned invalid JSON") from None
-        if not isinstance(rows, list):
-            raise ValueError("OpenRouter catalogue is missing its data list")
-
+    def discover_models(self, source_id: str, fetcher=None, limit: int = 30) -> List[dict]:
+        """Import unknown catalogue candidates from a registered source without verifying them."""
+        source = self.discovery_sources.get(source_id)
+        if source is None:
+            raise ValueError("discovery source is not registered")
+        rows = source.fetch_models(fetcher=fetcher, limit=max(1, min(int(limit), 30)))
         discovered = []
         for row in rows:
-            if len(discovered) >= limit:
-                break
             if not isinstance(row, dict):
                 continue
-            upstream_id = row.get("id")
-            if not isinstance(upstream_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,239}", upstream_id):
+            upstream_id = row.get("upstream_id")
+            canonical_id = row.get("canonical_id")
+            if not isinstance(upstream_id, str) or not re.fullmatch(
+                r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,239}", upstream_id
+            ):
                 continue
-            model_id = "openrouter/" + upstream_id
-            if model_id in self.models:
+            expected_id = source.provider_id + "/" + upstream_id
+            if canonical_id != expected_id or expected_id in self.models:
                 continue
-            context = row.get("context_length")
-            if not isinstance(context, int) or isinstance(context, bool) or not 1 <= context <= 10_000_000:
+            context = row.get("context", 0)
+            if not isinstance(context, int) or isinstance(context, bool) or not 0 <= context <= 10_000_000:
                 context = 0
-            name = row.get("name")
-            if not isinstance(name, str):
-                name = ""
-            name = _safe_catalogue_text(name, 200)
-            pricing = row.get("pricing")
-            if not isinstance(pricing, dict):
-                pricing = {}
-            safe_pricing = {}
-            for key in ("prompt", "completion", "request", "image"):
-                value = pricing.get(key)
-                if isinstance(value, bool):
-                    continue
-                if isinstance(value, float) and not math.isfinite(value):
-                    continue
-                if isinstance(value, (str, int, float)):
-                    hint = _safe_catalogue_text(str(value), 80)
-                    if hint:
-                        safe_pricing[key] = hint
-            architecture = row.get("architecture")
-            modalities = architecture.get("input_modalities", []) if isinstance(architecture, dict) else []
-            safe_modalities = [_safe_catalogue_text(x, 40) for x in modalities[:12] if isinstance(x, str)] if isinstance(modalities, list) else []
+            name = _safe_catalogue_text(row.get("display_name", ""), 200)
+            pricing = row.get("pricing_hint") if isinstance(row.get("pricing_hint"), dict) else {}
+            modalities = row.get("input_modalities_hint") if isinstance(row.get("input_modalities_hint"), list) else []
+            safe_pricing = {
+                str(k)[:40]: _safe_catalogue_text(str(v), 80)
+                for k, v in pricing.items()
+                if isinstance(k, str) and isinstance(v, (str, int, float)) and not isinstance(v, bool)
+                and not (isinstance(v, float) and not math.isfinite(v))
+            }
+            safe_modalities = [_safe_catalogue_text(x, 40) for x in modalities[:12] if isinstance(x, str)]
             safe_modalities = [x for x in safe_modalities if x]
+            source_name = _safe_catalogue_text(getattr(source, "source_id", source_id), 80)
             record = ModelRecord(
-                id=model_id, provider_id="openrouter", classification=UNKNOWN, verified=False,
+                id=expected_id, provider_id=source.provider_id, classification=UNKNOWN, verified=False,
                 context=context,
                 note="Discovered from public catalogue; pricing, terms, access and capabilities are unverified.",
-                extra={"discovery_source": "openrouter-public-models", "upstream_id": upstream_id,
+                extra={"discovery_source": source_name, "upstream_id": upstream_id,
                        "display_name": name, "pricing_hint": safe_pricing,
-                       "input_modalities_hint": safe_modalities, "discovered_at": _now()})
-            self.models[model_id] = record
-            discovered.append({"id": model_id, "name": name, "context": context,
+                       "input_modalities_hint": safe_modalities, "discovered_at": _now()},
+            )
+            self.models[expected_id] = record
+            discovered.append({"id": expected_id, "name": name, "context": context,
                                "classification": UNKNOWN, "verified": False,
                                "pricing_hint": safe_pricing, "input_modalities_hint": safe_modalities})
         if discovered:
             self.save()
         return discovered
+
+    def discover_openrouter(self, fetcher=None, limit: int = 30) -> List[dict]:
+        """Backward-compatible OpenRouter entry point; all normalization uses its source adapter."""
+        return self.discover_models("openrouter", fetcher=fetcher, limit=limit)
 
     # ---------- bounded manual capability probe (issue 5 / 7.4) ----------
     def probe_openrouter_free_model(self, model_id: str, api_key: str, fetcher=None) -> dict:
