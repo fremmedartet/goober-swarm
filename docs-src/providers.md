@@ -272,3 +272,104 @@ Build a first-class browser tool exposed consistently to Goobers and the UI, wit
 
 The feature is complete only when a Goober can independently complete a representative multi-step browser workflow, report what it actually did, recover safely from ordinary page changes, and cannot escape its task's session or permission boundary. A Puppeteer server or MCP server may be the implementation; the user-facing capability and security contract are the requirements.
 
+
+## Secure human-task automation: the wider product goal {#human-task-automation}
+
+Browser automation is one part of a larger goal: Goober Swarm should be able to carry out as many useful, legitimate human-computer tasks as possible, through a small set of dependable built-in tools and a growing, curated tool marketplace. The product should feel capable across websites and desktop workflows without giving an autonomous agent unrestricted access to the operator's accounts, machine, money, or network.
+
+### Human workflows and logged-in accounts
+
+Support real, multi-step workflows rather than isolated page interactions: research, data entry, document and spreadsheet work, customer-support operations, scheduling, publishing, analytics, ecommerce administration, and marketing operations. Browser automation should support explicitly connected, logged-in accounts—for example, a user-authorized Google account—and retain sessions when the user chooses, while keeping each account and task isolated.
+
+For marketing, the intended capability includes researching platforms, creating or configuring advertising accounts, preparing campaign structure and creative, selecting audiences and placements, setting campaign schedules, reviewing previews and policy warnings, publishing when authorized, and monitoring results. This includes platforms such as Google Ads, but the design must be platform-neutral and must respect each provider's terms, account permissions, identity checks, and supported APIs.
+
+Authentication and account safety are first-class requirements:
+
+- Account connection is a deliberate operator action. Use supported OAuth or provider authorization flows where available; otherwise let the user complete login in a visible, controlled browser session. Never ask a Goober to collect, read, or relay passwords, one-time codes, recovery codes, or session cookies.
+- Support MFA and re-authentication by pausing for the account owner. Never bypass CAPTCHAs, MFA, identity checks, platform restrictions, or anti-abuse controls.
+- Bind a task to an explicit account/profile and disclose which account is active before consequential work. Do not silently use the operator's everyday browser profile or cross-contaminate cookies, storage, downloads, or history between accounts.
+- Prefer official platform APIs for supported operations; use browser interaction where APIs are unavailable or insufficient. Both paths must use the same permission, approval, budget, audit, and isolation policy.
+- Persistent sessions are encrypted at rest, access-controlled, revocable, scoped to an account, and excluded from prompts, logs, screenshots, benchmark artifacts, and marketplace extensions unless the user explicitly authorizes a narrowly defined operation. Provide clear disconnect, expiry, and session-reset controls.
+
+### Spending, budgets, and consequential actions
+
+A Goober may prepare campaigns and recommend spend, but money movement must be governed outside the model. A phrase in a prompt such as "spend up to $500" is not a security control. Implement a policy-enforced authorization object with at least:
+
+- Account and platform identity; permitted campaign/action types; currency; total and per-campaign spend ceilings; daily limits; start/end dates; and whether the authorization covers draft, publish, pause, or edit actions.
+- A preview of the exact campaign configuration and expected charges, followed by explicit operator approval before publishing or enabling spend. Show the account, currency, amount, billing cadence, schedule, and material settings in the approval.
+- A hard enforcement layer that checks every relevant create/update/publish action and, where possible, sets provider-side campaign/account caps as a second line of defence. Never rely solely on UI text, agent promises, or a provider setting that has not been verified.
+- Conservative defaults: no spend authorization by default; zero paid actions until approved; least privilege; narrow scope and expiry; no automatic budget increase; no transfer of unused budget to another account or campaign; and fail closed if limits, currency, billing semantics, or provider state are ambiguous.
+- A durable ledger of approved limits, reservations, actual spend observations, action receipts, and remaining authorized budget. Handle asynchronous reporting, time zones, taxes/fees, currency conversion, delayed billing, retries, and duplicate submissions conservatively. If actual spend cannot be reliably bounded or observed, pause and ask the operator.
+- Immediate pause/kill controls, alerts at configured thresholds, and a reconciliation step after actions. A retry must not duplicate a campaign or payment. Spending limits must be enforced independently of Goober process state and survive restarts.
+
+Require a fresh, human approval for other high-impact actions such as accepting legal terms, creating financial commitments, changing account ownership/security, sending bulk communications, publishing public content, deleting data, or granting third-party access. Approval should bind to the exact action and parameters, expire, be single-use where practical, and be invalidated if the action changes. Read-only research and reversible low-risk preparation can be more autonomous under policy.
+
+### Small secure built-in toolset
+
+Prefer a small number of composable, typed, auditable tools over giving every Goober arbitrary shell access or a large collection of overlapping integrations. The initial built-in families should cover:
+
+1. **Browser and computer:** inspect, navigate, interact, tabs, screenshots, downloads/uploads, dialogs, and task-scoped authenticated profiles.
+2. **Files and documents:** scoped workspace files, document/spreadsheet/PDF reading and editing, and safe artifact exchange.
+3. **Communication and scheduling:** email, calendar, messaging, and task scheduling through explicit connected accounts and recipient/action policies.
+4. **Research and data:** web research, structured extraction, APIs, tables, and bounded data transformations.
+5. **Code and command execution:** a supervised command runner with explicit argv, working directory, environment, filesystem, network, resource, and time policies.
+6. **Business operations:** reviewed connectors for advertising, ecommerce, CRM, analytics, and billing, each exposing narrow typed operations rather than unrestricted account access.
+
+Every tool has a versioned schema, declared capabilities and side effects, permission manifest, input/output limits, timeout and resource budgets, audit events, error contract, and test suite. Tools must not inherit ambient credentials or broader permissions from the orchestrator. The policy engine mediates every call, regardless of whether it originated from a model, browser, API connector, scheduled job, or UI.
+
+### Marketplace and extension trust
+
+Create a growing marketplace for additional tools, integrations, and workflow packs, but treat every extension as executable, potentially hostile code—not as trusted because it is listed or popular.
+
+- Separate publisher identity, source/provenance, version, permissions, dependencies, supported platforms, maintenance status, and security-review status. Sign immutable releases and verify signatures and hashes at install and load time.
+- Require a machine-readable least-privilege manifest: network destinations, account scopes, data classes, filesystem paths, command capabilities, secrets required, side effects, and resource limits. Explain permissions in human language before installation or authorization.
+- Review source and dependencies, scan packages, run static/dynamic analysis and adversarial tests, and maintain vulnerability reporting, revocation, quarantine, and rollback. Pin versions; no silent updates to privileged tools.
+- Run extensions out of process in isolated sandboxes with narrowly scoped, short-lived capabilities. Do not give marketplace code direct access to browser debugging ports, orchestrator internals, host sockets, credential stores, or other extensions' data.
+- Keep a curated built-in core distinct from community/unverified extensions. Make trust level visible; unreviewed extensions are disabled by default and cannot receive high-impact permissions. User approval cannot override platform-wide hard security prohibitions.
+- Provide a stable tool API and compatibility tests so extensions can evolve without coupling Goober prompts to a specific implementation.
+
+### Sandboxing and least privilege everywhere
+
+The disposable VM is a useful outer boundary, not a reason to run every task with the same privileges. Apply layered isolation per command, task, browser session, and extension:
+
+- Run commands with argv (never implicit shell interpolation), a minimal clean environment, explicit working directory, read-only base filesystem, dedicated writable scratch/workspace, and no access to host paths or other tasks' data.
+- Default to no network for code execution. When network is needed, use an explicit destination allowlist and controlled egress proxy; block metadata services, loopback/private/link-local/reserved ranges and internal control planes. Validate and pin actual destination addresses across redirects and subresources to address DNS rebinding/TOCTOU.
+- Apply CPU, memory, process, file-size, output, wall-time, disk, and concurrency limits. Kill process groups and clean up on cancellation, timeout, failure, and orchestrator restart.
+- Use stronger isolation for untrusted code and marketplace extensions (separate identities/containers or microVMs where practical, syscall restrictions, seccomp/AppArmor, namespaces, read-only mounts, and no ambient capabilities). Bubblewrap is an isolation primitive, not a complete hostile-code guarantee.
+- Separate secrets from task data. Issue short-lived, task-scoped credentials or brokered operations; never inject all account tokens into command environments. Redact secrets and sensitive personal data from logs and model-visible results.
+- Treat web pages, documents, emails, tool output, and extension output as untrusted input. Prompt injection must never grant new tool permissions or override operator policy.
+- Keep control-plane services, browser debugging, credential stores, and internal sockets unreachable from task sandboxes. Enforce resource and permission policy in the orchestrator or a separate trusted broker, not in agent prompts.
+
+### Security engineering and penetration-testing readiness
+
+Prepare both the source code and a running Goober Swarm deployment for continuous, authorized security testing. Security testing is a product capability and release discipline, not a one-off checklist.
+
+**Build-time and pre-release assurance**
+
+- Maintain a threat model and data-flow/privilege-boundary diagrams for the host app, VM, orchestrator, browser, command runner, provider credentials, connected accounts, marketplace, APIs, MCP, WebSockets, and Gooberverse.
+- Establish security-focused unit, integration, and property/fuzz tests for authentication, authorization, CSRF/origin checks, path traversal, command parsing, secret redaction, sandbox escape boundaries, SSRF, DNS rebinding, redirects/subresources, session isolation, tool manifests, approvals, budget enforcement, and audit integrity.
+- Add dependency and container/image scanning, secret scanning, static analysis, SBOM generation, signed build artifacts, reproducible build goals, and vulnerability alerts. Pin and review dependencies and privileged tool versions.
+- Create adversarial test fixtures for prompt injection, malicious pages/documents, hostile MCP servers, compromised extensions, malformed tool outputs, race conditions, retries, and partial failures. Tests must prove that untrusted content cannot change policy or escalate permissions.
+- Make security acceptance tests release gates. A test that was skipped, flaky, or unable to exercise the real boundary is not a pass.
+
+**Live-system pentesting**
+
+- Provide a dedicated disposable staging swarm with synthetic identities, synthetic Google/advertising accounts where available, fake customer data, and payment methods that cannot incur real charges. Production accounts and real advertising spend are out of scope for routine tests.
+- Offer an explicit pentest mode with a documented scope, target inventory, test window, rate limits, emergency stop, reset/rebuild procedure, and operator-visible activity log. Require explicit authorization before scanning any live deployment; never scan third-party platforms or other users' systems outside their terms and authorization.
+- Test externally reachable surfaces (web/API/MCP/WebSocket/Tailscale exposure), authentication and session handling, authorization/tenant isolation, browser and network egress, command and extension sandboxes, secret handling, persistence, update/install paths, and denial-of-service/resource limits.
+- Exercise realistic attack chains: prompt injection to tool misuse; malicious extension to credential/data access; SSRF through redirects/subresources; cross-task browser/session leakage; approval replay or parameter substitution; spend-limit bypass and duplicate campaign creation; sandbox escape attempts; and privilege escalation between Goobers.
+- Record findings with severity, exploitability, affected versions, reproducible evidence, owner, remediation, regression test, and retest status. Keep reports free of live secrets and personal data. Define a coordinated disclosure and security contact process.
+- Run scheduled dependency and configuration checks, periodic independent penetration tests, and targeted retests after material changes to auth, sandboxing, browser, marketplace, or money-moving workflows. Track remediation to closure.
+
+### Staged delivery and definition of done
+
+1. **Threat model and trust boundaries:** map identities, secrets, data, network paths, browser profiles, tool permissions, and high-impact actions. Resolve current gaps before adding more ambient capabilities.
+2. **Secure execution foundation:** harden per-command/task isolation, controlled egress, secret brokering, resource limits, cleanup, and audit. Verify isolation with hostile fixtures.
+3. **Browser and account foundation:** task-scoped browser contexts, explicit account connection and persistent-profile controls, robust navigation/redirect/subresource egress policy, accessible interactions, and recoverable sessions.
+4. **Approval and policy engine:** typed permissions, action classification, exact-action approvals, expiry/replay protection, emergency stop, and durable audit.
+5. **Business workflow pilot:** begin with read-only marketing research and draft campaign preparation in synthetic/test accounts. Add publishing only after approval gates are proven; add spend only after hard budget enforcement, provider-side caps where supported, reconciliation, and kill controls pass adversarial tests.
+6. **Built-in tools and marketplace:** ship a small reviewed core, then a signed, permissioned, sandboxed extension format with quarantine, rollback, and compatibility tests.
+7. **Security validation and rollout:** complete staging attack-chain tests, independent penetration testing, remediation and retesting; progressively enable real account connections and narrowly scoped workflows.
+
+The north star is broad task capability with narrow, explicit authority: Goobers may reason and coordinate freely, but tools enforce what they can read, change, publish, execute, and spend. A workflow is not production-ready until its permissions are understandable, its limits are enforced outside the model, its actions are auditable and reversible where possible, and its security boundaries have been tested adversarially.
+
