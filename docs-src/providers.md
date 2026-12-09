@@ -116,7 +116,7 @@ A separate `orchestrator/restricted_exec.py` adapter provides a fail-closed comm
 it requires a pre-provisioned minimal root filesystem and bubblewrap, disables network namespaces,
 binds only that root filesystem read-only plus an explicit writable benchmark workspace, clears
 the child environment, invokes argv without a shell, and enforces bounded wall time, CPU, address-space memory, file size,
-process count, open files, core dumps, and output. The root filesystem must contain real `/proc` and `/dev` directories for the namespace
+process count, open files, core dumps, and output. Its private `/tmp` is a size-capped 256 MiB tmpfs. The separately bind-mounted writable workspace is still host storage: callers must provide a quota-controlled disposable workspace before using this adapter for untrusted workloads. The root filesystem must contain real `/proc` and `/dev` directories for the namespace
 mounts. The caller-provided workspace must be an existing, empty directory; non-empty workspaces
 are rejected so existing repository or host files cannot be exposed accidentally. Create a fresh
 dedicated workspace for each run and collect only the intended outputs afterward. It does not
