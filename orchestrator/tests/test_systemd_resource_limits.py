@@ -21,6 +21,11 @@ class TestOrchestratorServiceLimits(unittest.TestCase):
         self.assertIn("MemoryMax=6G", directives)
         self.assertIn("TasksMax=512", directives)
         self.assertIn("CPUQuota=350%", directives)
+        self.assertIn("Delegate=cpu memory pids", directives)
+        self.assertIn(
+            'Environment="GOOBER_SANDBOX_CGROUP_ROOT=/sys/fs/cgroup/system.slice/ai-orchestrator.service"',
+            directives,
+        )
 
 
 if __name__ == "__main__":
