@@ -219,10 +219,10 @@ class TestSnapshotWorkspaceConflicts(unittest.TestCase):
                 return fd
 
             try:
-                with mock.patch("snapshot_harvest.os.dup", side_effect=fail_second_dup), \\
-                     mock.patch("snapshot_harvest.os.open", side_effect=track_open):
-                    with self.assertRaisesRegex(OSError, "injected dup failure"):
-                        snapshot_harvest._open_workspace_parent(root_fd, root_stat, "parent/file")
+                with mock.patch("snapshot_harvest.os.dup", side_effect=fail_second_dup):
+                    with mock.patch("snapshot_harvest.os.open", side_effect=track_open):
+                        with self.assertRaisesRegex(OSError, "injected dup failure"):
+                            snapshot_harvest._open_workspace_parent(root_fd, root_stat, "parent/file")
                 self.assertEqual(len(opened_children), 1)
                 with self.assertRaises(OSError):
                     os.fstat(opened_children[0])
