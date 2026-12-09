@@ -8,6 +8,24 @@ SSH may eventually support controlled deployment and host maintenance for provis
 
 The model may request a named operation with structured, untrusted arguments. A policy-enforcing broker—not the model, task process, browser, or extension—authenticates the caller, validates the request, obtains approval where required, selects a preconfigured target, and performs the fixed operation. The broker owns SSH credentials and the network connection. No private key, agent socket, SSH config, known-hosts file, or unrestricted SSH executable is mounted into task sandboxes.
 
+## Current repository deployment baseline (inspected 2026-12-09)
+
+The existing VM lifecycle is not yet a remote artifact deployment system:
+
+- `packer/ai-vm.pkr.hcl` builds `images/base/base-ai.qcow2` from the Ubuntu 24.04 cloud image and runs `scripts/provision.sh`. Packer currently authenticates its build SSH session with a configured username/password.
+- `packer/cloud-init/user-data` currently creates `aiuser` with a literal default password, leaves password login enabled, and enables keyboard-interactive authentication. This is a credential/bootstrap blocker: do not reuse that account or password as a broker identity, and do not expose this VM to a broker until password authentication is removed or replaced with a reviewed, unique, operator-controlled enrollment mechanism. Any migration must preserve a deliberate recovery path and be tested on a disposable image first.
+- `vm.sh up` starts QEMU with a persistent `images/session-overlay.qcow2` over the base image and forwards guest SSH port 22 to host loopback port 2222. The documented `ssh -p 2222 aiuser@127.0.0.1` path is an operator convenience, not a broker API or proof of host identity enrollment.
+- QEMU mounts the host's `orchestrator/` directory into the guest at `/mnt/orchestrator` using writable 9p. `ai-orchestrator.service` runs from that mount and enables Uvicorn reload. Consequently, source updates currently arrive through the host filesystem mount; there is no immutable application release artifact, remote staging directory, activation pointer, or application rollback transaction in this path.
+- The Packer QCOW2 image is a base-image build output; the persistent overlay contains VM state and must not be treated as a disposable application release artifact.
+
+These facts make a live-VM SSH prototype premature. First resolve SSH bootstrap/authentication and host-key enrollment, then define what is actually deployed (base image, application source, or a separately packaged release) and how rollback interacts with the persistent overlay and writable 9p source mount. Do not add a broker account to the current password-authenticated image as a shortcut.
+
+## Recommended first prototype
+
+Use a disposable synthetic SSH target in CI or a local test harness, with generated throwaway host keys and a test-only identity. Exercise only a read-only fixed operation such as `health.v1`; test host-key pinning, inventory selection, forced-command protocol validation, bounded output, timeout, and audit events. The test target must contain no real credentials, production data, or connection to a real VM. Keep this prototype isolated from the orchestrator API and Goober tools until its trust boundary is reviewed.
+
+A live VM pilot is gated on: removal of shared/default SSH credentials; unique host identity enrollment and pinned host keys; a documented dedicated account and server-side forced-command; a decision on the deployment artifact and rollback model; and verified network isolation. None of those gates is currently claimed complete.
+
 ## Components and trust separation
 
 1. **Request adapter (orchestrator):** accepts only a versioned operation identifier and schema-validated arguments. It cannot accept a host string, SSH option, arbitrary command, shell fragment, environment override, or filesystem path from a model.
