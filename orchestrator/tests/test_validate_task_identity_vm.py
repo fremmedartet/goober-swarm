@@ -14,7 +14,8 @@ class TestTaskIdentityVMValidation(unittest.TestCase):
         for token in ('for suffix in ("environ", "fd", "mem")',
                       'for index, item in enumerate(config["protected"])',
                       "os.O_WRONLY", "operator_signal_permission", "sudo_unavailable",
-                      "no_supplementary_groups"):
+                      "no_supplementary_groups", "operator.pw_uid",
+                      '"operator_pid": canary.pid', "canary.terminate()"):
             self.assertIn(token, V.TASK_PROBE)
 
     def test_probe_never_executes_task_supplied_commands(self):
@@ -45,6 +46,21 @@ class TestTaskIdentityVMValidation(unittest.TestCase):
                                        orchestrator_path=str(mount))
             self.assertIn((str(cgroup / "cgroup.procs"), False, False), paths)
             self.assertIn((str(cgroup / "cgroup.subtree_control"), False, False), paths)
+
+    def test_protected_paths_reject_symlinked_parent_components(self):
+        with tempfile.TemporaryDirectory() as root:
+            base = Path(root)
+            real = base / "real"
+            real.mkdir()
+            cgroup = base / "cgroup"
+            cgroup.mkdir()
+            (cgroup / "cgroup.procs").touch()
+            (cgroup / "cgroup.subtree_control").touch()
+            alias = base / "alias"
+            alias.symlink_to(real, target_is_directory=True)
+            with self.assertRaises(RuntimeError):
+                V._protected_paths(str(alias / "operator"), str(cgroup), [],
+                                   orchestrator_path=str(real))
 
     def test_locked_account_status_parser(self):
         completed = mock.Mock(returncode=0, stdout="goober-task L 2026-12-09 0 99999 7 -1\n")
