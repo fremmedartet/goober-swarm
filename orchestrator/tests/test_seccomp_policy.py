@@ -1,6 +1,8 @@
 """Tests for fail-closed seccomp filter compilation."""
 import ctypes
 import os
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -112,6 +114,43 @@ class TestSeccompPolicy(unittest.TestCase):
         self.assertEqual(int(fields[1]), -1, result)
         self.assertEqual(int(fields[2]), S.errno.EPERM, result)
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Bubblewrap integration requires Linux")
+    def test_bubblewrap_applies_exported_filter_to_workload(self):
+        bwrap = shutil.which("bwrap")
+        if not bwrap:
+            self.skipTest("bubblewrap is not installed on this runner")
+        probe = subprocess.run(
+            [bwrap, "--unshare-user", "--ro-bind", "/", "/", "--", "/usr/bin/true"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=15,
+        )
+        if probe.returncode != 0:
+            self.skipTest("runner cannot create Bubblewrap user namespaces: " + probe.stderr.strip()[:300])
+        fd = S.create_seccomp_filter_fd()
+        code = (
+            "import ctypes, os; libc=ctypes.CDLL(None, use_errno=True); "
+            "libc.ptrace.restype=ctypes.c_long; ctypes.set_errno(0); "
+            "result=libc.ptrace(0, 0, 0, 0); error=ctypes.get_errno(); "
+            "print(str(os.getpid()) + ',' + str(result) + ',' + str(error)); "
+            "raise SystemExit(0 if os.getpid() > 0 and result == -1 and error == 1 else 9)"
+        )
+        try:
+            command = [
+                bwrap, "--unshare-user", "--unshare-pid", "--ro-bind", "/", "/",
+                "--proc", "/proc", "--dev", "/dev", "--seccomp", str(fd),
+                "--", sys.executable, "-c", code,
+            ]
+            result = subprocess.run(
+                command, pass_fds=(fd,), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True, timeout=20, check=False,
+            )
+        finally:
+            os.close(fd)
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        fields = result.stdout.strip().split(",")
+        self.assertEqual(len(fields), 3, result.stdout)
+        self.assertGreater(int(fields[0]), 0)
+        self.assertEqual(int(fields[1]), -1)
+        self.assertEqual(int(fields[2]), 1)
     def test_missing_library_fails_closed(self):
         with mock.patch.object(S.ctypes.util, "find_library", return_value=None):
             with self.assertRaisesRegex(S.SeccompPolicyError, "unavailable"):
