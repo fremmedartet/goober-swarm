@@ -14,7 +14,7 @@ import subprocess
 import sys
 
 TASK_PROBE = r"""
-import json, os, signal, subprocess, sys
+import json, os, subprocess, sys
 config = json.loads(sys.argv[1])
 checks = []
 
@@ -33,7 +33,7 @@ def denied_open(path, directory=False):
 for item in config["protected"]:
     path, is_dir = item
     checks.append((("protected_" + str(len(checks))), denied_open(path, is_dir)
-                   and not os.access(path, os.R_OK | os.W_OK, effective_ids=True)))
+                   and not os.access(path, os.R_OK, effective_ids=True)\n                   and not os.access(path, os.W_OK, effective_ids=True)))
 
 pid = config["operator_pid"]
 for suffix in ("environ", "fd", "mem"):
