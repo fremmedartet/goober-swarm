@@ -46,6 +46,34 @@ The candidate build must satisfy all of the following:
   temporary credentials after the recovery test and retain only non-secret
   build evidence.
 
+## Isolated build-host prerequisites
+
+Run this only on a disposable Linux build host with no production VM data or
+credentials. Before initialization, confirm the host has:
+
+- A Packer CLI installation and network access to the configured Ubuntu cloud
+  image/checksum endpoints and the official QEMU plugin distribution.
+- QEMU system emulation and image tools (`qemu-system-x86_64` and `qemu-img`).
+- KVM support and permission to access `/dev/kvm`, because this template
+  explicitly selects `accelerator = "kvm"`.
+- An ISO creation utility such as `xorriso` or `mkisofs` for the
+  cloud-init CD generated from `cd_content`.
+
+Check prerequisites without printing credentials:
+
+```sh
+command -v packer
+command -v qemu-system-x86_64
+command -v qemu-img
+command -v xorriso || command -v mkisofs
+test -r /dev/kvm && test -w /dev/kvm
+```
+
+A missing prerequisite is a stop condition, not a reason to change the
+candidate template to use a weaker or unverified build mode. The commands
+above are preflight checks only; they do not initialize Packer or validate
+the template.
+
 ## Operator recovery gate
 
 Before testing task isolation:
