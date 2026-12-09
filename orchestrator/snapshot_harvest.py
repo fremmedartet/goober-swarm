@@ -420,6 +420,13 @@ def check_snapshot_plan_conflicts(workspace_root, baseline_record, plan, *,
                         after = os.fstat(file_fd)
                         if size != opened.st_size or not _same_object(opened, after):
                             raise SnapshotError("workspace target changed while reading")
+                        try:
+                            target_after = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+                        except OSError as exc:
+                            raise SnapshotError("workspace target disappeared during conflict check") from exc
+                        if (not stat.S_ISREG(target_after.st_mode) or target_after.st_nlink != 1
+                                or not _same_object(opened, target_after)):
+                            raise SnapshotError("workspace target was replaced during conflict check")
                         current = (digest.hexdigest(), size, bool(opened.st_mode & 0o111))
                         expected = (old["sha256"], old["size"], old["executable"])
                         conflict = current != expected
