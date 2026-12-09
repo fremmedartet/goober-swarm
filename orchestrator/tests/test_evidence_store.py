@@ -111,7 +111,9 @@ class EvidenceStoreTests(unittest.TestCase):
         self.assertEqual(self.store.readiness("openrouter")["reviewed_evidence_coverage"]["pricing"]["status"], "rejected")
 
     def test_readiness_uses_provider_wide_and_model_specific_scope_safely(self):
-        for kind in ("pricing", "quotas", "terms", "regions", "retention"):
+        provider_price = self.add(evidence_type="pricing")
+        self.store.review(provider_price["id"], "verify", "reviewer", "Reviewed provider-level pricing")
+        for kind in ("quotas", "terms", "regions", "retention"):
             row = self.add(evidence_type=kind)
             self.store.review(row["id"], "verify", "reviewer", "Reviewed provider-level policy")
         ready = self.store.readiness("openrouter", "openrouter/vendor/model-a")
@@ -121,7 +123,7 @@ class EvidenceStoreTests(unittest.TestCase):
         self.assertEqual(self.store.readiness("openrouter", "openrouter/vendor/model-a")["reviewed_evidence_coverage"]["pricing"]["status"], "unverified")
         self.store.review(override["id"], "verify", "reviewer", "Reviewed exact model price")
         self.assertEqual(self.store.readiness("openrouter", "openrouter/vendor/model-a")["reviewed_evidence_coverage"]["pricing"]["evidence_id"], override["id"])
-        self.assertEqual(self.store.readiness("openrouter", "openrouter/vendor/model-b")["reviewed_evidence_coverage"]["pricing"]["evidence_id"], row["id"] if row["evidence_type"] == "pricing" else self.store._latest_by_scope("openrouter", "pricing")[None]["id"])
+        self.assertEqual(self.store.readiness("openrouter", "openrouter/vendor/model-b")["reviewed_evidence_coverage"]["pricing"]["evidence_id"], provider_price["id"])
 
     def test_expired_latest_record_does_not_fall_back_to_older_verified_record(self):
         first = self.add()
