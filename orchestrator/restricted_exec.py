@@ -8,6 +8,7 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import threading
 from pathlib import Path
 
 MAX_TIMEOUT_SECONDS = 60
@@ -16,6 +17,8 @@ MAX_TMPFS_BYTES = 256 * 1024 * 1024
 MAX_WORKSPACE_TMPFS_BYTES = 64 * 1024 * 1024
 DEFAULT_MEMORY_LIMIT_BYTES = 2 * 1024 * 1024 * 1024
 MAX_MEMORY_LIMIT_BYTES = 8 * 1024 * 1024 * 1024
+MAX_CONCURRENT_SANDBOXES = 1
+_SANDBOX_SLOT = threading.BoundedSemaphore(MAX_CONCURRENT_SANDBOXES)
 
 
 class SandboxUnavailable(RuntimeError):
@@ -69,7 +72,16 @@ class RestrictedExecutor:
         return cls(rootfs, allowed_executables=executables, **kwargs)
 
     def run(self, argv, workspace):
-        """Run argv inside bubblewrap. Workspace is the only writable host bind mount."""
+        """Run one sandbox at a time in this process; reject saturation immediately."""
+        if not _SANDBOX_SLOT.acquire(blocking=False):
+            raise SandboxUnavailable("The per-process sandbox concurrency limit is occupied")
+        try:
+            return self._run_with_slot(argv, workspace)
+        finally:
+            _SANDBOX_SLOT.release()
+
+    def _run_with_slot(self, argv, workspace):
+        """Run argv inside bubblewrap while holding the process-wide sandbox slot."""
         if not isinstance(argv, (list, tuple)) or not argv or any(not isinstance(x, str) or not x or "\x00" in x for x in argv):
             raise ValueError("argv must be a non-empty list of non-empty strings")
         executable = argv[0]
