@@ -158,7 +158,7 @@ def _start_operator_canary(setpriv, python, operator, env):
         # Wait until Python has exec'd under the operator UID, not merely until
         # the intermediate setpriv process has been forked.
         ready, _, _ = select.select([process.stdout], [], [], 5)
-        if not ready or process.stdout.readline() != b"ready\\n":
+        if not ready or process.stdout.readline() != b"ready\n":
             raise RuntimeError("operator-identity canary did not become ready")
         return process
     except Exception:
