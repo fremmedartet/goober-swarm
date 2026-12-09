@@ -58,6 +58,11 @@ source "qemu" "identity_candidate" {
 build {
   sources = ["source.qemu.identity_candidate"]
 
+  provisioner "file" {
+    source      = "${path.root}/../orchestrator/validate_task_identity_vm.py"
+    destination = "/tmp/validate_task_identity_vm.py"
+  }
+
   # Wait for cloud-init's identity and delegated-cgroup setup to finish before
   # allowing Packer to shut down the candidate image.
   provisioner "shell" {
