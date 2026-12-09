@@ -36,11 +36,36 @@ class CheckUrl(unittest.TestCase):
         with mock.patch.object(B.socket, "getaddrinfo", return_value=info):
             self.assertIsNone(B.check_url("https://example.com", True))
 
+    def test_remote_non_global_addresses_are_refused(self):
+        for ip in ("10.0.0.5", "192.168.1.10", "172.16.0.1", "169.254.1.1",
+                   "0.0.0.0", "100.64.0.1", "192.0.2.1", "198.51.100.1",
+                   "203.0.113.1", "224.0.0.1", "255.255.255.255", "::", "2001:db8::1"):
+            info = [(socket.AF_INET6 if ":" in ip else socket.AF_INET,
+                     socket.SOCK_STREAM, 6, "", (ip, 0))]
+            with mock.patch.object(B.socket, "getaddrinfo", return_value=info):
+                self.assertEqual(B.check_url("https://example.com", True), "non-public addresses are off limits")
+
+    def test_mixed_public_and_non_public_dns_answers_are_refused(self):
+        info = [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0)),
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 0)),
+        ]
+        with mock.patch.object(B.socket, "getaddrinfo", return_value=info):
+            self.assertEqual(B.check_url("https://example.com", True), "non-public addresses are off limits")
+
+    def test_rejects_malformed_authority_and_credentials(self):
+        for url in ("http://", "http://[::1", "http://user@example.com", "https://example.com:bad"):
+            self.assertEqual(B.check_url(url, True), "only http(s) URLs or workspace files")
+
+    def test_empty_dns_answer_is_refused(self):
+        with mock.patch.object(B.socket, "getaddrinfo", return_value=[]):
+            self.assertEqual(B.check_url("https://example.com", True), "cannot resolve example.com")
+
     def test_remote_private_addresses_are_refused(self):
         for ip in ("10.0.0.5", "192.168.1.10", "172.16.0.1", "169.254.1.1"):
             info = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, 0))]
             with mock.patch.object(B.socket, "getaddrinfo", return_value=info):
-                self.assertEqual(B.check_url("https://example.com", True), "private addresses are off limits")
+                self.assertEqual(B.check_url("https://example.com", True), "non-public addresses are off limits")
 
     def test_unresolvable_host(self):
         with mock.patch.object(B.socket, "getaddrinfo", side_effect=socket.gaierror):
