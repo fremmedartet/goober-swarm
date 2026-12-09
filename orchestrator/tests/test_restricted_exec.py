@@ -22,6 +22,10 @@ class TestRestrictedExecutor(unittest.TestCase):
                 R.RestrictedExecutor(root, timeout_seconds=61)
             with self.assertRaises(ValueError):
                 R.RestrictedExecutor(root, output_limit=R.MAX_OUTPUT_BYTES + 1)
+            with self.assertRaises(ValueError):
+                R.RestrictedExecutor(root, memory_limit_bytes=R.MAX_MEMORY_LIMIT_BYTES + 1)
+            with self.assertRaises(ValueError):
+                R.RestrictedExecutor(root, memory_limit_bytes=True)
 
     def test_rejects_relative_executable_and_invalid_workspace(self):
         with tempfile.TemporaryDirectory() as td:
@@ -94,6 +98,13 @@ class TestRestrictedExecutor(unittest.TestCase):
                 self.assertIn("--bind", command)
                 self.assertNotIn("--share-net", command)
                 self.assertEqual(kwargs["env"], {"PATH": "/usr/bin:/bin", "HOME": "/nonexistent"})
+                with mock.patch("resource.setrlimit") as setrlimit:
+                    kwargs["preexec_fn"]()
+                limits = {call.args[0]: call.args[1] for call in setrlimit.call_args_list}
+                import resource
+                self.assertEqual(limits[resource.RLIMIT_AS],
+                                 (R.DEFAULT_MEMORY_LIMIT_BYTES, R.DEFAULT_MEMORY_LIMIT_BYTES))
+                self.assertEqual(limits[resource.RLIMIT_CORE], (0, 0))
                 return mock.Mock(returncode=0)
             with mock.patch.object(R.shutil, "which", return_value="/usr/bin/bwrap"), \
                  mock.patch.object(R.subprocess, "run", side_effect=fake_run):
