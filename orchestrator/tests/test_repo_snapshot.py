@@ -42,10 +42,10 @@ class TestRepositorySnapshot(unittest.TestCase):
         self.assertEqual([x["path"] for x in result["entries"]], ["run.sh", "src/app.py"])
 
     def test_excludes_git_and_secret_paths(self):
-        for name in (".git", ".goober", ".ssh"):
+        for name in (".git", ".goober", ".ssh", ".GIT", ".AWS"):
             (self.source / name).mkdir()
             (self.source / name / "secret").write_text("secret")
-        for name in (".env", ".env.production", ".goober_swarm.db", ".netrc", ".npmrc"):
+        for name in (".env", ".env.production", ".ENV", ".ENV.production", ".goober_swarm.db", ".netrc", ".npmrc"):
             (self.source / name).write_text("secret")
         (self.source / "safe.txt").write_text("safe")
         result = snapshot_repository(self.source, self.parent)
