@@ -26,7 +26,7 @@ class TestTaskIdentityVMValidation(unittest.TestCase):
             existing = Path(root) / "existing"
             existing.mkdir()
             with self.assertRaises(RuntimeError):
-                V._protected_paths(str(existing), str(Path(root) / "missing"), [])
+                V._protected_paths(str(existing), str(Path(root) / "missing"), [], orchestrator_path=str(existing))
 
     def test_locked_account_status_parser(self):
         completed = mock.Mock(returncode=0, stdout="goober-task L 2026-12-09 0 99999 7 -1\n")
