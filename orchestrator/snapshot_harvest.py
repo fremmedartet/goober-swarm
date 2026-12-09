@@ -352,14 +352,24 @@ def _open_workspace_parent(root_fd, root_stat, path):
                 raise SnapshotError("unable to inspect workspace parent") from exc
             if (not stat.S_ISDIR(before.st_mode) or before.st_dev != root_stat.st_dev):
                 raise SnapshotError("unsafe workspace parent directory")
-            child_fd = os.open(component, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=current_fd)
-            opened = os.fstat(child_fd)
-            if not _same_object(before, opened):
-                os.close(child_fd)
-                raise SnapshotError("workspace parent changed during traversal")
-            opened_dirs.append((os.dup(current_fd), component, opened))
-            os.close(current_fd)
-            current_fd = child_fd
+            child_fd = None
+            parent_copy = None
+            try:
+                child_fd = os.open(component, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                                    dir_fd=current_fd)
+                opened = os.fstat(child_fd)
+                if not _same_object(before, opened):
+                    raise SnapshotError("workspace parent changed during traversal")
+                parent_copy = os.dup(current_fd)
+                opened_dirs.append((parent_copy, component, opened))
+                parent_copy = None
+                os.close(current_fd)
+                current_fd, child_fd = child_fd, None
+            finally:
+                if child_fd is not None:
+                    os.close(child_fd)
+                if parent_copy is not None:
+                    os.close(parent_copy)
         return current_fd, parts[-1], opened_dirs
     except Exception:
         os.close(current_fd)
