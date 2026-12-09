@@ -90,17 +90,19 @@ class SnapshotBaselineStoreTests(unittest.TestCase):
         with SnapshotBaselineStore(self.root) as store:
             snapshot_id = store.create("repo:primary", [item("a", b"baseline")])
             first = store.create_task_binding("task-123", snapshot_id, "repo:primary")
-            loaded = store.load_task_binding(first["task_run_id"], "task-123")
+            loaded = store.load_task_binding(first["task_run_id"], "task-123", expected_task_run_id=first["task_run_id"])
             self.assertEqual(loaded, first)
             second = store.create_task_binding("task-123", snapshot_id, "repo:primary")
             self.assertNotEqual(first["task_run_id"], second["task_run_id"])
-            self.assertEqual(store.load_task_binding(second["task_run_id"], "task-123"), second)
-            # Trusted task state now names the second run ID; a stale run ID cannot
-            # be substituted for it, even though it belongs to the same task/snapshot.
-            with self.assertRaises(FileNotFoundError):
-                store.load_task_binding("f" * 64, "task-123")
+            self.assertEqual(store.load_task_binding(second["task_run_id"], "task-123", expected_task_run_id=second["task_run_id"]), second)
+            # Trusted task state now names the second run ID. The old, still-valid
+            # immutable record cannot be replayed as the current execution.
+            with self.assertRaisesRegex(SnapshotBaselineError, "stale"):
+                store.load_task_binding(first["task_run_id"], "task-123",
+                                        expected_task_run_id=second["task_run_id"])
             with self.assertRaisesRegex(SnapshotBaselineError, "trusted task identity"):
-                store.load_task_binding(first["task_run_id"], "task-other")
+                store.load_task_binding(first["task_run_id"], "task-other",
+                                        expected_task_run_id=first["task_run_id"])
 
     def test_task_binding_rejects_bad_ids_and_tampering(self):
         with SnapshotBaselineStore(self.root) as store:
@@ -115,7 +117,7 @@ class SnapshotBaselineStoreTests(unittest.TestCase):
         path.write_text(json.dumps(envelope))
         with SnapshotBaselineStore(self.root) as store:
             with self.assertRaisesRegex(SnapshotBaselineError, "integrity"):
-                store.load_task_binding(binding["task_run_id"], "task-123")
+                store.load_task_binding(binding["task_run_id"], "task-123", expected_task_run_id=binding["task_run_id"])
 
     def test_rejects_non_private_store_directory(self):
         self.root.mkdir(mode=0o755)
