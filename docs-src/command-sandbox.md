@@ -32,6 +32,19 @@ For each execution:
 4. After the process exits, harvest changes through a trusted host-side copier. Validate every path component without following symlinks, enforce file-count/size limits, reject special files and unsafe symlinks, and detect conflicts against the source revision. Apply only validated changes atomically. If validation or cleanup fails, do not partially publish the snapshot; retain it for operator diagnosis under a bounded retention policy.
 5. Keep Git operations that need credentials in the trusted orchestrator integration, not in the command sandbox. If commands need repository metadata, provide a minimal sanitized read-only view with no remotes, hooks, credential helpers, or config includes; otherwise omit `.git` and document the limitation.
 
+### Apply transaction semantics
+
+The phrase "apply atomically" is a hard requirement, not a claim that a sequence of ordinary file renames is a multi-file transaction. A rename is atomic for one directory entry; a set of renames, writes, and deletions is not atomic as a group, and a process or host crash can leave a partially published tree.
+
+Before implementing apply, choose and test one explicit publication model:
+
+- **Generation switch (preferred where the workspace layout permits it):** construct a complete new workspace generation on the same filesystem, validate it, flush file contents and required directory metadata, then atomically switch one trusted workspace-generation reference. All readers and writers must resolve that reference consistently; do not silently retain writable handles into an old generation.
+- **Recoverable journal (only where a generation switch is not practical):** persist a transaction record and durable rollback material before the first live mutation. Record each intended replacement/deletion and its expected prior identity. Apply under a workspace-wide lock, fsync the required files/directories, and mark the transaction committed only after all operations complete. On startup, reconcile any incomplete transaction before allowing another apply. If recovery cannot prove a single consistent outcome, stop and require operator intervention.
+
+In either model, acquire the same trusted workspace lock used by snapshot/revision coordination; validate the entire proposed change set before publication; stage replacement files on the destination filesystem; and revalidate the workspace root, every parent component, and every target's expected identity/content immediately before mutation. Resolve paths component-by-component relative to trusted directory descriptors with no-follow semantics. Reject symlinked parents, special files, hard links where unsupported, mount/device changes, duplicate or ancestor/descendant-conflicting paths, and any target whose identity changed since conflict checking. Do not rely on an earlier read-only conflict-check result as a commit authorization.
+
+A normal multi-file sequence of per-file atomic renames must not be described as all-or-nothing. If neither a generation switch nor a tested crash-recoverable journal is available, do not publish a multi-file plan; fail closed. Define how external editors, file watchers, and concurrent Goober tasks participate in the lock/revision protocol before rollout.
+
 The first implementation should prefer correctness and isolation over speed. Snapshot copying can be optimized only after adversarial path and race tests exist.
 
 ## Process and network isolation
