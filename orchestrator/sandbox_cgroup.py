@@ -30,7 +30,11 @@ class SandboxCgroup:
             (path / "memory.max").write_text(str(memory_limit_bytes))
             (path / "cpu.max").write_text(f"{cpu_quota} {cpu_period}")
             (path / "pids.max").write_text(str(pids_limit))
-            if not (path / "cgroup.procs").exists() or not (path / "cgroup.kill").exists():
+            if (path / "memory.swap.max").exists():
+                (path / "memory.swap.max").write_text("0")
+            if (path / "memory.oom.group").exists():
+                (path / "memory.oom.group").write_text("1")
+            if not (path / "cgroup.procs").exists() or not (path / "cgroup.kill").exists() or not (path / "cgroup.events").exists():
                 raise SandboxCgroupError("Required cgroup-v2 process-control files are unavailable")
             return cls(path)
         except (OSError, ValueError) as exc:
