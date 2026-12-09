@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import pwd
 import shutil
+import select
 import subprocess
 import sys
 
@@ -82,7 +83,7 @@ print(json.dumps({"checks": [{"id": name, "passed": bool(ok)} for name, ok in ch
                  sort_keys=True))
 """
 
-OPERATOR_CANARY = "import time; time.sleep(30)"
+OPERATOR_CANARY = "import os,time; os.write(1,b\'ready\\n\'); time.sleep(30)"
 
 
 def _account_status(username):
@@ -149,18 +150,22 @@ def _start_operator_canary(setpriv, python, operator, env):
         "--", python, "-I", "-c", OPERATOR_CANARY,
     ]
     process = subprocess.Popen(
-        command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL, env=env, close_fds=True,
         start_new_session=True,
     )
     try:
-        # Ensure the process exists before its PID is handed to the task probe.
-        if process.poll() is not None:
-            raise RuntimeError("operator-identity canary exited during startup")
+        # Wait until Python has exec'd under the operator UID, not merely until
+        # the intermediate setpriv process has been forked.
+        ready, _, _ = select.select([process.stdout], [], [], 5)
+        if not ready or process.stdout.readline() != b"ready\\n":
+            raise RuntimeError("operator-identity canary did not become ready")
         return process
     except Exception:
         process.kill()
         process.wait(timeout=3)
+        if process.stdout:
+            process.stdout.close()
         raise
 
 
@@ -222,6 +227,9 @@ def validate(task_user, operator_user, cgroup_root, extra_paths=(),
         except subprocess.TimeoutExpired:
             canary.kill()
             canary.wait(timeout=3)
+        finally:
+            if canary.stdout:
+                canary.stdout.close()
 
 
 def main(argv=None):
