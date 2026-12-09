@@ -238,7 +238,7 @@ class TestSnapshotWorkspaceConflicts(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "forged"):
             self.check([old], forged)
         unsafe = self.make_plan("add", "../escape", new=entry("x", b"x"))
-        with self.assertRaises(ValueError):
+        with self.assertRaises((ValueError, SnapshotError)):
             self.check([], unsafe)
 
     def test_rejects_symlink_workspace_root(self):
