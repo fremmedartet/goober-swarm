@@ -64,3 +64,8 @@ cryptographic proof of employment. This feature does not grant provider/model ve
 change cost classifications, authorize routing, or enable Scout auto-approval. Those decisions
 still require separately implemented identity/RBAC controls, policy checks, and passing
 end-to-end benchmark evidence.
+
+
+### Evidence coverage and supersession
+
+`GET /api/provider-evidence/readiness?provider_id=...` (optionally with `model_id=...`) reports the latest evidence status for each of the five evidence types. A model-specific record overrides provider-wide evidence for that type; otherwise provider-wide evidence applies. A newer unverified, rejected, or expired record supersedes an older record in the same scope, so stale approval cannot silently survive a correction or expiry. The response is explicitly advisory and does not change registry verification, pricing classification, routing, or candidate approval.
