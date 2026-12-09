@@ -218,6 +218,7 @@ Environment="CHROME_DEBUG_URL=http://127.0.0.1:9222"
 Environment="WATCHFILES_FORCE_POLLING=true"
 Environment="GOOBER_SANDBOX_CGROUP_ROOT=/sys/fs/cgroup/system.slice/ai-orchestrator.service"
 Delegate=cpu memory pids
+DelegateSubgroup=manager
 ExecStart=/usr/bin/python3 -m uvicorn main:app --host 0.0.0.0 --port 5700 --reload --timeout-graceful-shutdown 1
 Restart=always
 RestartSec=3
