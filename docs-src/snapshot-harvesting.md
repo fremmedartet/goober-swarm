@@ -1,6 +1,6 @@
 # Snapshot harvesting and conflict-safe application
 
-**Status: partial implementation.** `orchestrator/snapshot_harvest.py` implements a bounded, read-only change planner and a descriptor-relative live-workspace conflict checker, with adversarial unit tests. Baseline persistence/authentication, filesystem application, transaction recovery, and runtime integration remain design-only. The planner, checker, and standalone copier remain disconnected from `@RUN`, `@SERVE`, and `RestrictedExecutor`.
+**Status: partial implementation.** The repository now has a private immutable baseline store, identity-bound read-only planner/checker contracts, and immutable task-run binding records. Filesystem application, transaction recovery, and task/runtime lifecycle integration remain unimplemented. The planner, checker, and standalone copier remain disconnected from `@RUN`, `@SERVE`, and `RestrictedExecutor`.
 
 ## Security boundary
 
@@ -94,7 +94,16 @@ with SnapshotBaselineStore("/var/lib/goober-orchestrator/baselines") as store:
     # Retain the identity pair with the plan in trusted task state.
 ```
 
-The example illustrates API shape only; the store is not wired into the snapshot copier, task lifecycle, planner, conflict checker, or runtime. The planner now copies both `snapshot_id` and `workspace_id` from the loaded record into its result. The conflict checker requires the loaded baseline record plus independently supplied expected IDs from trusted task state, and rejects plans whose identity pair differs before opening the workspace root. Cross-snapshot and cross-workspace rejection tests cover this contract. The store record remains trusted input: callers must obtain it through `SnapshotBaselineStore.load()` rather than constructing it from task/model data. Lifecycle/expiry policy remains follow-up work before an applier. The store validates baseline contents and provenance at the store boundary; it cannot prove that the original caller supplied the correct repository manifest.
+The example illustrates API shape only; the store and task-run binding are not wired into the snapshot copier, task lifecycle, planner, conflict checker, or runtime. The planner now copies both `snapshot_id` and `workspace_id` from the loaded record into its result. The conflict checker requires the loaded baseline record plus independently supplied expected IDs from trusted task state, and rejects plans whose identity pair differs before opening the workspace root. Cross-snapshot and cross-workspace rejection tests cover this contract. The store record remains trusted input: callers must obtain it through `SnapshotBaselineStore.load()` rather than constructing it from task/model data. Lifecycle/expiry policy remains follow-up work before an applier. The store validates baseline contents and provenance at the store boundary; it cannot prove that the original caller supplied the correct repository manifest.
+
+
+## Task execution-generation binding
+
+A baseline ID alone does not distinguish a resumed task execution from a prior run. `SnapshotBaselineStore.create_task_binding(task_id, snapshot_id, workspace_id)` therefore creates a fresh random 256-bit `task_run_id` for each task start or restart and persists an immutable HMAC-authenticated record binding that generation to the task, snapshot, and workspace. The orchestrator must persist the returned `task_run_id` in its trusted task record before starting workers.
+
+On every load, call `load_task_binding(task_run_id, task_id, expected_task_run_id=...)`; the `expected_task_run_id` must come from the current trusted task record, not from a worker, plan, or model. A stale generation then fails even though its immutable audit record remains present. On restart, rotate the run ID and atomically persist the new current task record before resuming execution; never fall back to an old run ID if persistence fails.
+
+This is a store/API primitive with adversarial unit tests, **not an integrated lifecycle guarantee yet**. The protocol/task persistence layer does not currently create, rotate, or check these bindings, and there is no runtime caller. Until that integration is implemented, no production task flow is protected against stale-generation replay. HMAC trust is limited to a private store directory not writable by task processes; it does not protect against compromise of the orchestrator UID.
 
 ## Application design (not implemented)
 
