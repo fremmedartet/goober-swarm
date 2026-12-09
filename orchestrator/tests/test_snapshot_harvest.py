@@ -232,6 +232,32 @@ class TestSnapshotWorkspaceConflicts(unittest.TestCase):
                 self.check([old], plan)
         self.assertTrue(replaced)
 
+    def test_parent_replaced_during_read_fails_closed(self):
+        data = b"b" * (128 * 1024 + 16)
+        parent = self.root / "parent"
+        parent.mkdir()
+        (parent / "file.txt").write_bytes(data)
+        old = entry("parent/file.txt", data)
+        plan = self.make_plan("update", "parent/file.txt", old,
+                              entry("parent/file.txt", b"task edit"))
+        real_read = os.read
+        replaced = False
+
+        def replace_parent_after_first_read(fd, size):
+            nonlocal replaced
+            block = real_read(fd, size)
+            if block and not replaced:
+                replaced = True
+                parent.rename(self.root / "parent-old")
+                parent.mkdir()
+                (parent / "file.txt").write_bytes(data)
+            return block
+
+        with mock.patch("snapshot_harvest.os.read", side_effect=replace_parent_after_first_read):
+            with self.assertRaisesRegex(SnapshotError, "workspace parent replaced"):
+                self.check([old], plan)
+        self.assertTrue(replaced)
+
     def test_add_target_exists_is_conflict(self):
         (self.root / "new.txt").write_text("user data")
         new = entry("new.txt", b"task data")
