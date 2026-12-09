@@ -371,7 +371,7 @@ def _open_workspace_parent(root_fd, root_stat, path):
                     os.close(child_fd)
                 if parent_copy is not None:
                     os.close(parent_copy)
-        return current_fd, parts[-1], opened_dirs
+        return current_fd, parts[-1], opened_dirs, None
     except Exception:
         os.close(current_fd)
         for parent_fd, _, _ in opened_dirs:
@@ -424,11 +424,6 @@ def check_snapshot_plan_conflicts(workspace_root, baseline_record, plan, *,
                     if (not _same_object(root_opened, os.fstat(root_fd))
                             or not _same_object(root_before, os.lstat(root))):
                         raise SnapshotError("workspace root changed during conflict check")
-                    for parent_fd_check, component, expected_dir in opened_dirs:
-                        current_dir = os.stat(component, dir_fd=parent_fd_check,
-                                              follow_symlinks=False)
-                        if not _same_object(expected_dir, current_dir):
-                            raise SnapshotError("workspace parent replaced during conflict check")
                     try:
                         os.stat(missing_component, dir_fd=parent_fd, follow_symlinks=False)
                     except FileNotFoundError:
@@ -437,6 +432,11 @@ def check_snapshot_plan_conflicts(workspace_root, baseline_record, plan, *,
                         raise SnapshotError("unable to recheck missing workspace parent") from exc
                     else:
                         raise SnapshotError("workspace parent appeared during conflict check")
+                    for parent_fd_check, component, expected_dir in opened_dirs:
+                        current_dir = os.stat(component, dir_fd=parent_fd_check,
+                                              follow_symlinks=False)
+                        if not _same_object(expected_dir, current_dir):
+                            raise SnapshotError("workspace parent replaced during conflict check")
                     results.append({"path": path, "action": action, "conflict": action != "add",
                                     "reason": "parent_missing"})
                 finally:
