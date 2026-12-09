@@ -176,9 +176,11 @@ class TestSnapshotWorkspaceConflicts(unittest.TestCase):
                 "changed_files": 1, "plan": [item]}
 
     def check(self, baseline, plan, *, expected_snapshot_id=TEST_SNAPSHOT_ID,
-              expected_workspace_id=TEST_WORKSPACE_ID):
+              expected_workspace_id=TEST_WORKSPACE_ID,
+              baseline_snapshot_id=TEST_SNAPSHOT_ID,
+              baseline_workspace_id=TEST_WORKSPACE_ID):
         entries = list(baseline)
-        record = {"snapshot_id": TEST_SNAPSHOT_ID, "workspace_id": TEST_WORKSPACE_ID,
+        record = {"snapshot_id": baseline_snapshot_id, "workspace_id": baseline_workspace_id,
                   "files": len(entries), "bytes": sum(item["size"] for item in entries),
                   "entries": entries}
         return check_snapshot_plan_conflicts(
@@ -266,9 +268,11 @@ class TestSnapshotWorkspaceConflicts(unittest.TestCase):
         (self.root / "file.txt").write_bytes(b"baseline")
         plan = self.make_plan("delete", "file.txt", old)
         with self.assertRaisesRegex(SnapshotError, "identity"):
-            self.check([old], plan, expected_snapshot_id="b" * 64)
+            self.check([old], plan, expected_snapshot_id="b" * 64,
+                       baseline_snapshot_id="b" * 64)
         with self.assertRaisesRegex(SnapshotError, "identity"):
-            self.check([old], plan, expected_workspace_id="repo:other")
+            self.check([old], plan, expected_workspace_id="repo:other",
+                       baseline_workspace_id="repo:other")
         forged = dict(plan, snapshot_id="b" * 64)
         with self.assertRaisesRegex(SnapshotError, "identity"):
             self.check([old], forged)
