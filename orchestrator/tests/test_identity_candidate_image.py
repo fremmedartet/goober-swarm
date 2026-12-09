@@ -1,0 +1,51 @@
+"""Static safety assertions for the disposable identity candidate image inputs."""
+from pathlib import Path
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class TestIdentityCandidateImageInputs(unittest.TestCase):
+    def test_candidate_template_requires_ephemeral_operator_key(self):
+        template = (ROOT / "packer/identity-candidate.pkr.hcl").read_text()
+        self.assertIn('variable "operator_ssh_public_key"', template)
+        self.assertIn('variable "operator_ssh_private_key_file"', template)
+        self.assertIn('startswith(trimspace(var.operator_ssh_public_key), "ssh-ed25519 ")', template)
+        self.assertIn("fileexists(var.operator_ssh_private_key_file)", template)
+        self.assertIn('ssh_private_key_file = var.operator_ssh_private_key_file', template)
+        self.assertNotIn('password =', template.lower())
+
+    def test_candidate_output_and_provisioning_are_isolated(self):
+        template = (ROOT / "packer/identity-candidate.pkr.hcl").read_text()
+        self.assertIn('output_directory = "${path.root}/../images/identity-candidate"', template)
+        self.assertNotIn("scripts/provision.sh", template)
+        self.assertNotIn("session-overlay.qcow2", template)
+        self.assertNotIn("base-ai.qcow2", template)
+        self.assertIn("validate_task_identity_vm.py", template)
+
+    def test_cloud_init_locks_password_and_disables_password_ssh(self):
+        config = (ROOT / "packer/cloud-init/identity-candidate-user-data.tftpl").read_text()
+        self.assertIn("lock_passwd: true", config)
+        self.assertIn("ssh_pwauth: false", config)
+        self.assertIn("disable_root: true", config)
+        self.assertIn("${operator_ssh_public_key}", config)
+        self.assertNotIn("passwd: ", config)
+        self.assertNotIn("chpasswd:", config)
+
+    def test_task_identity_is_locked_and_non_login(self):
+        config = (ROOT / "packer/cloud-init/identity-candidate-user-data.tftpl").read_text()
+        self.assertIn("--shell /usr/sbin/nologin goober-task", config)
+        self.assertIn("[passwd, -l, goober-task]", config)
+        self.assertIn("--user-group", config)
+        self.assertNotIn("goober-task ALL=", config)
+
+    def test_candidate_has_only_private_delegated_cgroup_service(self):
+        config = (ROOT / "packer/cloud-init/identity-candidate-user-data.tftpl").read_text()
+        self.assertIn("Delegate=cpu memory pids", config)
+        self.assertIn("User=aiuser", config)
+        self.assertIn("goober-identity-candidate.service", config)
+
+
+if __name__ == "__main__":
+    unittest.main()
