@@ -16,27 +16,26 @@ class TestIdentityCandidateImageInputs(unittest.TestCase):
         self.assertIn('ssh_private_key_file = var.operator_ssh_private_key_file', template)
         self.assertNotIn('password =', template.lower())
 
-    def test_ssh_public_key_regex_accepts_ed25519_shape_only(self):
+    def test_ssh_public_key_regex_requires_ed25519_wire_blob_length(self):
         import re
 
         template = (ROOT / "packer/identity-candidate.pkr.hcl").read_text()
-        match = re.search(r'can\(regex\("([^"]+)"', template)
+        match = re.search(r'can\\(regex\\("([^"]+)"', template)
         self.assertIsNotNone(match)
         pattern = match.group(1)
 
-        # These fixtures test the declared textual shape, not OpenSSH key
-        # decoding or correspondence with the private key.
-        self.assertIsNotNone(
-            re.fullmatch(pattern, "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEdpc3Bvc2FibGUtZml4dHVyZS1vbmx5")
-        )
-        self.assertIsNotNone(
-            re.fullmatch(pattern, "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEdpc3Bvc2FibGU= candidate")
-        )
+        # The Ed25519 SSH wire blob is 51 bytes (68 Base64 characters).
+        # This checks textual length only, not key decoding or keypair matching.
+        valid_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f"
+        self.assertIsNotNone(re.fullmatch(pattern, valid_key))
+        self.assertIsNotNone(re.fullmatch(pattern, valid_key + " candidate"))
+
         for invalid in (
             "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQ",
             "ssh-ed25519 ",
             "ssh-ed25519 AAAA*",
-            "ssh-ed25519 AAAA\\nssh-ed25519 AAAA",
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEdpc3Bvc2FibGUtZml4dHVyZS1vbmx5",
+            "ssh-ed25519 AAAA\\\\nssh-ed25519 AAAA",
         ):
             with self.subTest(invalid=invalid):
                 self.assertIsNone(re.fullmatch(pattern, invalid.strip()))
