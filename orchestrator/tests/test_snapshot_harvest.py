@@ -134,6 +134,15 @@ class TestSnapshotHarvestPlanner(unittest.TestCase):
         with self.assertRaisesRegex(SnapshotError, "path length"):
             self.plan(limits={"max_path_bytes": 2})
 
+    def test_bounds_baseline_count_and_size(self):
+        with self.assertRaisesRegex(ValueError, "file count"):
+            self.plan([entry("a", b"a"), entry("b", b"b")], limits={"max_files": 1})
+        with self.assertRaisesRegex(ValueError, "file exceeds"):
+            self.plan([entry("a", b"aa")], limits={"max_file_bytes": 1})
+        with self.assertRaisesRegex(ValueError, "total size"):
+            self.plan([entry("a", b"aa"), entry("b", b"bb")],
+                      limits={"max_total_bytes": 3})
+
     def test_rejects_invalid_limit_configuration(self):
         with self.assertRaises(ValueError):
             self.plan(limits={"max_files": True})
