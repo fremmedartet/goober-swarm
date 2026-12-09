@@ -35,7 +35,9 @@ class TestSnapshotHarvestPlanner(unittest.TestCase):
         record = {"snapshot_id": TEST_SNAPSHOT_ID, "workspace_id": TEST_WORKSPACE_ID,
                   "files": len(entries), "bytes": sum(item["size"] for item in entries),
                   "entries": entries}
-        return plan_snapshot_changes(self.snapshot, record, **kwargs)
+        return plan_snapshot_changes(
+            self.snapshot, record, expected_snapshot_id=TEST_SNAPSHOT_ID,
+            expected_workspace_id=TEST_WORKSPACE_ID, **kwargs)
 
     def test_classifies_add_update_delete_and_sorts_deterministically(self):
         (self.snapshot / "new.txt").write_bytes(b"new")
@@ -121,8 +123,12 @@ class TestSnapshotHarvestPlanner(unittest.TestCase):
     def test_rejects_symlink_root(self):
         alias = self.base / "alias"
         alias.symlink_to(self.snapshot, target_is_directory=True)
+        record = {"snapshot_id": TEST_SNAPSHOT_ID, "workspace_id": TEST_WORKSPACE_ID,
+                  "files": 0, "bytes": 0, "entries": []}
         with self.assertRaises((OSError, SnapshotError)):
-            plan_snapshot_changes(alias, [])
+            plan_snapshot_changes(
+                alias, record, expected_snapshot_id=TEST_SNAPSHOT_ID,
+                expected_workspace_id=TEST_WORKSPACE_ID)
 
     def test_enforces_file_size_count_total_depth_and_path_limits(self):
         (self.snapshot / "a").write_bytes(b"aa")
@@ -259,7 +265,13 @@ class TestSnapshotWorkspaceConflicts(unittest.TestCase):
             self.check([], unsafe)
 
     def test_planner_carries_snapshot_and_workspace_identity(self):
-        result = self.plan()
+        snapshot = self.root / "snapshot"
+        snapshot.mkdir()
+        record = {"snapshot_id": TEST_SNAPSHOT_ID, "workspace_id": TEST_WORKSPACE_ID,
+                  "files": 0, "bytes": 0, "entries": []}
+        result = plan_snapshot_changes(
+            snapshot, record, expected_snapshot_id=TEST_SNAPSHOT_ID,
+            expected_workspace_id=TEST_WORKSPACE_ID)
         self.assertEqual(result["snapshot_id"], TEST_SNAPSHOT_ID)
         self.assertEqual(result["workspace_id"], TEST_WORKSPACE_ID)
 
@@ -290,8 +302,13 @@ class TestSnapshotWorkspaceConflicts(unittest.TestCase):
         alias.symlink_to(self.root, target_is_directory=True)
         try:
             new = entry("x", b"x")
+            record = {"snapshot_id": TEST_SNAPSHOT_ID, "workspace_id": TEST_WORKSPACE_ID,
+                      "files": 0, "bytes": 0, "entries": []}
             with self.assertRaises((OSError, SnapshotError)):
-                check_snapshot_plan_conflicts(alias, [], self.make_plan("add", "x", new=new))
+                check_snapshot_plan_conflicts(
+                    alias, record, self.make_plan("add", "x", new=new),
+                    expected_snapshot_id=TEST_SNAPSHOT_ID,
+                    expected_workspace_id=TEST_WORKSPACE_ID)
         finally:
             alias.unlink()
 
