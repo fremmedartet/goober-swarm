@@ -37,6 +37,7 @@ def _validate_baseline(entries, cfg):
     if not isinstance(entries, (list, tuple)):
         raise ValueError("baseline entries must be a list or tuple")
     baseline = {}
+    ancestor_paths = set()
     total_bytes = 0
     if len(entries) > cfg["max_files"]:
         raise ValueError("baseline file count exceeds planning limit")
@@ -61,9 +62,12 @@ def _validate_baseline(entries, cfg):
         if path in baseline:
             raise ValueError("duplicate baseline path")
         components = path.split("/")
-        if any("/".join(components[:index]) in baseline
-               for index in range(1, len(components))):
+        if (path in ancestor_paths
+                or any("/".join(components[:index]) in baseline
+                       for index in range(1, len(components)))):
             raise ValueError("baseline contains file and descendant paths")
+        ancestor_paths.update("/".join(components[:index])
+                              for index in range(1, len(components)))
         baseline[path] = {"size": size, "sha256": digest, "executable": executable}
     return baseline
 
