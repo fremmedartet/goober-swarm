@@ -18,6 +18,10 @@ Defaults: 10,000 files, 8 MiB per file, 64 MiB total file content, 32 directory 
 
 The copier fails closed and removes the newly created destination if traversal, validation, copying, or metadata checks fail. It does not provide a filesystem-level point-in-time snapshot: callers must quiesce repository writes during copying. Metadata checks detect ordinary concurrent changes but cannot guarantee consistency against a hostile process that can manipulate the source tree concurrently. A later integration should coordinate a repository lock or use an immutable source snapshot.
 
+## Harvesting and applying task changes
+
+The separate [snapshot harvesting design](snapshot-harvesting.md) specifies orchestrator-owned baselines, hostile-tree validation, add/update/delete planning, live-workspace conflict checks, and requirements for a future descriptor-relative applier. It is design-only: no harvesting or application code exists, and the copier remains disconnected from command execution.
+
 ## Required next steps before integration
 
 - Independent security review of fd-relative traversal, race behavior, exclusions, and source consistency.
