@@ -346,8 +346,9 @@ def _open_workspace_parent(root_fd, root_stat, path):
                 before = os.stat(component, dir_fd=current_fd, follow_symlinks=False)
             except FileNotFoundError:
                 # Keep the deepest existing parent and its ancestry open so the
-                # caller can verify they were not replaced before returning.
-                return current_fd, None, opened_dirs
+                # caller can verify both the traversed chain and this missing
+                # component before reporting that the path is absent.
+                return current_fd, None, opened_dirs, component
             except OSError as exc:
                 raise SnapshotError("unable to inspect workspace parent") from exc
             if (not stat.S_ISDIR(before.st_mode) or before.st_dev != root_stat.st_dev):
@@ -416,7 +417,8 @@ def check_snapshot_plan_conflicts(workspace_root, baseline_record, plan, *,
         if not _same_object(root_before, root_opened):
             raise SnapshotError("workspace root changed while opening")
         for path, action, old in items:
-            parent_fd, name, opened_dirs = _open_workspace_parent(root_fd, root_opened, path)
+            parent_fd, name, opened_dirs, missing_component = _open_workspace_parent(
+                root_fd, root_opened, path)
             if name is None:
                 try:
                     if (not _same_object(root_opened, os.fstat(root_fd))
@@ -427,6 +429,14 @@ def check_snapshot_plan_conflicts(workspace_root, baseline_record, plan, *,
                                               follow_symlinks=False)
                         if not _same_object(expected_dir, current_dir):
                             raise SnapshotError("workspace parent replaced during conflict check")
+                    try:
+                        os.stat(missing_component, dir_fd=parent_fd, follow_symlinks=False)
+                    except FileNotFoundError:
+                        pass
+                    except OSError as exc:
+                        raise SnapshotError("unable to recheck missing workspace parent") from exc
+                    else:
+                        raise SnapshotError("workspace parent appeared during conflict check")
                     results.append({"path": path, "action": action, "conflict": action != "add",
                                     "reason": "parent_missing"})
                 finally:
