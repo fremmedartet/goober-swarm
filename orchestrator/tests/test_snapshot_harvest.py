@@ -5,6 +5,7 @@ import socket
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -207,6 +208,29 @@ class TestSnapshotWorkspaceConflicts(unittest.TestCase):
         delete = self.make_plan("delete", "file.txt", old)
         self.assertFalse(self.check([old], update)["results"][0]["conflict"])
         self.assertFalse(self.check([old], delete)["results"][0]["conflict"])
+
+    def test_target_replaced_during_read_fails_closed(self):
+        data = b"a" * (128 * 1024 + 16)
+        path = self.root / "file.txt"
+        path.write_bytes(data)
+        old = entry("file.txt", data)
+        plan = self.make_plan("update", "file.txt", old, entry("file.txt", b"task edit"))
+        real_read = os.read
+        replaced = False
+
+        def replace_after_first_read(fd, size):
+            nonlocal replaced
+            block = real_read(fd, size)
+            if block and not replaced:
+                replaced = True
+                path.unlink()
+                path.write_bytes(data)
+            return block
+
+        with mock.patch("snapshot_harvest.os.read", side_effect=replace_after_first_read):
+            with self.assertRaisesRegex(SnapshotError, "replaced during conflict check"):
+                self.check([old], plan)
+        self.assertTrue(replaced)
 
     def test_add_target_exists_is_conflict(self):
         (self.root / "new.txt").write_text("user data")
