@@ -73,6 +73,18 @@ class TestSnapshotHarvestPlanner(unittest.TestCase):
         self.assertEqual(result["plan"][0]["path"], "src/app.py")
         self.assertEqual(result["plan"][0]["action"], "add")
 
+    def test_rejects_file_directory_transitions_in_both_directions(self):
+        (self.snapshot / "config").mkdir()
+        (self.snapshot / "config" / "app.yml").write_text("nested")
+        with self.assertRaisesRegex(SnapshotError, "file/directory path transition"):
+            self.plan([entry("config", b"old file")])
+
+        (self.snapshot / "config" / "app.yml").unlink()
+        (self.snapshot / "config").rmdir()
+        (self.snapshot / "config").write_text("new file")
+        with self.assertRaisesRegex(SnapshotError, "file/directory path transition"):
+            self.plan([entry("config/app.yml", b"old nested file")])
+
     def test_rejects_symlink_and_does_not_follow_it(self):
         outside = self.base / "outside"
         outside.write_text("secret")
