@@ -86,7 +86,12 @@ with SnapshotBaselineStore("/var/lib/goober-orchestrator/baselines") as store:
     snapshot_id = store.create("workspace-opaque-id", copied["entries"])
     baseline = store.load(snapshot_id, "workspace-opaque-id")
     plan = plan_snapshot_changes(task_snapshot, baseline)
-    # Retain snapshot_id and workspace_id alongside the plan in trusted task state.
+    checked = check_snapshot_plan_conflicts(
+        trusted_workspace_root, baseline, plan,
+        expected_snapshot_id=snapshot_id,
+        expected_workspace_id="workspace-opaque-id",
+    )
+    # Retain the identity pair with the plan in trusted task state.
 ```
 
 The example illustrates API shape only; the store is not wired into the snapshot copier, task lifecycle, planner, conflict checker, or runtime. The planner now copies both `snapshot_id` and `workspace_id` from the loaded record into its result. The conflict checker requires the loaded baseline record plus independently supplied expected IDs from trusted task state, and rejects plans whose identity pair differs before opening the workspace root. Cross-snapshot and cross-workspace rejection tests cover this contract. The store record remains trusted input: callers must obtain it through `SnapshotBaselineStore.load()` rather than constructing it from task/model data. Lifecycle/expiry policy remains follow-up work before an applier. The store validates baseline contents and provenance at the store boundary; it cannot prove that the original caller supplied the correct repository manifest.
