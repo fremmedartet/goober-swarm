@@ -54,7 +54,7 @@ def check_url(url: str, allow_remote: bool) -> Optional[str]:
         if not infos: return f"cannot resolve {host}"
         for info in infos:
             ip = ipaddress.ip_address(info[4][0].split("%", 1)[0])
-            if not ip.is_global: return "non-public addresses are off limits"
+            if not ip.is_global or ip.is_multicast or ip.is_unspecified or ip.is_reserved: return "non-public addresses are off limits"
     except (socket.gaierror, ValueError):
         return f"cannot resolve {host}"
     return None
