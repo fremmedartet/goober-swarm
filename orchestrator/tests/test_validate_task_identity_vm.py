@@ -45,10 +45,16 @@ class TestTaskIdentityVMValidation(unittest.TestCase):
             cgroup.mkdir()
             (cgroup / "cgroup.procs").touch()
             (cgroup / "cgroup.subtree_control").touch()
+            (cgroup / "cpu.max").touch()
+            (cgroup / "memory.max").touch()
+            (cgroup / "pids.max").touch()
             paths = V._protected_paths(str(operator), str(cgroup), [],
                                        orchestrator_path=str(mount))
             self.assertIn((str(cgroup / "cgroup.procs"), False, False), paths)
             self.assertIn((str(cgroup / "cgroup.subtree_control"), False, False), paths)
+            self.assertIn((str(cgroup / "cpu.max"), False, False), paths)
+            self.assertIn((str(cgroup / "memory.max"), False, False), paths)
+            self.assertIn((str(cgroup / "pids.max"), False, False), paths)
 
     def test_protected_paths_reject_symlinked_parent_components(self):
         with tempfile.TemporaryDirectory() as root:
