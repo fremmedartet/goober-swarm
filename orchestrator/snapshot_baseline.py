@@ -238,7 +238,8 @@ class SnapshotBaselineStore:
         if not hmac.compare_digest(signature, expected):
             raise SnapshotBaselineError("baseline integrity check failed")
         required = {"schema_version", "snapshot_id", "workspace_id", "files", "bytes", "entries"}
-        if set(payload) != required or payload["schema_version"] != _SCHEMA_VERSION:
+        if (set(payload) != required or isinstance(payload["schema_version"], bool)
+                or payload["schema_version"] != _SCHEMA_VERSION):
             raise SnapshotBaselineError("unsupported or malformed baseline schema")
         if payload["snapshot_id"] != snapshot_id or payload["workspace_id"] != workspace_id:
             raise SnapshotBaselineError("baseline is not bound to requested snapshot/workspace")
@@ -246,10 +247,12 @@ class SnapshotBaselineStore:
             baseline = _validate_baseline(payload["entries"], self.limits)
         except (ValueError, SnapshotError) as exc:
             raise SnapshotBaselineError("stored baseline entries are invalid") from exc
-        if list(baseline) != sorted(baseline) or payload["files"] != len(baseline):
+        if (list(baseline) != sorted(baseline) or isinstance(payload["files"], bool)
+                or not isinstance(payload["files"], int) or payload["files"] != len(baseline)):
             raise SnapshotBaselineError("baseline entries or file count are not canonical")
         total = sum(item["size"] for item in baseline.values())
-        if isinstance(payload["bytes"], bool) or payload["bytes"] != total:
+        if (isinstance(payload["bytes"], bool) or not isinstance(payload["bytes"], int)
+                or payload["bytes"] != total):
             raise SnapshotBaselineError("baseline byte count mismatch")
         return {
             "snapshot_id": snapshot_id,
