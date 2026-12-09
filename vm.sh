@@ -79,7 +79,7 @@ cmd_up() {
   local display="gtk,gl=on"
   [[ "${GOOBER_HEADLESS:-0}" == "1" ]] && display="none"
   echo "[*] Starting AI Orchestrator VM (display: $display)..."
-  qemu-system-x86_64     -name "ai-orchestrator"     -enable-kvm     -cpu host     -smp 4     -m 8192     -drive file="$STATE_IMG",format=qcow2,if=virtio     -vga virtio     -display "$display"     -netdev user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:5700-:5700,hostfwd=tcp:127.0.0.1:5762-:5762,hostfwd=tcp:127.0.0.1:9222-:9223     -device virtio-net-pci,netdev=net0     -virtfs local,path="$ORCH_DIR",mount_tag=orchestrator,security_model=mapped-xattr     -daemonize     -qmp unix:"$QMP_SOCK",server=on,wait=off     -pidfile "$PID_FILE"
+  qemu-system-x86_64     -name "ai-orchestrator"     -enable-kvm     -cpu host     -smp 4     -m 8192     -drive file="$STATE_IMG",format=qcow2,if=virtio     -vga virtio     -display "$display"     -netdev user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:5700-:5700,hostfwd=tcp:127.0.0.1:5762-:5762     -device virtio-net-pci,netdev=net0     -virtfs local,path="$ORCH_DIR",mount_tag=orchestrator,security_model=mapped-xattr     -daemonize     -qmp unix:"$QMP_SOCK",server=on,wait=off     -pidfile "$PID_FILE"
 
   # Move and maximize VM window on Host Virtual Desktop 2 (index 1)
   if [[ "$display" == "none" ]]; then
@@ -101,6 +101,7 @@ cmd_up() {
   echo "    Web UI / HTTP API : http://127.0.0.1:5700"
   echo "    MCP Server        : http://127.0.0.1:5762/mcp  (legacy SSE: /sse)"
   echo "    SSH into VM       : ssh -p 2222 aiuser@127.0.0.1"
+  echo "    Chrome debugging  : use an SSH tunnel only when needed: ssh -p 2222 -L 9222:127.0.0.1:9222 aiuser@127.0.0.1"
 }
 
 # Send a QMP command over the monitor socket (no SSH / password needed).
