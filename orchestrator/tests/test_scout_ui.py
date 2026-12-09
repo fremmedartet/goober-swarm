@@ -1,0 +1,39 @@
+"""Static contract checks for the Goober Scout browser workflow."""
+import unittest
+from pathlib import Path
+
+
+class ScoutUIContract(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.html = (Path(__file__).resolve().parents[1] / "static" / "index.html").read_text()
+
+    def test_scout_tab_is_registered_and_switchable(self):
+        self.assertIn('id="tab-scout"', self.html)
+        self.assertIn('id="pane-scout"', self.html)
+        self.assertIn("['tasks', 'chat', 'terms', 'scout', 'verse']", self.html)
+        self.assertIn("else if (t === 'scout') refreshScout()", self.html)
+
+    def test_ui_uses_existing_authenticated_scout_endpoints(self):
+        for endpoint in (
+            "/api/discovery/scout",
+            "/api/discovery/scout/config",
+            "/api/discovery/scout/run",
+            "/api/discovery/scout/candidates",
+        ):
+            self.assertIn(endpoint, self.html)
+
+    def test_candidate_actions_use_data_attributes_not_dynamic_inline_code(self):
+        self.assertIn('data-scout-action="approve"', self.html)
+        self.assertIn('data-scout-action="reject"', self.html)
+        self.assertIn("button.dataset.candidateId", self.html)
+        self.assertNotIn('onclick="decideScout(', self.html)
+
+    def test_unverified_evidence_is_labelled_and_approval_is_confirmed(self):
+        self.assertIn("Catalogue pricing hint (unverified)", self.html)
+        self.assertIn("Approval does not verify pricing, terms, or quality", self.html)
+        self.assertIn("async function decideScout", self.html)
+
+
+if __name__ == "__main__":
+    unittest.main()
