@@ -60,6 +60,10 @@ def _validate_baseline(entries, cfg):
             raise ValueError("invalid baseline executable flag")
         if path in baseline:
             raise ValueError("duplicate baseline path")
+        components = path.split("/")
+        if any("/".join(components[:index]) in baseline
+               for index in range(1, len(components))):
+            raise ValueError("baseline contains file and descendant paths")
         baseline[path] = {"size": size, "sha256": digest, "executable": executable}
     return baseline
 
@@ -266,6 +270,9 @@ def _validate_conflict_plan(plan, baseline, cfg):
         path = _validate_relative_path(item["path"], cfg["max_path_bytes"])
         if path in seen or (previous is not None and path <= previous):
             raise ValueError("duplicate or unordered snapshot plan path")
+        components = path.split("/")
+        if any("/".join(components[:index]) in seen for index in range(1, len(components))):
+            raise ValueError("snapshot plan contains file and descendant paths")
         seen.add(path)
         previous = path
         action = item["action"]
