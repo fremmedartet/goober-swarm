@@ -20,6 +20,7 @@ from snapshot_harvest import _validate_baseline
 _SCHEMA_VERSION = 1
 _ID = re.compile(r"^[0-9a-f]{64}$")
 _WORKSPACE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+_TASK_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 _KEY_NAME = ".baseline-hmac-key"
 _MAX_RECORD_BYTES = 8 * 1024 * 1024
 
@@ -261,3 +262,82 @@ class SnapshotBaselineStore:
             "bytes": total,
             "entries": payload["entries"],
         }
+
+
+    @staticmethod
+    def _validate_task_id(task_id):
+        if not isinstance(task_id, str) or not _TASK_ID.fullmatch(task_id):
+            raise ValueError("task_id must be a trusted opaque identifier")
+        return task_id
+
+    def create_task_binding(self, task_id, snapshot_id, workspace_id):
+        """Create a fresh immutable execution-generation binding for a task.
+
+        Call once for each task execution start/restart, then persist the returned
+        task_run_id in trusted orchestrator task state. A new call always creates
+        a new run ID; old binding files are retained for audit, not reused.
+        """
+        if self._root_fd is None:
+            raise SnapshotBaselineError("baseline store is closed")
+        task_id = self._validate_task_id(task_id)
+        baseline = self.load(snapshot_id, workspace_id)
+        payload = {
+            "schema_version": _SCHEMA_VERSION,
+            "task_id": task_id,
+            "task_run_id": secrets.token_hex(32),
+            "snapshot_id": baseline["snapshot_id"],
+            "workspace_id": baseline["workspace_id"],
+        }
+        encoded = _canonical(payload)
+        envelope = _canonical({
+            "payload": payload,
+            "hmac_sha256": hmac.new(self._key, encoded, hashlib.sha256).hexdigest(),
+        })
+        name = "task-run-" + payload["task_run_id"] + ".json"
+        fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                     0o600, dir_fd=self._root_fd)
+        try:
+            _write_all(fd, envelope)
+            os.fchmod(fd, 0o600)
+            os.fsync(fd)
+        except Exception:
+            os.close(fd)
+            try:
+                os.unlink(name, dir_fd=self._root_fd)
+                os.fsync(self._root_fd)
+            except OSError:
+                pass
+            raise
+        os.close(fd)
+        os.fsync(self._root_fd)
+        return dict(payload)
+
+    def load_task_binding(self, task_run_id, task_id):
+        """Load a run binding by the current run ID held in trusted task state."""
+        if self._root_fd is None:
+            raise SnapshotBaselineError("baseline store is closed")
+        if not isinstance(task_run_id, str) or not _ID.fullmatch(task_run_id):
+            raise ValueError("invalid task_run_id")
+        task_id = self._validate_task_id(task_id)
+        raw = self._read_file("task-run-" + task_run_id + ".json",
+                              _MAX_RECORD_BYTES, "task binding")
+        try:
+            envelope = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object)
+        except (UnicodeError, json.JSONDecodeError) as exc:
+            raise SnapshotBaselineError("invalid task binding encoding") from exc
+        if not isinstance(envelope, dict) or set(envelope) != {"payload", "hmac_sha256"}:
+            raise SnapshotBaselineError("malformed task binding envelope")
+        payload, signature = envelope["payload"], envelope["hmac_sha256"]
+        if (not isinstance(payload, dict) or set(payload) != {
+                "schema_version", "task_id", "task_run_id", "snapshot_id", "workspace_id"}
+                or isinstance(payload.get("schema_version"), bool)
+                or payload.get("schema_version") != _SCHEMA_VERSION
+                or not isinstance(signature, str) or not re.fullmatch(r"[0-9a-f]{64}", signature)):
+            raise SnapshotBaselineError("malformed task binding")
+        expected = hmac.new(self._key, _canonical(payload), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(signature, expected):
+            raise SnapshotBaselineError("task binding integrity check failed")
+        if payload["task_run_id"] != task_run_id or payload["task_id"] != task_id:
+            raise SnapshotBaselineError("task binding does not match trusted task identity")
+        self.load(payload["snapshot_id"], payload["workspace_id"])
+        return dict(payload)
