@@ -11,6 +11,7 @@ from pathlib import Path
 
 MAX_TIMEOUT_SECONDS = 60
 MAX_OUTPUT_BYTES = 256 * 1024
+MAX_TMPFS_BYTES = 256 * 1024 * 1024
 DEFAULT_MEMORY_LIMIT_BYTES = 2 * 1024 * 1024 * 1024
 MAX_MEMORY_LIMIT_BYTES = 8 * 1024 * 1024 * 1024
 
@@ -92,7 +93,8 @@ class RestrictedExecutor:
             bwrap, "--die-with-parent", "--new-session", "--unshare-all",
             "--ro-bind", str(self.rootfs), "/",
             "--dir", "/workspace", "--bind", str(work), "/workspace",
-            "--proc", "/proc", "--dev", "/dev", "--dir", "/tmp", "--tmpfs", "/tmp",
+            "--proc", "/proc", "--dev", "/dev", "--dir", "/tmp",
+            "--size", str(MAX_TMPFS_BYTES), "--tmpfs", "/tmp",
             "--chdir", "/workspace", "--clearenv",
             "--setenv", "PATH", "/usr/bin:/bin",
             "--setenv", "HOME", "/tmp",
