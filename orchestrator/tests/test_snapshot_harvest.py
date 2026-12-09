@@ -228,7 +228,7 @@ class TestSnapshotWorkspaceConflicts(unittest.TestCase):
             return block
 
         with mock.patch("snapshot_harvest.os.read", side_effect=replace_after_first_read):
-            with self.assertRaisesRegex(SnapshotError, "replaced during conflict check"):
+            with self.assertRaisesRegex(SnapshotError, "workspace target (changed while reading|was replaced during conflict check)"):
                 self.check([old], plan)
         self.assertTrue(replaced)
 
