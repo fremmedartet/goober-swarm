@@ -192,6 +192,43 @@ class TestSnapshotHarvestPlanner(unittest.TestCase):
 
 
 class TestSnapshotWorkspaceConflicts(unittest.TestCase):
+    def test_parent_descriptor_duplication_failure_closes_child_fd(self):
+        import snapshot_harvest
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "parent").mkdir()
+            root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            root_stat = os.fstat(root_fd)
+            real_dup = os.dup
+            real_open = os.open
+            dup_calls = 0
+            opened_children = []
+
+            def fail_second_dup(fd):
+                nonlocal dup_calls
+                dup_calls += 1
+                if dup_calls == 2:
+                    raise OSError("injected dup failure")
+                return real_dup(fd)
+
+            def track_open(path, flags, *args, **kwargs):
+                fd = real_open(path, flags, *args, **kwargs)
+                if path == "parent":
+                    opened_children.append(fd)
+                return fd
+
+            try:
+                with mock.patch("snapshot_harvest.os.dup", side_effect=fail_second_dup), \\
+                     mock.patch("snapshot_harvest.os.open", side_effect=track_open):
+                    with self.assertRaisesRegex(OSError, "injected dup failure"):
+                        snapshot_harvest._open_workspace_parent(root_fd, root_stat, "parent/file")
+                self.assertEqual(len(opened_children), 1)
+                with self.assertRaises(OSError):
+                    os.fstat(opened_children[0])
+            finally:
+                os.close(root_fd)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name).resolve()
