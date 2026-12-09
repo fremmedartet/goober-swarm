@@ -57,8 +57,9 @@ for next; `@READ:path:200-400` returns just those lines.
 - `@RUN` and `@SERVE` follow your [run permissions](concepts.html#running). Commands run in the repo inside the VM,
   with secrets stripped from the environment. Servers stop when the task ends.
 - `@SHOT` screenshots a repo file or `http://localhost:PORT` ([seeing the work](concepts.html#seeing)); `@FETCH`
-  renders a web page in the same browser and returns it as markdown, marked as untrusted data. Neither can reach the
-  orchestrator's own ports or private network addresses.
+  renders a web page in the same browser and returns it as markdown, marked as untrusted data. The initial URL is
+  checked, but redirects and subresource requests are not independently checked, and DNS may change before Chrome
+  connects. This is not a complete SSRF boundary; do not use either command with untrusted destinations.
 - `@ASK` puts a question to you and waits; your answer goes to the asker.
 - A helper's `@DONE` / `@BLOCKED` goes back to the lead with a list of parts still running.
 - The lead's `@DONE` finishes the task once all delegated parts have reported.
