@@ -28,6 +28,8 @@ class TestIdentityCandidateImageInputs(unittest.TestCase):
         config = (ROOT / "packer/cloud-init/identity-candidate-user-data.tftpl").read_text()
         self.assertIn("lock_passwd: true", config)
         self.assertIn("ssh_pwauth: false", config)
+        self.assertIn("PasswordAuthentication no", config)
+        self.assertIn("KbdInteractiveAuthentication no", config)
         self.assertIn("disable_root: true", config)
         self.assertIn("${operator_ssh_public_key}", config)
         self.assertNotIn("\n  passwd:", config)
@@ -39,6 +41,7 @@ class TestIdentityCandidateImageInputs(unittest.TestCase):
         self.assertIn("[passwd, -l, goober-task]", config)
         self.assertIn("--user-group", config)
         self.assertNotIn("goober-task ALL=", config)
+        self.assertIn("userdel --remove ubuntu", config)
 
     def test_candidate_has_only_private_delegated_cgroup_service(self):
         config = (ROOT / "packer/cloud-init/identity-candidate-user-data.tftpl").read_text()
