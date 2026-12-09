@@ -39,7 +39,7 @@ class CheckUrl(unittest.TestCase):
     def test_remote_non_global_addresses_are_refused(self):
         for ip in ("10.0.0.5", "192.168.1.10", "172.16.0.1", "169.254.1.1",
                    "0.0.0.0", "100.64.0.1", "192.0.2.1", "198.51.100.1",
-                   "203.0.113.1", "224.0.0.1", "255.255.255.255", "::", "2001:db8::1"):
+                   "203.0.113.1", "224.0.0.1", "239.255.255.250", "255.255.255.255", "::", "2001:db8::1"):
             info = [(socket.AF_INET6 if ":" in ip else socket.AF_INET,
                      socket.SOCK_STREAM, 6, "", (ip, 0))]
             with mock.patch.object(B.socket, "getaddrinfo", return_value=info):
