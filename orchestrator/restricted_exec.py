@@ -147,6 +147,8 @@ class RestrictedExecutor:
                     process.communicate()
                     return {"status": "timeout", "returncode": None, "stdout": "", "stderr": ""}
                 returncode = process.returncode
+            except OSError as exc:
+                raise SandboxUnavailable("Unable to start or supervise sandbox process") from exc
             stdout_file.seek(0)
             stderr_file.seek(0)
             stdout = stdout_file.read(self.output_limit).decode("utf-8", "replace")
