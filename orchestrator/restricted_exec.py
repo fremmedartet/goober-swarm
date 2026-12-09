@@ -11,6 +11,8 @@ import tempfile
 import threading
 from pathlib import Path
 
+from sandbox_cgroup import SandboxCgroup, SandboxCgroupError
+
 MAX_TIMEOUT_SECONDS = 60
 MAX_OUTPUT_BYTES = 256 * 1024
 MAX_TMPFS_BYTES = 256 * 1024 * 1024
@@ -116,8 +118,19 @@ class RestrictedExecutor:
             "--", *argv,
         ]
 
+        cgroup_root = os.environ.get("GOOBER_SANDBOX_CGROUP_ROOT")
+        if not cgroup_root:
+            raise SandboxUnavailable("A delegated cgroup-v2 root is required for sandbox execution")
+        try:
+            cgroup = SandboxCgroup.create(
+                cgroup_root, memory_limit_bytes=self.memory_limit_bytes,
+            )
+        except SandboxCgroupError as exc:
+            raise SandboxUnavailable("Unable to enforce per-sandbox cgroup limits") from exc
+
         def limits():
             import resource
+            cgroup.attach_current_process()
             resource.setrlimit(resource.RLIMIT_CPU, (self.timeout_seconds, self.timeout_seconds))
             resource.setrlimit(resource.RLIMIT_FSIZE, (self.output_limit, self.output_limit))
             resource.setrlimit(resource.RLIMIT_AS, (self.memory_limit_bytes, self.memory_limit_bytes))
@@ -138,8 +151,7 @@ class RestrictedExecutor:
                 try:
                     process.communicate(timeout=self.timeout_seconds)
                 except subprocess.TimeoutExpired:
-                    # Bubblewrap and its descendants share this host process group.
-                    # Kill the whole group, then reap the direct child before returning.
+                    # Kill the launcher group; cgroup cleanup below also catches detached descendants.
                     try:
                         os.killpg(process.pid, signal.SIGKILL)
                     except ProcessLookupError:
@@ -147,8 +159,13 @@ class RestrictedExecutor:
                     process.communicate()
                     return {"status": "timeout", "returncode": None, "stdout": "", "stderr": ""}
                 returncode = process.returncode
-            except OSError as exc:
+            except (OSError, subprocess.SubprocessError) as exc:
                 raise SandboxUnavailable("Unable to start or supervise sandbox process") from exc
+            finally:
+                try:
+                    cgroup.cleanup()
+                except SandboxCgroupError as exc:
+                    raise SandboxUnavailable("Unable to clean up sandbox cgroup") from exc
             stdout_file.seek(0)
             stderr_file.seek(0)
             stdout = stdout_file.read(self.output_limit).decode("utf-8", "replace")
