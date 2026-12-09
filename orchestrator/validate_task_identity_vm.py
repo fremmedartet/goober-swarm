@@ -126,11 +126,19 @@ def _protected_paths(operator_home, cgroup_root, extra_paths, orchestrator_path=
     cgroup = Path(cgroup_root)
     if not cgroup.is_dir():
         raise RuntimeError("delegated cgroup root must be a directory")
-    for name in ("cgroup.procs", "cgroup.subtree_control"):
+    required_controls = ("cgroup.procs", "cgroup.subtree_control")
+    optional_controls = (
+        "cgroup.freeze", "cgroup.kill", "cgroup.threads",
+        "cpu.max", "memory.max", "memory.swap.max", "pids.max",
+    )
+    for name in required_controls + optional_controls:
         control = cgroup / name
-        if not control.is_file() or control.is_symlink():
-            raise RuntimeError("delegated cgroup control file is missing or unsafe")
-        result.append((str(control), False, False))
+        if name in required_controls and not control.is_file():
+            raise RuntimeError("delegated cgroup control file is missing")
+        if control.exists():
+            if not control.is_file() or control.is_symlink():
+                raise RuntimeError("delegated cgroup control file is unsafe")
+            result.append((str(control), False, False))
     return result
 
 
