@@ -74,9 +74,13 @@ def _validate_baseline_record(record, cfg, *, expected_snapshot_id=None, expecte
         raise ValueError("invalid baseline snapshot_id")
     if not isinstance(workspace_id, str) or not _WORKSPACE_ID.fullmatch(workspace_id):
         raise ValueError("invalid baseline workspace_id")
-    if expected_snapshot_id is not None and snapshot_id != expected_snapshot_id:
+    if not isinstance(expected_snapshot_id, str) or not _SNAPSHOT_ID.fullmatch(expected_snapshot_id):
+        raise ValueError("expected_snapshot_id must be supplied from trusted task state")
+    if not isinstance(expected_workspace_id, str) or not _WORKSPACE_ID.fullmatch(expected_workspace_id):
+        raise ValueError("expected_workspace_id must be supplied from trusted task state")
+    if snapshot_id != expected_snapshot_id:
         raise SnapshotError("baseline snapshot identity does not match trusted task identity")
-    if expected_workspace_id is not None and workspace_id != expected_workspace_id:
+    if workspace_id != expected_workspace_id:
         raise SnapshotError("baseline workspace identity does not match trusted task identity")
     baseline = _validate_baseline(record["entries"], cfg)
     files, total = record["files"], sum(item["size"] for item in baseline.values())
