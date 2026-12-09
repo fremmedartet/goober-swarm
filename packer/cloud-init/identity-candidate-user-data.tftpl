@@ -1,7 +1,6 @@
 #cloud-config
 hostname: goober-identity-candidate
 users:
-  - default
   - name: aiuser
     groups: [adm, sudo]
     sudo: ["ALL=(ALL) NOPASSWD:ALL"]
