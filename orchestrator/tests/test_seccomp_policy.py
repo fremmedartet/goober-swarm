@@ -48,6 +48,69 @@ class TestSeccompPolicy(unittest.TestCase):
         finally:
             os.close(fd)
 
+    @unittest.skipUnless(sys.platform.startswith("linux") and hasattr(os, "fork"),
+                         "kernel seccomp integration requires Linux")
+    def test_exported_filter_is_enforced_by_kernel(self):
+        fd = S.create_seccomp_filter_fd()
+        read_fd, write_fd = os.pipe()
+        pid = os.fork()
+        if pid == 0:
+            try:
+                os.close(read_fd)
+                raw = os.read(fd, os.fstat(fd).st_size)
+                os.close(fd)
+                if len(raw) == 0 or len(raw) % 8:
+                    os.write(write_fd, b"invalid-filter")
+                    os._exit(2)
+
+                class SockFilter(ctypes.Structure):
+                    _fields_ = [
+                        ("code", ctypes.c_ushort), ("jt", ctypes.c_ubyte),
+                        ("jf", ctypes.c_ubyte), ("k", ctypes.c_uint),
+                    ]
+
+                class SockFprog(ctypes.Structure):
+                    _fields_ = [
+                        ("length", ctypes.c_ushort),
+                        ("filter", ctypes.POINTER(SockFilter)),
+                    ]
+
+                instructions = (SockFilter * (len(raw) // 8)).from_buffer_copy(raw)
+                program = SockFprog(len(instructions), instructions)
+                libc = ctypes.CDLL(None, use_errno=True)
+                libc.prctl.restype = ctypes.c_int
+                libc.ptrace.restype = ctypes.c_long
+                if libc.prctl(38, 1, 0, 0, 0) != 0:  # PR_SET_NO_NEW_PRIVS
+                    os.write(write_fd, b"no-new-privs-failed")
+                    os._exit(3)
+                if libc.prctl(22, 2, ctypes.byref(program), 0, 0) != 0:  # PR_SET_SECCOMP
+                    os.write(write_fd, b"seccomp-install-failed")
+                    os._exit(4)
+                ordinary_pid = os.getpid()
+                ctypes.set_errno(0)
+                ptrace_result = libc.ptrace(0, 0, 0, 0)  # PTRACE_TRACEME
+                ptrace_errno = ctypes.get_errno() if ptrace_result == -1 else 0
+                os.write(write_fd, f"{ordinary_pid},{ptrace_result},{ptrace_errno}".encode())
+                os._exit(0)
+            except BaseException as exc:
+                try:
+                    os.write(write_fd, ("child-error:" + type(exc).__name__).encode())
+                finally:
+                    os._exit(5)
+        os.close(write_fd)
+        os.close(fd)
+        try:
+            result = os.read(read_fd, 256).decode("ascii", "replace")
+            _, status = os.waitpid(pid, 0)
+        finally:
+            os.close(read_fd)
+        self.assertEqual(os.waitstatus_to_exitcode(status), 0, result)
+        fields = result.split(",")
+        self.assertEqual(len(fields), 3, result)
+        self.assertGreater(int(fields[0]), 0)  # getpid remained available
+        self.assertEqual(int(fields[1]), -1, result)
+        self.assertEqual(int(fields[2]), S.errno.EPERM, result)
+
     def test_missing_library_fails_closed(self):
         with mock.patch.object(S.ctypes.util, "find_library", return_value=None):
             with self.assertRaisesRegex(S.SeccompPolicyError, "unavailable"):
