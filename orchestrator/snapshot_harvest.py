@@ -126,7 +126,7 @@ def plan_snapshot_changes(snapshot_root, baseline_entries, *, limits=None):
 
 
 def _walk_snapshot(directory_fd, root_dev, prefix, depth, cfg, counters, harvested):
-    if depth > cfg["max_depth"]:
+    if depth >= cfg["max_depth"] and depth > 0:
         raise SnapshotError("directory depth limit exceeded")
     before_dir = os.fstat(directory_fd)
     try:
