@@ -31,19 +31,27 @@ def _validate_relative_path(value, max_path_bytes):
     return value
 
 
-def _validate_baseline(entries, max_path_bytes):
+def _validate_baseline(entries, cfg):
     if not isinstance(entries, (list, tuple)):
         raise ValueError("baseline entries must be a list or tuple")
     baseline = {}
+    total_bytes = 0
+    if len(entries) > cfg["max_files"]:
+        raise ValueError("baseline file count exceeds planning limit")
     for entry in entries:
         if not isinstance(entry, dict) or set(entry) != {"path", "size", "sha256", "executable"}:
             raise ValueError("malformed trusted baseline entry")
-        path = _validate_relative_path(entry["path"], max_path_bytes)
+        path = _validate_relative_path(entry["path"], cfg["max_path_bytes"])
         size = entry["size"]
         digest = entry["sha256"]
         executable = entry["executable"]
         if isinstance(size, bool) or not isinstance(size, int) or size < 0:
             raise ValueError("invalid baseline size")
+        if size > cfg["max_file_bytes"]:
+            raise ValueError("baseline file exceeds planning size limit")
+        total_bytes += size
+        if total_bytes > cfg["max_total_bytes"]:
+            raise ValueError("baseline total size exceeds planning limit")
         if not isinstance(digest, str) or not _DIGEST.fullmatch(digest):
             raise ValueError("invalid baseline digest")
         if not isinstance(executable, bool):
@@ -69,7 +77,7 @@ def plan_snapshot_changes(snapshot_root, baseline_entries, *, limits=None):
         if isinstance(value, bool) or not isinstance(value, int) or value < 1:
             raise ValueError(f"{key} must be a positive integer")
 
-    baseline = _validate_baseline(baseline_entries, cfg["max_path_bytes"])
+    baseline = _validate_baseline(baseline_entries, cfg)
     root = Path(snapshot_root)
     root_before = os.lstat(root)
     if not stat.S_ISDIR(root_before.st_mode):
