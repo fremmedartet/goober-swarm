@@ -40,6 +40,8 @@ class TestIdentityCandidateImageInputs(unittest.TestCase):
         self.assertIn("--shell /usr/sbin/nologin goober-task", config)
         self.assertIn("[passwd, -l, goober-task]", config)
         self.assertIn("--user-group", config)
+        template = (ROOT / "packer/identity-candidate.pkr.hcl").read_text()
+        self.assertIn('id -u goober-task)\\\" -ne \\\"$(id -u aiuser)', template)
         self.assertNotIn("goober-task ALL=", config)
         self.assertIn("userdel --remove ubuntu", config)
 
