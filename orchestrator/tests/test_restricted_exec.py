@@ -142,7 +142,16 @@ class TestRestrictedExecutor(unittest.TestCase):
                 self.assertEqual(command[2], "/delegated/fake-cgroup")
                 separator = command.index("--")
                 bubblewrap_command = command[separator + 1:]
-                self.assertIn("--unshare-all", bubblewrap_command)
+                for namespace_flag in (
+                    "--unshare-user", "--unshare-ipc", "--unshare-pid",
+                    "--unshare-net", "--unshare-uts", "--unshare-cgroup-try",
+                ):
+                    self.assertIn(namespace_flag, bubblewrap_command)
+                self.assertNotIn("--unshare-user-try", bubblewrap_command)
+                self.assertIn("--disable-userns", bubblewrap_command)
+                self.assertIn("--assert-userns-disabled", bubblewrap_command)
+                cap_drop = bubblewrap_command.index("--cap-drop")
+                self.assertEqual(bubblewrap_command[cap_drop + 1], "ALL")
                 self.assertIn("--clearenv", bubblewrap_command)
                 self.assertIn("--ro-bind", bubblewrap_command)
                 self.assertNotIn("--bind", bubblewrap_command)
