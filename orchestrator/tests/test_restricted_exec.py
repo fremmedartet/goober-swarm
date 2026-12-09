@@ -97,6 +97,10 @@ class TestRestrictedExecutor(unittest.TestCase):
                 self.assertIn("--ro-bind", command)
                 self.assertIn("--bind", command)
                 self.assertNotIn("--share-net", command)
+                tmpfs_index = command.index("--tmpfs")
+                self.assertEqual(command[tmpfs_index - 2], "--size")
+                self.assertEqual(command[tmpfs_index - 1], str(R.MAX_TMPFS_BYTES))
+                self.assertEqual(command[tmpfs_index + 1], "/tmp")
                 self.assertEqual(kwargs["env"], {"PATH": "/usr/bin:/bin", "HOME": "/nonexistent"})
                 with mock.patch("resource.setrlimit") as setrlimit:
                     kwargs["preexec_fn"]()
