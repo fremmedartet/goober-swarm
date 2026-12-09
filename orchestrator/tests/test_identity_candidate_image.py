@@ -30,7 +30,7 @@ class TestIdentityCandidateImageInputs(unittest.TestCase):
         self.assertIn("ssh_pwauth: false", config)
         self.assertIn("disable_root: true", config)
         self.assertIn("${operator_ssh_public_key}", config)
-        self.assertNotIn("\\n  passwd:", config)
+        self.assertNotIn("\n  passwd:", config)
         self.assertNotIn("chpasswd:", config)
 
     def test_task_identity_is_locked_and_non_login(self):
