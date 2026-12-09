@@ -35,7 +35,7 @@ class TestIdentityCandidateImageInputs(unittest.TestCase):
             "ssh-ed25519 ",
             "ssh-ed25519 AAAA*",
             "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEdpc3Bvc2FibGUtZml4dHVyZS1vbmx5",
-            "ssh-ed25519 AAAA\\\\nssh-ed25519 AAAA",
+            "ssh-ed25519 AAAA\\nssh-ed25519 AAAA",
         ):
             with self.subTest(invalid=invalid):
                 self.assertIsNone(re.fullmatch(pattern, invalid.strip()))
