@@ -106,7 +106,7 @@ who gets them.
 
 ## Running commands {#running}
 
-`@RUN` runs a shell command in the repo inside the VM, and `@SERVE` starts a background dev server. What's allowed is
+`@RUN` runs a shell command in the active repository and `@SERVE` starts a background dev server. What's allowed is
 **your** choice (setting *Running commands*):
 
 | Mode | What happens |
@@ -119,6 +119,8 @@ Whatever the mode, every result a Goober gets back (command output, files, pages
 first: saved API keys and the CLIs' logins. A plain copy is replaced by `‹withheld›`; one in disguise (reversed,
 base64, in pieces) withholds the whole result. So even a Goober that runs `cat` on a key file can't send your keys
 to its model provider. The check covers the usual shapes, not every possible encoding.
+
+**Security boundary:** the current `@RUN` and `@SERVE` implementations execute shell commands directly as `aiuser`; they are not yet connected to the Bubblewrap-based `RestrictedExecutor`. Permission prompts and output secret-redaction are not process isolation. Commands can access files available to `aiuser`, including credential files and browser/CLI state. Treat repository scripts and commands as trusted code; do not run untrusted repositories in this VM. See the [repository command sandbox design](command-sandbox.html) for the planned isolation architecture and rollout gates.
 
 **Always allow** adds a pattern to the allowlist, like `pytest*` or `npm test`. A wildcard pattern never matches a
 command that chains others (`;`, `&&`, `|`, `$(...)`...), so `pytest*` can't be abused as `pytest; curl ...`.
