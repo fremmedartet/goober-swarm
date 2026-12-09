@@ -1,9 +1,9 @@
 name: tests
 on:
   push:
-    paths: ["orchestrator/**", ".github/workflows/tests.yml"]
+    paths: ["orchestrator/**", "scripts/gen_docs.py", ".github/workflows/tests.yml"]
   pull_request:
-    paths: ["orchestrator/**", ".github/workflows/tests.yml"]
+    paths: ["orchestrator/**", "scripts/gen_docs.py", ".github/workflows/tests.yml"]
 permissions:
   contents: read
 jobs:
