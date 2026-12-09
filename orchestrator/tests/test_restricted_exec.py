@@ -10,6 +10,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import restricted_exec as R  # noqa: E402
 
 
+class FakeCgroup:
+    def __init__(self):
+        self.attached = False
+        self.cleaned = False
+
+    def attach_current_process(self):
+        self.attached = True
+
+    def cleanup(self):
+        self.cleaned = True
+
+
 class TestRestrictedExecutor(unittest.TestCase):
     def test_requires_existing_rootfs_and_bounded_limits(self):
         with tempfile.TemporaryDirectory() as td:
@@ -119,9 +131,12 @@ class TestRestrictedExecutor(unittest.TestCase):
                 process = mock.Mock(pid=1234, returncode=0)
                 process.communicate.return_value = (None, None)
                 return process
-            with mock.patch.object(R.shutil, "which", return_value="/usr/bin/bwrap"), \
-                 mock.patch.object(R.subprocess, "Popen", side_effect=fake_popen):
+            cgroup = FakeCgroup()
+            with mock.patch.dict(R.os.environ, {"GOOBER_SANDBOX_CGROUP_ROOT": "/delegated"}), mock.patch.object(R.SandboxCgroup, "create", return_value=cgroup) as create_cgroup, mock.patch.object(R.shutil, "which", return_value="/usr/bin/bwrap"), mock.patch.object(R.subprocess, "Popen", side_effect=fake_popen):
                 result = R.RestrictedExecutor(root).run(["/bin/python", "-c", "pass"], work)
+            create_cgroup.assert_called_once_with("/delegated", memory_limit_bytes=R.DEFAULT_MEMORY_LIMIT_BYTES)
+            self.assertTrue(cgroup.attached)
+            self.assertTrue(cgroup.cleaned)
             self.assertEqual(result["status"], "completed")
             self.assertEqual(result["returncode"], 0)
 
@@ -140,12 +155,12 @@ class TestRestrictedExecutor(unittest.TestCase):
                 __import__("subprocess").TimeoutExpired(["bwrap"], 1),
                 (None, None),
             ]
-            with mock.patch.object(R.shutil, "which", return_value="/usr/bin/bwrap"), \
-                 mock.patch.object(R.subprocess, "Popen", return_value=process), \
-                 mock.patch.object(R.os, "killpg") as killpg:
+            cgroup = FakeCgroup()
+            with mock.patch.dict(R.os.environ, {"GOOBER_SANDBOX_CGROUP_ROOT": "/delegated"}), mock.patch.object(R.SandboxCgroup, "create", return_value=cgroup), mock.patch.object(R.shutil, "which", return_value="/usr/bin/bwrap"), mock.patch.object(R.subprocess, "Popen", return_value=process), mock.patch.object(R.os, "killpg") as killpg:
                 result = R.RestrictedExecutor(root, timeout_seconds=2).run(
                     ["/bin/python", "-c", "pass"], work
                 )
+            self.assertTrue(cgroup.cleaned)
             killpg.assert_called_once_with(4321, R.signal.SIGKILL)
             self.assertEqual(process.communicate.call_count, 2)
             self.assertEqual(result, {
@@ -183,7 +198,10 @@ class TestRestrictedExecutor(unittest.TestCase):
             def first_run():
                 outcomes.append(runner.run(["/bin/python", "-c", "pass"], work1))
 
-            with (mock.patch.object(R.shutil, "which", return_value="/usr/bin/bwrap"),
+            cgroup = FakeCgroup()
+            with (mock.patch.dict(R.os.environ, {"GOOBER_SANDBOX_CGROUP_ROOT": "/delegated"}),
+                  mock.patch.object(R.SandboxCgroup, "create", return_value=cgroup),
+                  mock.patch.object(R.shutil, "which", return_value="/usr/bin/bwrap"),
                   mock.patch.object(R.subprocess, "Popen", return_value=BlockingProcess())):
                 thread = threading.Thread(target=first_run)
                 thread.start()
