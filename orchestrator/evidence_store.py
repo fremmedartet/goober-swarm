@@ -198,7 +198,7 @@ class ProviderEvidenceStore:
             if record["provider_id"] != provider_id or record["evidence_type"] != evidence_type:
                 continue
             scope = record.get("model_id")
-            key = (float(record.get("created_at", 0)), float(record.get("reviewed_at") or 0), index)
+            key = (float(record.get("created_at", 0)), index)
             if scope not in latest or key > latest[scope][0]:
                 latest[scope] = (key, self._view(record))
         return {scope: item[1] for scope, item in latest.items()}
