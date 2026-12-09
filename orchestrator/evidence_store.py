@@ -36,11 +36,13 @@ def _source_url(value):
     try:
         host = (parsed.hostname or "").lower().rstrip(".")
         port = parsed.port
+    except ValueError:
+        raise ValueError("source_url contains an invalid host or port") from None
+    try:
         ipaddress.ip_address(host)
         is_ip = True
     except ValueError:
         is_ip = False
-        port = None
     if (parsed.scheme != "https" or not host or parsed.username or parsed.password or
             parsed.fragment or is_ip or port not in (None, 443) or
             host in {"localhost", "localhost.localdomain"} or
