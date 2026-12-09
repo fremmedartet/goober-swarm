@@ -37,13 +37,17 @@ class SandboxCgroup:
             if not (path / "cgroup.procs").exists() or not (path / "cgroup.kill").exists() or not (path / "cgroup.events").exists():
                 raise SandboxCgroupError("Required cgroup-v2 process-control files are unavailable")
             return cls(path)
+        except SandboxCgroupError:
+            try:
+                path.rmdir()
+            except (OSError, UnboundLocalError):
+                pass
+            raise
         except (OSError, ValueError) as exc:
             try:
                 path.rmdir()
             except (OSError, UnboundLocalError):
                 pass
-            if isinstance(exc, SandboxCgroupError):
-                raise
             raise SandboxCgroupError("Unable to configure sandbox cgroup limits") from exc
 
     def __init__(self, path):
