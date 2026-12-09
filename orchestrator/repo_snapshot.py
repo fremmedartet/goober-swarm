@@ -20,13 +20,22 @@ DEFAULT_LIMITS = {
 }
 EXCLUDED_NAMES = frozenset({
     ".git", ".goober", ".goober_swarm.db", ".ssh", ".aws", ".azure",
-    ".kube", ".gnupg", ".netrc", ".npmrc", ".pypirc",
+    ".kube", ".gnupg", ".netrc", ".npmrc", ".pypirc", ".docker",
+    ".terraform", ".git-credentials", "id_rsa", "id_ed25519", "id_ecdsa",
+    "id_dsa",
 })
+_SECRET_SUFFIXES = (".pem", ".key", ".p12", ".pfx")
 _CHUNK = 128 * 1024
 
 
 def _excluded(name):
-    return name in EXCLUDED_NAMES or name.startswith(".env")
+    lowered = name.lower()
+    return (
+        name in EXCLUDED_NAMES
+        or name.startswith(".env")
+        or lowered.endswith(_SECRET_SUFFIXES)
+        or lowered.startswith("service-account") and lowered.endswith(".json")
+    )
 
 
 def _same_object(before, after):
@@ -74,9 +83,11 @@ def snapshot_repository(source_root, destination_parent, *, limits=None):
     counters = {"files": 0, "bytes": 0}
     entries = []
     try:
+        root_stat = os.fstat(root_fd)
+        if not _same_object(root_lstat, root_stat):
+            raise SnapshotError("source root changed while opening")
         target = Path(tempfile.mkdtemp(prefix="goober-snapshot-", dir=str(parent)))
         target_fd = os.open(target, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        root_stat = os.fstat(root_fd)
         _copy_directory(root_fd, target_fd, root_stat.st_dev, "", 0, cfg, counters, entries)
         if not _same_object(root_stat, os.fstat(root_fd)):
             raise SnapshotError("source root changed during snapshot")
