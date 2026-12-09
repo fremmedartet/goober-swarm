@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel
-import benchmark, benchmark_fixtures, browser, git_fs, sandbox_fixture_check, sandbox_image, sandbox_self_test, scout, tailscale
+import benchmark, benchmark_fixtures, browser, evidence_store, git_fs, sandbox_fixture_check, sandbox_image, sandbox_self_test, scout, tailscale
 from auth_http import create_auth_router, session_claims, csrf_request_is_valid
 from mcp_auth import MCPBearerAuth
 from websocket_security import websocket_origin_is_same_origin
@@ -28,6 +28,7 @@ ws_mgr = WorkspaceManager(WS_ROOT)
 agent_mgr = AgentManager(WS_ROOT, db)
 swarm = SwarmOrchestrator(agent_mgr, ws_mgr, db)
 scout_mgr = scout.GooberScout(agent_mgr.registry)   # optional scheduled discovery (issue 7.2, disabled by default)
+evidence_mgr = evidence_store.ProviderEvidenceStore()  # provenance store; URLs are never fetched
 verse = Verse(log=lambda text: swarm.log_msg("ORCHESTRATOR", "USER", "SYSTEM", text))
 tg = Telegram(swarm, verse, agent_mgr)
 
@@ -395,6 +396,56 @@ async def api_scout_reject(cid: str):
         raise HTTPException(404, "Unknown candidate") from None
     except RuntimeError as e:
         raise HTTPException(409, str(e)) from e
+
+
+# ---------------- Provider pricing / terms evidence (issue 7.5) ----------------
+class ProviderEvidenceReq(BaseModel):
+    provider_id: str
+    evidence_type: str
+    claim: str
+    source_url: str
+    source_title: str
+    content_sha256: str
+    expires_at: float
+    model_id: Optional[str] = None
+    locator: str = ""
+
+
+class ProviderEvidenceReviewReq(BaseModel):
+    decision: str
+    reviewer: str
+    review_note: str
+
+
+@app.get("/api/provider-evidence")
+async def api_provider_evidence(provider_id: str = "", evidence_type: str = ""):
+    try:
+        return {"evidence": evidence_mgr.list(provider_id or None, evidence_type or None)}
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+
+
+@app.post("/api/provider-evidence")
+async def api_add_provider_evidence(req: ProviderEvidenceReq):
+    try:
+        record = evidence_mgr.add(**req.model_dump())
+        return {"evidence": record, "note": "Recorded as unverified. A reviewer must inspect the cited source and attest before it is treated as verified."}
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    except OSError as e:
+        raise HTTPException(500, "Could not persist provider evidence") from e
+
+
+@app.post("/api/provider-evidence/{evidence_id}/review")
+async def api_review_provider_evidence(evidence_id: str, req: ProviderEvidenceReviewReq):
+    try:
+        return {"evidence": evidence_mgr.review(evidence_id, **req.model_dump())}
+    except KeyError:
+        raise HTTPException(404, "Unknown evidence record") from None
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    except OSError as e:
+        raise HTTPException(500, "Could not persist provider evidence review") from e
 
 
 @app.post("/api/tasks")
