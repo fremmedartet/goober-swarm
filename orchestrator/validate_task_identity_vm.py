@@ -136,8 +136,10 @@ def _protected_paths(operator_home, cgroup_root, extra_paths, orchestrator_path=
         control = cgroup / name
         if name in required_controls and not control.is_file():
             raise RuntimeError("delegated cgroup control file is missing")
+        if control.is_symlink():
+            raise RuntimeError("delegated cgroup control file is unsafe")
         if control.exists():
-            if not control.is_file() or control.is_symlink():
+            if not control.is_file():
                 raise RuntimeError("delegated cgroup control file is unsafe")
             result.append((str(control), False, False))
     return result
