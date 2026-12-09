@@ -107,7 +107,10 @@ class RestrictedExecutor:
         if not bwrap:
             raise SandboxUnavailable("bubblewrap is required; benchmark execution is disabled")
         command = [
-            bwrap, "--die-with-parent", "--new-session", "--unshare-all",
+            bwrap, "--die-with-parent", "--new-session",
+            "--unshare-user", "--unshare-ipc", "--unshare-pid",
+            "--unshare-net", "--unshare-uts", "--unshare-cgroup-try",
+            "--disable-userns", "--assert-userns-disabled", "--cap-drop", "ALL",
             "--ro-bind", str(self.rootfs), "/",
             "--dir", "/workspace", "--size", str(MAX_WORKSPACE_TMPFS_BYTES),
             "--tmpfs", "/workspace",
