@@ -99,7 +99,7 @@ Before any runtime integration, add adversarial tests covering:
 - two concurrent plans targeting the same repository and active-repository switching during a plan;
 - ensuring `.git`, `.goober`, database files, credentials, and excluded paths can never be changed.
 
-The first implementation milestone should be a pure, read-only change planner with synthetic temporary trees and adversarial unit tests. A second milestone may add a descriptor-relative conflict checker. Filesystem application, transaction recovery, and command-runtime integration are separate security reviews and must not be bundled into the planner milestone.
+The first two milestones are implemented as separate pure, read-only components: a bounded change planner and a descriptor-relative live-workspace conflict checker, each with synthetic temporary trees and adversarial unit tests. Filesystem application, transaction recovery, and command-runtime integration remain separate security reviews and must not be bundled into these milestones.
 
 ## Current implementation boundary
 
