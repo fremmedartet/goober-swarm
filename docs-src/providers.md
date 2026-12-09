@@ -360,6 +360,47 @@ Prepare both the source code and a running Goober Swarm deployment for continuou
 - Record findings with severity, exploitability, affected versions, reproducible evidence, owner, remediation, regression test, and retest status. Keep reports free of live secrets and personal data. Define a coordinated disclosure and security contact process.
 - Run scheduled dependency and configuration checks, periodic independent penetration tests, and targeted retests after material changes to auth, sandboxing, browser, marketplace, or money-moving workflows. Track remediation to closure.
 
+### Dedicated deployment and remote operations channel
+
+Plan for a dedicated, SSH-based deployment and host-operations capability if the product
+needs to manage provisioned VMs beyond the current image/provisioning workflow. Treat
+this as a separate privileged control-plane integration—not as an unrestricted shell
+tool available to Goobers.
+
+- Prefer a dedicated deployment identity and SSH key/certificate, scoped to named
+  environments and hosts, with short lifetimes, rotation, revocation, and no reuse of
+  personal operator keys. Keep private key material in a secret broker; never expose it
+  to models, extensions, task sandboxes, logs, or command output.
+- Separate deployment from routine remote operations. Deployment should use a
+  reviewed, versioned release artifact and a narrow, auditable procedure (verify
+  artifact/signature, stage, health-check, activate, and rollback). Routine SSH
+  commands should use an allowlisted command broker or narrowly scoped forced-command
+  account rather than arbitrary interactive root shell access.
+- Enforce host/environment allowlists, pinned host keys, strict host-key checking,
+  explicit command/argument schemas, working-directory and environment constraints,
+  timeouts, output limits, concurrency limits, and cancellation. Do not accept
+  model-supplied SSH options, proxy commands, shell fragments, or host-key overrides.
+- Require explicit operator approval for production deployment, service restarts,
+  firewall/network changes, credential changes, destructive actions, and other
+  high-impact operations. Use a separate break-glass path with human ownership,
+  strong authentication, short expiry, and an audit trail.
+- Record who/what initiated each operation, target host/environment, artifact digest
+  or structured command identifier, approval, timestamps, exit status, and redacted
+  output. Never log private keys, tokens, or sensitive command arguments.
+- Keep SSH unreachable from untrusted task sandboxes and marketplace extensions.
+  The orchestrator or a dedicated deployment broker owns the connection and grants
+  only the minimum operation capability needed. Protect against prompt injection in
+  repository files, deployment logs, and remote command output.
+- Test key rotation/revocation, host-key mismatch rejection, target allowlist
+  enforcement, command injection, approval replay, rollback, partial deployment,
+  concurrent deploys, and loss of connectivity. Fail closed on unknown host identity
+  or ambiguous deployment state; do not blindly retry non-idempotent operations.
+
+This is a planned capability, not a claim that SSH deployment or remote command
+execution is currently implemented. Start with read-only health/status commands and
+staging deployments; expand to production only after the broker, approval, audit,
+rollback, and adversarial tests are in place.
+
 ### Staged delivery and definition of done
 
 1. **Threat model and trust boundaries:** map identities, secrets, data, network paths, browser profiles, tool permissions, and high-impact actions. Resolve current gaps before adding more ambient capabilities.
