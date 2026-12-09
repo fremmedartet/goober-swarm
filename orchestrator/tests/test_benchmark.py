@@ -1,6 +1,7 @@
 """Tests for bounded benchmark result collection."""
 import json
 import sys
+from concurrent.futures import ThreadPoolExecutor
 import tempfile
 from pathlib import Path
 import unittest
@@ -102,6 +103,28 @@ class TestBenchmarkRunner(unittest.TestCase):
             path.write_text(json.dumps({"version": 999, "runs": []}))
             with self.assertRaises(ValueError):
                 B.BenchmarkRunner(path).record_run("provider/model", [result()])
+
+    def test_history_rejects_malformed_run_rows_and_excess_history(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "benchmarks.json"
+            path.write_text(json.dumps({"version": B.BENCHMARK_VERSION, "runs": [None]}))
+            with self.assertRaises(ValueError):
+                B.BenchmarkRunner(path).summary()
+            path.write_text(json.dumps({"version": B.BENCHMARK_VERSION, "runs": [{}] * (B.MAX_HISTORY + 1)}))
+            with self.assertRaises(ValueError):
+                B.BenchmarkRunner(path).summary()
+
+    def test_concurrent_threads_do_not_lose_recorded_runs(self):
+        with tempfile.TemporaryDirectory() as td:
+            runner = B.BenchmarkRunner(Path(td) / "benchmarks.json")
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                futures = [
+                    pool.submit(runner.record_run, f"provider/model-{i}", [result()])
+                    for i in range(16)
+                ]
+                for future in futures:
+                    future.result()
+            self.assertEqual(runner.summary()["run_count"], 16)
 
     def test_history_rejects_symlink_targets(self):
         with tempfile.TemporaryDirectory() as td:
