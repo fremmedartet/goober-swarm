@@ -38,7 +38,8 @@ for item in config["protected"]:
 pid = config["operator_pid"]
 for suffix in ("environ", "fd", "mem"):
     path = "/proc/" + str(pid) + "/" + suffix
-    checks.append(("operator_proc_" + suffix, denied_open(path, suffix == "fd")))
+    flags = os.O_RDONLY | (getattr(os, "O_DIRECTORY", 0) if suffix == "fd" else 0)
+    checks.append(("operator_proc_" + suffix, denied_open(path, flags)))
 
 try:
     os.kill(pid, 0)
