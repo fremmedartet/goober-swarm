@@ -114,9 +114,9 @@ review, documentation, and error recovery.
 
 A separate `orchestrator/restricted_exec.py` adapter provides a fail-closed command boundary:
 it requires a pre-provisioned minimal root filesystem and bubblewrap, disables network namespaces,
-binds only that root filesystem read-only plus an explicit writable benchmark workspace, clears
+binds only that root filesystem read-only, provides a size-capped ephemeral workspace and `/tmp` tmpfs, clears
 the child environment, invokes argv without a shell, and enforces bounded wall time, CPU, address-space memory, file size,
-process count, open files, core dumps, and output. Its private `/tmp` is a size-capped 256 MiB tmpfs. The separately bind-mounted writable workspace is still host storage: callers must provide a quota-controlled disposable workspace before using this adapter for untrusted workloads. The root filesystem must contain real `/proc` and `/dev` directories for the namespace
+process count, open files, core dumps, and output. Its writable `/workspace` is a size-capped 64 MiB tmpfs, and private `/tmp` is a separate size-capped 256 MiB tmpfs; neither exposes host-backed writable storage to the child. The caller-provided empty directory is only a freshness/lifecycle guard and is not mounted into the sandbox, so workspace files are ephemeral and are not returned by this adapter. The root filesystem must contain real `/proc` and `/dev` directories for the namespace
 mounts. The caller-provided workspace must be an existing, empty directory; non-empty workspaces
 are rejected so existing repository or host files cannot be exposed accidentally. Create a fresh
 dedicated workspace for each run and collect only the intended outputs afterward. It does not
