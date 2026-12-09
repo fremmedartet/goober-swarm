@@ -5,6 +5,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -70,6 +71,18 @@ class Config(unittest.TestCase):
             payload = json.loads(path.read_text())
             self.assertEqual(payload["state"]["last_run_at"], 123.0)
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(list(Path(td).glob(".discovery-*.tmp")), [])
+
+    def test_failed_atomic_replace_preserves_previous_state(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "discovery.json"
+            path.write_text('{"previous": true}\n')
+            scout, _ = make_scout(Path(td))
+            scout.path = path
+            with mock.patch("scout.os.replace", side_effect=OSError("simulated replace failure")):
+                with self.assertRaises(OSError):
+                    scout._save_state()
+            self.assertEqual(json.loads(path.read_text()), {"previous": True})
             self.assertEqual(list(Path(td).glob(".discovery-*.tmp")), [])
 
     def test_update_config_validates(self):
@@ -178,6 +191,36 @@ class Pipeline(unittest.TestCase):
             self.assertFalse(worker.is_alive())
             self.assertGreater(result["first"]["proposed"], 0)
             self.assertEqual(len(reg.goobers), result["first"]["proposed"])
+
+    def test_candidate_decision_and_config_update_reject_during_scan(self):
+        import threading
+        with tempfile.TemporaryDirectory() as td:
+            entered = threading.Event()
+            release = threading.Event()
+            def slow_fetch(url):
+                entered.set()
+                if not release.wait(3):
+                    raise OSError("test fetch timed out")
+                return CATALOGUE
+            scout, reg = make_scout(Path(td))
+            scout.fetcher = slow_fetch
+            # A pre-existing candidate makes the approval path independently testable.
+            reg.add_goober_candidate({"id": "scout-existing", "model_id": "openrouter/acme/x:free",
+                                      "name": "WUGGLE", "role": "spark", "talents": "t", "avatar": "a",
+                                      "status": "proposed", "experimental": False, "registered": False,
+                                      "blocked": "", "runtime_id": "opencode", "context": 0, "source": "test",
+                                      "evidence": {}, "created_at": 0.0, "decided_at": None})
+            worker = threading.Thread(target=lambda: scout.run(manual=True))
+            worker.start()
+            self.assertTrue(entered.wait(2))
+            with self.assertRaisesRegex(RuntimeError, "scan is running"):
+                scout.approve("scout-existing")
+            with self.assertRaisesRegex(RuntimeError, "scan is running"):
+                scout.update_config({"schedule": "daily"})
+            release.set()
+            worker.join(3)
+            self.assertFalse(worker.is_alive())
+            self.assertEqual(reg.goobers["scout-existing"]["status"], "proposed")
 
     def test_scan_error_lands_in_report_and_reschedules(self):
         with tempfile.TemporaryDirectory() as td:
