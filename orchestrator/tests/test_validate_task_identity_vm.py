@@ -20,6 +20,8 @@ class TestTaskIdentityVMValidation(unittest.TestCase):
         self.assertIn("operator.pw_uid", inspect.getsource(V._start_operator_canary))
         self.assertIn('"operator_pid": canary.pid', inspect.getsource(V.validate))
         self.assertIn("canary.terminate()", inspect.getsource(V.validate))
+        self.assertIn("select.select([process.stdout]", inspect.getsource(V._start_operator_canary))
+        self.assertIn('process.stdout.readline() != b"ready\\n"', inspect.getsource(V._start_operator_canary))
 
     def test_probe_never_executes_task_supplied_commands(self):
         self.assertNotIn("shell=True", V.TASK_PROBE)
@@ -48,6 +50,8 @@ class TestTaskIdentityVMValidation(unittest.TestCase):
             (cgroup / "cpu.max").touch()
             (cgroup / "memory.max").touch()
             (cgroup / "pids.max").touch()
+            (cgroup / "memory.swap.max").touch()
+            (cgroup / "cgroup.kill").touch()
             paths = V._protected_paths(str(operator), str(cgroup), [],
                                        orchestrator_path=str(mount))
             self.assertIn((str(cgroup / "cgroup.procs"), False, False), paths)
@@ -55,6 +59,8 @@ class TestTaskIdentityVMValidation(unittest.TestCase):
             self.assertIn((str(cgroup / "cpu.max"), False, False), paths)
             self.assertIn((str(cgroup / "memory.max"), False, False), paths)
             self.assertIn((str(cgroup / "pids.max"), False, False), paths)
+            self.assertIn((str(cgroup / "memory.swap.max"), False, False), paths)
+            self.assertIn((str(cgroup / "cgroup.kill"), False, False), paths)
 
     def test_protected_paths_reject_symlinked_parent_components(self):
         with tempfile.TemporaryDirectory() as root:
