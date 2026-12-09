@@ -77,3 +77,73 @@ review gates pass.
 - No authorized VM command interface is available in this workflow.
 
 This document is a checklist, not evidence that any gate has passed.
+
+
+## Candidate-only Packer prototype
+
+The repository now has a separate `packer/identity-candidate.pkr.hcl` and
+`packer/cloud-init/identity-candidate-user-data.tftpl`. This path:
+
+- Requires a caller-supplied ed25519 public key and matching absolute private-key
+  file path; there are no credential defaults.
+- Locks the `aiuser` password, disables SSH password authentication, and
+  configures key-only operator SSH with passwordless sudo solely inside this
+  disposable candidate.
+- Creates a locked, non-login `goober-task` account with its own primary group
+  and no supplementary groups.
+- Creates a small `aiuser` systemd service with CPU/memory/PID cgroup
+  delegation for the validator's protected-control checks.
+- Copies only the read-only identity validator into the image and waits for
+  cloud-init and the delegated service to become ready.
+- Writes to `images/identity-candidate/`, never the production base image.
+  It does not run `scripts/provision.sh`, install the production browser/CLI
+  stack, create a persistent session overlay, or mount the host source tree.
+
+Generate the ephemeral key outside the repository and keep its directory private:
+
+```sh
+umask 077
+CANDIDATE_DIR="$HOME/.cache/goober-identity-candidate"
+install -d -m 0700 "$CANDIDATE_DIR"
+ssh-keygen -q -t ed25519 -N '' -f "$CANDIDATE_DIR/operator_ed25519"
+```
+
+From the repository's `packer/` directory, initialize and validate the
+candidate template before building:
+
+```sh
+packer init identity-candidate.pkr.hcl
+packer validate \
+  -var "operator_ssh_public_key=$(cat "$CANDIDATE_DIR/operator_ed25519.pub")" \
+  -var "operator_ssh_private_key_file=$CANDIDATE_DIR/operator_ed25519" \
+  identity-candidate.pkr.hcl
+test ! -e ../images/identity-candidate
+packer build \
+  -var "operator_ssh_public_key=$(cat "$CANDIDATE_DIR/operator_ed25519.pub")" \
+  -var "operator_ssh_private_key_file=$CANDIDATE_DIR/operator_ed25519" \
+  identity-candidate.pkr.hcl
+```
+
+Do not use `-force` or point the template at the production image directory.
+Keep the candidate key until the console/SSH recovery exercise and validator
+run are complete. Then destroy the candidate VM, overlay, image, and temporary
+key directory; ordinary file deletion is not a guarantee of secure erasure on
+flash storage.
+
+After booting a fresh candidate-only overlay with a local console available,
+run the validator as root:
+
+```sh
+sudo /usr/local/sbin/validate_task_identity_vm.py \
+  --task-user goober-task \
+  --operator-user aiuser \
+  --cgroup-root /sys/fs/cgroup/system.slice/goober-identity-candidate.service
+```
+
+This candidate has no production orchestrator, browser, CLI state, task
+database, or baseline store. Its pass result would validate only the account,
+operator-home, placeholder source-mount, delegated-cgroup-control, procfs,
+signal, and sudo checks in this minimal image. It is not a substitute for the
+full protected-path matrix or end-to-end launcher/service tests. The template
+has not yet been run through Packer or booted; syntax, provider behavior,
+cloud-init completion, and kernel cgroup delegation remain unverified here.
