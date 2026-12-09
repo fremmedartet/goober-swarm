@@ -25,9 +25,9 @@ The candidate build must satisfy all of the following:
   Supply the private-key path and public-key value as required Packer
   variables; the cloud-init user-data is rendered in memory from the committed
   template. Do not provide credential defaults or commit generated files.
-- Render cloud-init into a temporary, permission-restricted file outside the
-  repository. Provision only the public key for the disposable operator account.
-  Do not place a password, private key, token, or reusable credential in image
+- Render cloud-init user-data in memory from the committed template and the
+  public key. Do not write rendered seed material into the repository. Never
+  place a password, private key, token, or reusable credential in image
   metadata, build logs, shell history, or source control.
 - Preserve a recoverable operator account for this first identity-only test.
   It must have a unique, disposable authentication method, and its access must
