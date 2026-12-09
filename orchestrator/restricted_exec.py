@@ -5,6 +5,7 @@ downloads runtimes, injects credentials, enables networking, or invokes a shell.
 """
 import os
 import shutil
+import signal
 import subprocess
 import tempfile
 from pathlib import Path
@@ -115,17 +116,28 @@ class RestrictedExecutor:
 
         with tempfile.TemporaryFile() as stdout_file, tempfile.TemporaryFile() as stderr_file:
             try:
-                completed = subprocess.run(
+                process = subprocess.Popen(
                     command, stdin=subprocess.DEVNULL, stdout=stdout_file, stderr=stderr_file,
-                    timeout=self.timeout_seconds, check=False, close_fds=True,
-                    cwd="/", env={"PATH": "/usr/bin:/bin", "HOME": "/nonexistent"},
+                    close_fds=True, cwd="/",
+                    env={"PATH": "/usr/bin:/bin", "HOME": "/nonexistent"},
                     preexec_fn=limits if os.name == "posix" else None,
+                    start_new_session=True,
                 )
-            except subprocess.TimeoutExpired:
-                return {"status": "timeout", "returncode": None, "stdout": "", "stderr": ""}
+                try:
+                    process.communicate(timeout=self.timeout_seconds)
+                except subprocess.TimeoutExpired:
+                    # Bubblewrap and its descendants share this host process group.
+                    # Kill the whole group, then reap the direct child before returning.
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    process.communicate()
+                    return {"status": "timeout", "returncode": None, "stdout": "", "stderr": ""}
+                returncode = process.returncode
             stdout_file.seek(0)
             stderr_file.seek(0)
             stdout = stdout_file.read(self.output_limit).decode("utf-8", "replace")
             stderr = stderr_file.read(self.output_limit).decode("utf-8", "replace")
-        return {"status": "completed", "returncode": completed.returncode,
+        return {"status": "completed", "returncode": returncode,
                 "stdout": stdout, "stderr": stderr}
