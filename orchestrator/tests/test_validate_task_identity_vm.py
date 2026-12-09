@@ -1,5 +1,6 @@
 """Unit tests for the disposable-VM task identity validator."""
 import sys
+import tempfile
 from pathlib import Path
 import unittest
 from unittest import mock
@@ -10,7 +11,7 @@ import validate_task_identity_vm as V  # noqa: E402
 
 class TestTaskIdentityVMValidation(unittest.TestCase):
     def test_probe_checks_protected_paths_and_procfs(self):
-        for token in ("protected_", '"/environ"', '"/fd"', '"/mem"',
+        for token in ('for suffix in ("environ", "fd", "mem")', "protected_",
                       "operator_signal_permission", "sudo_unavailable",
                       "no_supplementary_groups"):
             self.assertIn(token, V.TASK_PROBE)
@@ -22,8 +23,10 @@ class TestTaskIdentityVMValidation(unittest.TestCase):
 
     def test_protected_paths_must_exist_and_be_absolute(self):
         with tempfile.TemporaryDirectory() as root:
+            existing = Path(root) / "existing"
+            existing.mkdir()
             with self.assertRaises(RuntimeError):
-                V._protected_paths(root, str(Path(root) / "missing"), [])
+                V._protected_paths(str(existing), str(Path(root) / "missing"), [])
 
     def test_locked_account_status_parser(self):
         completed = mock.Mock(returncode=0, stdout="goober-task L 2026-12-09 0 99999 7 -1\n")
