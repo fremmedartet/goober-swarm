@@ -131,5 +131,8 @@ The internal `/ws/link` daemon channel remains loopback-only and does not use br
 - Keys never enter the git repository: they're stored only in the VM.
 - `@RUN` and `@SERVE` follow your [run permissions](concepts.html#running) (default: ask). Commands run in the repo
   with every variable named like `*KEY*`, `*TOKEN*`, `*SECRET*` or `*PASSWORD*` removed from their environment.
-- `@SHOT` only opens repo files and `localhost` dev servers; `@FETCH` only public addresses. Neither can reach the
-  orchestrator's own ports (5700, 5762) or Chrome's debug port. Fetched pages are passed on marked as untrusted data.
+- `@SHOT` only opens repo files and `localhost` dev servers; `@FETCH` validates its initial URL against public DNS
+  addresses. Both block the orchestrator's own ports (5700, 5762) and Chrome's debug port. **This is not yet a complete
+  browser egress boundary:** redirects and subresource requests are not independently validated, and DNS can change
+  between validation and Chrome's connection. Do not treat either browser command as safe for untrusted destinations
+  or as protection against SSRF through page content. Fetched pages are passed on marked as untrusted data.
