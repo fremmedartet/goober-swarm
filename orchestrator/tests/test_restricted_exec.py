@@ -28,8 +28,15 @@ class TestSandboxLauncher(unittest.TestCase):
     def test_attaches_and_sets_limits_before_exec(self):
         with tempfile.TemporaryDirectory() as td:
             cgroup = Path(td)
-            with mock.patch.object(L.os, 'getpid', return_value=9876), mock.patch.object(L.resource, 'setrlimit') as setrlimit, mock.patch.object(L.os, 'execv') as execv:
-                L.prepare_and_exec(str(cgroup), 7, 8192, 4096, ['/usr/bin/bwrap', '--version'])
+            with (mock.patch.object(L.os, 'getpid', return_value=9876),
+                  mock.patch.object(L.resource, 'setrlimit') as setrlimit,
+                  mock.patch.object(L, 'create_seccomp_filter_fd', return_value=42),
+                  mock.patch.object(L.os, 'close') as close_fd,
+                  mock.patch.object(L.os, 'execv') as execv):
+                L.prepare_and_exec(
+                    str(cgroup), 7, 8192, 4096,
+                    ['/usr/bin/bwrap', '--', '/usr/bin/python3'],
+                )
             self.assertEqual((cgroup / 'cgroup.procs').read_text(), '9876')
             limits = {call.args[0]: call.args[1] for call in setrlimit.call_args_list}
             self.assertEqual(limits[L.resource.RLIMIT_CPU], (7, 7))
@@ -37,7 +44,11 @@ class TestSandboxLauncher(unittest.TestCase):
             self.assertEqual(limits[L.resource.RLIMIT_AS], (4096, 4096))
             self.assertEqual(limits[L.resource.RLIMIT_CORE], (0, 0))
             self.assertEqual(limits[L.resource.RLIMIT_NOFILE], (32, 32))
-            execv.assert_called_once_with('/usr/bin/bwrap', ['/usr/bin/bwrap', '--version'])
+            execv.assert_called_once_with(
+                '/usr/bin/bwrap',
+                ['/usr/bin/bwrap', '--seccomp', '42', '--', '/usr/bin/python3'],
+            )
+            close_fd.assert_called_once_with(42)
 
 class TestRestrictedExecutor(unittest.TestCase):
     def test_requires_existing_rootfs_and_bounded_limits(self):
