@@ -1,0 +1,41 @@
+"""Unit tests for the disposable-VM task identity validator."""
+import sys
+from pathlib import Path
+import unittest
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import validate_task_identity_vm as V  # noqa: E402
+
+
+class TestTaskIdentityVMValidation(unittest.TestCase):
+    def test_probe_checks_protected_paths_and_procfs(self):
+        for token in ("protected_", '"/environ"', '"/fd"', '"/mem"',
+                      "operator_signal_permission", "sudo_unavailable",
+                      "no_supplementary_groups"):
+            self.assertIn(token, V.TASK_PROBE)
+
+    def test_probe_never_executes_task_supplied_commands(self):
+        self.assertNotIn("shell=True", V.TASK_PROBE)
+        self.assertIn('[sudo, "-n", "-l"]', V.TASK_PROBE)
+        self.assertIn("stdin=subprocess.DEVNULL", V.TASK_PROBE)
+
+    def test_protected_paths_must_exist_and_be_absolute(self):
+        with tempfile.TemporaryDirectory() as root:
+            with self.assertRaises(RuntimeError):
+                V._protected_paths(root, str(Path(root) / "missing"), [])
+
+    def test_locked_account_status_parser(self):
+        completed = mock.Mock(returncode=0, stdout="goober-task L 2026-12-09 0 99999 7 -1\n")
+        with mock.patch.object(V.subprocess, "run", return_value=completed):
+            self.assertEqual(V._account_status("goober-task"), "L")
+
+    def test_password_status_parser_rejects_unexpected_user(self):
+        completed = mock.Mock(returncode=0, stdout="other L 2026-12-09 0 99999 7 -1\n")
+        with mock.patch.object(V.subprocess, "run", return_value=completed):
+            with self.assertRaises(RuntimeError):
+                V._account_status("goober-task")
+
+
+if __name__ == "__main__":
+    unittest.main()
