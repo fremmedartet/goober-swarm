@@ -34,6 +34,7 @@ write_files:
       [Install]
       WantedBy=multi-user.target
 runcmd:
+  - [bash, -lc, "if getent passwd ubuntu >/dev/null; then userdel --remove ubuntu; fi"]
   - [bash, -lc, "useradd --system --user-group --create-home --home-dir /var/lib/goober-task --shell /usr/sbin/nologin goober-task"]
   - [passwd, -l, goober-task]
   - [install, -d, -o, root, -g, root, -m, "0700", /mnt/orchestrator]
