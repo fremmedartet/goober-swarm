@@ -224,6 +224,7 @@ def _validate_conflict_plan(plan, baseline, cfg):
     validated = []
     previous = None
     seen = set()
+    proposed_bytes = 0
     for item in items:
         fields = {"action", "path", "baseline_sha256", "snapshot_sha256", "size", "executable"}
         if not isinstance(item, dict) or set(item) != fields:
@@ -244,6 +245,7 @@ def _validate_conflict_plan(plan, baseline, cfg):
                 raise ValueError("invalid addition size")
             if not isinstance(item["executable"], bool):
                 raise ValueError("invalid addition executable flag")
+            proposed_bytes += item["size"]
         elif action == "update":
             if old is None or item["baseline_sha256"] != old["sha256"]:
                 raise ValueError("forged snapshot update")
@@ -256,6 +258,7 @@ def _validate_conflict_plan(plan, baseline, cfg):
             if (item["snapshot_sha256"], item["size"], item["executable"]) == (
                     old["sha256"], old["size"], old["executable"]):
                 raise ValueError("no-op snapshot update")
+            proposed_bytes += item["size"]
         elif action == "delete":
             if old is None or item["baseline_sha256"] != old["sha256"]:
                 raise ValueError("forged snapshot deletion")
@@ -263,6 +266,8 @@ def _validate_conflict_plan(plan, baseline, cfg):
                 raise ValueError("malformed snapshot deletion")
         else:
             raise ValueError("unknown snapshot plan action")
+        if proposed_bytes > cfg["max_total_bytes"]:
+            raise ValueError("proposed snapshot content exceeds total size limit")
         validated.append((path, action, old))
     return validated
 
@@ -325,6 +330,7 @@ def check_snapshot_plan_conflicts(workspace_root, baseline_entries, plan, *, lim
         raise SnapshotError("workspace root must be a real directory")
     root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     results = []
+    checked_bytes = 0
     try:
         root_opened = os.fstat(root_fd)
         if not _same_object(root_before, root_opened):
@@ -364,8 +370,11 @@ def check_snapshot_plan_conflicts(workspace_root, baseline_entries, plan, *, lim
                             if not block:
                                 break
                             size += len(block)
+                            checked_bytes += len(block)
                             if size > cfg["max_file_bytes"]:
                                 raise SnapshotError("workspace target exceeds file size limit")
+                            if checked_bytes > cfg["max_total_bytes"]:
+                                raise SnapshotError("workspace conflict-check byte limit exceeded")
                             digest.update(block)
                         after = os.fstat(file_fd)
                         if size != opened.st_size or not _same_object(opened, after):
