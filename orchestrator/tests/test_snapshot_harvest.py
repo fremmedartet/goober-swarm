@@ -206,7 +206,9 @@ class TestSnapshotWorkspaceConflicts(unittest.TestCase):
                 "size": new["size"] if new else None,
                 "executable": new["executable"] if new else None}
         return {"status": "planned", "snapshot_id": TEST_SNAPSHOT_ID,
-                "workspace_id": TEST_WORKSPACE_ID, "files": 0, "bytes": 0,
+                "workspace_id": TEST_WORKSPACE_ID,
+                "files": 1 if action in ("add", "update") else 0,
+                "bytes": new["size"] if new else 0,
                 "changed_files": 1, "plan": [item]}
 
     def check(self, baseline, plan, *, expected_snapshot_id=TEST_SNAPSHOT_ID,
@@ -341,6 +343,17 @@ class TestSnapshotWorkspaceConflicts(unittest.TestCase):
         with self.assertRaises((ValueError, SnapshotError)):
             self.check([], unsafe)
 
+    def test_rejects_plan_counters_that_understate_changed_snapshot_content(self):
+        new = entry("new", b"payload")
+        plan = self.make_plan("add", "new", new=new)
+        plan["files"] = 0
+        with self.assertRaisesRegex(ValueError, "counters understate"):
+            self.check([], plan)
+        plan = self.make_plan("add", "new", new=new)
+        plan["bytes"] = new["size"] - 1
+        with self.assertRaisesRegex(ValueError, "counters understate"):
+            self.check([], plan)
+
     def test_rejects_forged_plan_with_file_and_descendant_paths(self):
         def addition(path, data):
             item = entry(path, data)
@@ -349,7 +362,7 @@ class TestSnapshotWorkspaceConflicts(unittest.TestCase):
                     "executable": item["executable"]}
 
         forged = {"status": "planned", "snapshot_id": TEST_SNAPSHOT_ID,
-                  "workspace_id": TEST_WORKSPACE_ID, "files": 0, "bytes": 0,
+                  "workspace_id": TEST_WORKSPACE_ID, "files": 2, "bytes": 10,
                   "changed_files": 2,
                   "plan": [addition("config", b"file"),
                            addition("config/app.yml", b"nested")]}
