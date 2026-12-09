@@ -280,6 +280,29 @@ class TestSnapshotWorkspaceConflicts(unittest.TestCase):
                 self.check([old], plan)
         self.assertTrue(replaced)
 
+    def test_missing_parent_replacement_during_check_fails_closed(self):
+        parent = self.root / "parent"
+        parent.mkdir()
+        new = entry("parent/missing/file", b"task data")
+        plan = self.make_plan("add", "parent/missing/file", new=new)
+        real_open_parent = __import__("snapshot_harvest")._open_workspace_parent
+        replaced = False
+
+        def replace_parent_after_missing(root_fd, root_stat, path):
+            nonlocal replaced
+            result = real_open_parent(root_fd, root_stat, path)
+            if result[1] is None and not replaced:
+                replaced = True
+                parent.rename(self.root / "parent-old")
+                parent.mkdir()
+            return result
+
+        with mock.patch("snapshot_harvest._open_workspace_parent",
+                        side_effect=replace_parent_after_missing):
+            with self.assertRaisesRegex(SnapshotError, "workspace parent replaced"):
+                self.check([], plan)
+        self.assertTrue(replaced)
+
     def test_add_target_exists_is_conflict(self):
         (self.root / "new.txt").write_text("user data")
         new = entry("new.txt", b"task data")
