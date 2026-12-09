@@ -1,5 +1,6 @@
 """Tests for fail-closed restricted benchmark command execution."""
 import sys
+import threading
 import tempfile
 from pathlib import Path
 from unittest import mock
@@ -150,6 +151,50 @@ class TestRestrictedExecutor(unittest.TestCase):
             self.assertEqual(result, {
                 "status": "timeout", "returncode": None, "stdout": "", "stderr": ""
             })
+
+    def test_concurrent_run_is_rejected_while_process_slot_is_occupied(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "root"
+            root.mkdir()
+            (root / "proc").mkdir()
+            (root / "dev").mkdir()
+            (root / "bin").mkdir()
+            (root / "bin" / "python").touch()
+            work1 = Path(td) / "work1"
+            work2 = Path(td) / "work2"
+            work1.mkdir()
+            work2.mkdir()
+            entered = threading.Event()
+            release = threading.Event()
+
+            class BlockingProcess:
+                pid = 9876
+                returncode = 0
+
+                def communicate(self, timeout=None):
+                    entered.set()
+                    if not release.wait(2):
+                        raise AssertionError("test did not release sandbox process")
+                    return (None, None)
+
+            runner = R.RestrictedExecutor(root)
+            outcomes = []
+
+            def first_run():
+                outcomes.append(runner.run(["/bin/python", "-c", "pass"], work1))
+
+            with mock.patch.object(R.shutil, "which", return_value="/usr/bin/bwrap"), \\
+                 mock.patch.object(R.subprocess, "Popen", return_value=BlockingProcess()):
+                thread = threading.Thread(target=first_run)
+                thread.start()
+                self.assertTrue(entered.wait(2), "first sandbox did not start")
+                with self.assertRaisesRegex(R.SandboxUnavailable, "concurrency limit"):
+                    runner.run(["/bin/python", "-c", "pass"], work2)
+                release.set()
+                thread.join(2)
+                self.assertFalse(thread.is_alive(), "first sandbox did not finish")
+            self.assertEqual(len(outcomes), 1)
+            self.assertEqual(outcomes[0]["status"], "completed")
 
     def test_from_manifest_fails_closed_when_image_is_not_ready(self):
         with mock.patch("sandbox_image.validate_sandbox_manifest",
