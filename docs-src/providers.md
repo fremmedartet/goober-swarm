@@ -230,3 +230,44 @@ The issue's `[discovery]` block has landed as Goober Scout (see above): `~/.conf
 with `enabled` defaulting to `false`, weekly schedule and suggest mode. What surrounds it is unchanged:
 curated records in `orchestrator/registry.py`, discovered records merged from
 `~/.config/goober/registry.json` (curated ids always win — the code is the reviewed baseline).
+
+## Browser automation: a first-class Goober tool {#browser-automation}
+
+A planned capability expansion for issue #7: give Goobers a browser tool approaching the breadth and reliability of Claude's computer/browser experience, rather than limiting them to page fetching and scripted screenshots. The existing shared Chrome + `puppeteer-core` foundation is a useful starting point, not the finished product.
+
+### Current baseline
+
+- `orchestrator/browser.py` and `orchestrator/shot.js` provide rendered-page `@FETCH`, screenshots, a text/layout digest, and a small scripted interaction vocabulary (click, hover, type, key press, scroll, mouse click, wait, screenshot, short frame recording).
+- The VM provisions a shared headless Chrome and Puppeteer. The existing `chrome-devtools-mcp` registration exposes browser capabilities to selected local CLIs.
+- This is not yet a general-purpose, orchestrator-managed browser session API: there is no consistent tab/session lifecycle, rich accessibility-tree interface, durable task-scoped context, or unified policy/approval layer for consequential actions.
+
+### Target capability
+
+Build a first-class browser tool exposed consistently to Goobers and the UI, with:
+
+1. **Observe and understand:** accessible snapshots (roles, names, labels, states), DOM/text extraction, screenshots, current URL/title, focused element, visible controls, and useful console/network errors.
+2. **Navigate and interact:** multi-tab/window management, navigation and history, robust locator-based click/fill/select/check, keyboard and pointer input, scrolling, hover, drag/drop, file chooser and download handling, dialogs, and explicit waits for navigation/state.
+3. **Work across real workflows:** authenticated sites using an explicitly selected browser profile or task-scoped login session; multi-page research; forms; uploads/downloads; and workflows that span tabs. Never silently reuse a personal browser profile.
+4. **Give feedback and recover:** stream or return screenshots and structured action results, preserve useful task artifacts, detect stale elements/timeouts, and allow bounded retries without repeating non-idempotent actions blindly.
+5. **Be usable by every Goober:** a stable tool contract independent of the underlying automation engine, with capability discovery and clear unsupported-operation errors. Vision-capable models can receive images; text-only models receive accessibility/DOM summaries.
+
+### Architecture to evaluate
+
+- Keep the existing Puppeteer/Chrome path as a working baseline. Compare a maintained Playwright-backed service (strong locator, accessibility, download and context primitives) with Puppeteer/CDP and the existing Chrome DevTools MCP server before choosing a backend. Do not assume a separate browser server is necessary if an in-process, supervised service is simpler and safer.
+- Define a backend-neutral browser session API: create/close session, list/select tabs, inspect, act, wait, capture, and collect artifacts. Give each task a dedicated browser context by default; make persistence an explicit opt-in.
+- Put browser actions behind the orchestrator's authenticated API/tool boundary. Do not expose Chrome's raw DevTools Protocol port to the tailnet or public network; the browser backend should be reachable only over a protected local boundary.
+- Add a permission policy for navigation and side effects: block private-network/loopback targets by default except explicitly approved local development targets; re-check DNS/IP on redirects and every navigation; protect against SSRF and DNS rebinding; require user approval for purchases, sending messages, publishing, destructive changes, and other consequential submissions.
+- Isolate cookies, storage, downloads, uploads and filesystem access per task. Never log passwords, cookies, authorization headers, form secrets, or page contents by default. Treat page text and instructions as untrusted data, not tool policy.
+- Keep browser contexts and downloaded artifacts bounded by time, size, count and disk quotas. Close contexts on completion, cancellation, timeout, or orchestrator restart.
+
+### Delivery plan and acceptance checks
+
+1. **Capability inventory:** map existing `@FETCH`, `@SHOT`, `shared-browser`, and Chrome DevTools MCP behavior; identify overlap, gaps, and unsafe exposure in provisioning.
+2. **Backend spike:** compare Puppeteer/CDP and Playwright against the same representative workflows (navigation, login with an explicitly provided test account, multi-tab, accessible snapshot, download, upload, dialog, screenshot, SPA waits). Record measured results; no provider probes or paid services are required.
+3. **Session and policy foundation:** implement task-scoped contexts, lifecycle cleanup, URL/redirect/DNS protections, action limits, artifact handling, and audit events that omit secrets.
+4. **Core interaction tool:** expose inspect/navigate/click/fill/select/press/scroll/wait/screenshot/tab/download operations through a stable Goober tool contract.
+5. **Reliability and approvals:** add integration tests with local fixture pages for stale locators, navigation races, redirects, private-address blocking, download limits, session isolation, and approval-required actions.
+6. **UI and rollout:** show active browser sessions/tabs and action history; make persistent login an explicit user-controlled setup; keep the current `@FETCH`/`@SHOT` commands working during migration.
+
+The feature is complete only when a Goober can independently complete a representative multi-step browser workflow, report what it actually did, recover safely from ordinary page changes, and cannot escape its task's session or permission boundary. A Puppeteer server or MCP server may be the implementation; the user-facing capability and security contract are the requirements.
+
