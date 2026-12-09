@@ -10,7 +10,7 @@ Traversal uses directory file descriptors and `O_NOFOLLOW`; it never follows sym
 
 ## Exclusions
 
-The copier omits `.git`, `.goober`, `.goober_swarm.db`, `.env` and `.env.*`, and common credential locations such as `.ssh`, `.aws`, `.azure`, `.kube`, `.gnupg`, `.netrc`, and `.npmrc`. This is a conservative baseline, not a proof that arbitrary project files contain no secrets. A future integration must add an explicit policy review and should allow project-specific exclusions.
+The copier omits `.git`, `.goober`, `.goober_swarm.db`, `.env` and `.env.*`, and common credential locations such as `.ssh`, `.aws`, `.azure`, `.kube`, `.gnupg`, `.netrc`, `.npmrc`, `.docker`, `.terraform`, Git credential files, common SSH private-key names, PEM/key/P12/PFX files, and service-account JSON files. These filename-based exclusions are conservative but incomplete; arbitrary secrets can still be stored under ordinary filenames. This is not a proof that arbitrary project files contain no secrets. A future integration must add an explicit policy review and should allow project-specific exclusions.
 
 ## Limits and output
 
