@@ -145,3 +145,41 @@ def gated_push(git: Callable[[list], Tuple[int, str]], repo: Path, msg: str, tas
     return (f"[GIT OK] Gate passed in {g.seconds:.0f}s (fresh clone: compileall + full unit suite) and pushed "
             f"{len(commits)} commit(s) to main, head {sha[:10]}. CI has not run yet: don't report it as green until "
             "the `tests` run for this commit has completed successfully.")
+
+
+# ---------------------------------------------------------------- revert a red push (H6), in a fresh clone
+def revert_on_main(commits: List[str], reason: str, remote: str = "", gate: Callable = run_gate,
+                   run: Callable = subprocess.run) -> str:
+    """Revert `commits` (newest first, as the ledger lists them) on origin/main with new commits: never a
+    force-push, never in the shared workspace clone a Goober may be using. The revert is gated like any push."""
+    remote = remote or f"https://github.com/{SELF_REPO}.git"
+    if not commits or not all(re.fullmatch(r"[0-9a-f]{7,40}", c or "") for c in commits):
+        return "[REVERT ERROR] no valid commits given"
+    tmp = Path(tempfile.mkdtemp(prefix="goober-revert-"))
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+
+    def git(*args, cwd=tmp / "main") -> Tuple[int, str]:
+        try:
+            p = run(["git", "-c", "user.name=Goober Swarm", "-c", "user.email=goober-swarm@users.noreply.github.com",
+                     *args], cwd=str(cwd), env=env, capture_output=True, text=True, timeout=300)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return 1, str(e)
+        return p.returncode, ((p.stdout or "") + "\n" + (p.stderr or "")).strip()
+
+    try:
+        rc, out = git("clone", "--quiet", "--branch", "main", remote, str(tmp / "main"), cwd=tmp)
+        if rc != 0: return f"[REVERT ERROR] clone failed: {out[-300:]}"
+        for attempt in range(2):
+            rc, out = git("revert", "--no-edit", *commits)
+            if rc != 0:
+                git("revert", "--abort")
+                return f"[REVERT ERROR] git revert did not apply cleanly (later commits depend on it?): {out[-300:]}"
+            _, sha = git("rev-parse", "HEAD")
+            g = gate(tmp / "main", sha.strip())
+            if not g.ok: return f"[REVERT ERROR] the revert itself failed the gate at '{g.step}'; not pushed."
+            rc, out = git("push", "origin", "HEAD:refs/heads/main")
+            if rc == 0: return f"[REVERT OK] reverted {len(commits)} commit(s) on main as {sha.strip()[:10]}: {reason}"
+            git("fetch", "origin", "main"); git("reset", "--hard", "origin/main")   # someone pushed first: redo once
+        return f"[REVERT ERROR] push rejected twice: {out[-300:]}"
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)

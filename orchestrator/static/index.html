@@ -512,6 +512,17 @@
     </div>
     <div id="scoutNotice" class="scoutnotice" role="status">Loading Scout status…</div>
     <div class="scoutstats" id="scoutStats"></div>
+    <section class="scoutpanel"><h3>Self-development: issue bridge</h3>
+      <div class="meta" id="bridgeState" style="margin-bottom:8px">Loading…</div>
+      <div class="scoutsettings">
+        <label class="scoutcheck"><input type="checkbox" id="bridgeEnabled"> Take <code>goober:ready</code> issues (off = kill switch)</label>
+        <label>Tasks per day<input id="bridgeCap" type="number" min="0" max="20"></label>
+        <label>Task time limit (minutes)<input id="bridgeMinutes" type="number" min="10" max="480"></label>
+        <label class="scoutcheck"><input type="checkbox" id="bridgeRevert"> Revert commits whose CI fails</label>
+        <label class="scoutcheck"><input type="checkbox" id="bridgeReview"> Goober review of every landed change</label>
+      </div>
+      <div class="scoutactions"><button onclick="saveBridge()">Save bridge settings</button><span class="meta">Free Goobers only. Every push is tested in a fresh clone first; see AGENTS.md and issue #14.</span></div>
+    </section>
     <section class="scoutpanel"><h3>Discovery settings</h3>
       <div class="scoutsettings">
         <label class="scoutcheck"><input type="checkbox" id="scoutEnabled"> Enable scheduled scans</label>
@@ -541,7 +552,7 @@
     <input id="gbr" placeholder="branch (optional)" style="flex:0 1 130px" /><button onclick="cloneRepo()">Clone</button></div>
   <h4>Repos in the workspace <span class="meta">(the active one is where Goobers work)</span></h4>
   <div id="repolist" class="repolist"></div>
-  <h4>Commit &amp; push the active repo <span class="meta">(to branch ai-goober-swarm)</span></h4>
+  <h4>Commit &amp; push the active repo <span class="meta">(to branch ai-goober-swarm; Goober Swarm itself: tested, then to main)</span></h4>
   <div class="row"><input id="gmsg" value="Update from Goober Swarm" /><button onclick="git('/api/git/push',{commit_message:v('gmsg')})">Commit &amp; Push</button></div>
   <div id="gout" style="font-size:11px;color:#8b949e;white-space:pre-wrap;max-height:120px;overflow:auto"></div>
 </div></div>
@@ -1220,6 +1231,27 @@ async function refreshScout() {
       'Scheduled discovery is disabled. You can still run a manual scan.', 'ok');
     await loadScoutCandidates();
   } catch (e) { scoutNotice(e.message || 'Scout request failed', 'err'); }
+  await refreshBridge();
+}
+async function refreshBridge() {
+  try {
+    const r = await fetch('/api/selfdev/bridge');
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'Could not load the bridge');
+    const c = d.config || {};
+    $('bridgeEnabled').checked = !!c.enabled; $('bridgeCap').value = c.max_tasks_per_day ?? 3;
+    $('bridgeMinutes').value = c.max_task_minutes ?? 120; $('bridgeRevert').checked = !!c.auto_revert;
+    $('bridgeReview').checked = !!c.review;
+    const a = d.active;
+    $('bridgeState').textContent = (c.enabled ? 'On' : 'Off') + ' · ' + (a ? 'working on #' + a.issue + ' (' + a.task + ')' : 'idle') +
+      ' · started today: ' + (d.started_today || 0) + ' · watching CI: ' + (d.watching || []).length +
+      (d.last_error ? ' · last error: ' + d.last_error : '');
+  } catch (e) { $('bridgeState').textContent = e.message || 'Bridge request failed'; }
+}
+async function saveBridge() {
+  const body = {enabled:$('bridgeEnabled').checked, max_tasks_per_day:Number($('bridgeCap').value),
+    max_task_minutes:Number($('bridgeMinutes').value), auto_revert:$('bridgeRevert').checked, review:$('bridgeReview').checked};
+  if (await api('/api/selfdev/bridge/config', body, body.enabled ? 'Bridge settings saved' : 'Bridge off')) await refreshBridge();
 }
 async function loadScoutCandidates() {
   const filter = $('scoutFilter').value;

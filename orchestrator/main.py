@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel
-import benchmark, benchmark_fixtures, browser, evidence_store, git_fs, sandbox_fixture_check, sandbox_image, sandbox_self_test, scout, tailscale
+import benchmark, benchmark_fixtures, browser, evidence_store, git_fs, issue_bridge, sandbox_fixture_check, sandbox_image, sandbox_self_test, scout, selfdev, tailscale
 from auth_http import create_auth_router, session_claims, csrf_request_is_valid
 from mcp_auth import MCPBearerAuth
 from websocket_security import websocket_origin_is_same_origin
@@ -28,6 +28,8 @@ ws_mgr = WorkspaceManager(WS_ROOT)
 agent_mgr = AgentManager(WS_ROOT, db)
 swarm = SwarmOrchestrator(agent_mgr, ws_mgr, db)
 scout_mgr = scout.GooberScout(agent_mgr.registry)   # optional scheduled discovery (issue 7.2, disabled by default)
+bridge = issue_bridge.IssueBridge(swarm, revert=selfdev.revert_on_main)   # issue -> task bridge (#14), off by default
+swarm.on_finish.append(bridge.on_finish)
 evidence_mgr = evidence_store.ProviderEvidenceStore()  # provenance store; URLs are never fetched
 benchmark_mgr = benchmark.BenchmarkRunner()  # records only externally adjudicated measurements
 verse = Verse(log=lambda text: swarm.log_msg("ORCHESTRATOR", "USER", "SYSTEM", text))
@@ -141,6 +143,7 @@ async def startup_event():
     asyncio.create_task(serve_mcp())
     asyncio.create_task(agent_mgr.refresh_models(force=True))
     asyncio.create_task(scout.scheduler_loop(scout_mgr, log=log))   # no-op while discovery is disabled (7.6)
+    asyncio.create_task(issue_bridge.loop(bridge, log=log))        # no-op while the bridge is disabled (#14)
     swarm.start_background()
     verse.attach(swarm)
     tg.start()
@@ -333,6 +336,38 @@ async def api_probe_openrouter_candidate(req: DiscoveryProbeReq):
     except RuntimeError as e:
         raise HTTPException(502, str(e)) from e
     return result
+
+
+# ---------------- Self-development: issue -> task bridge, CI watch, kill switch (issue #14) ----------------
+class BridgeConfigReq(BaseModel):
+    enabled: Optional[bool] = None
+    poll_seconds: Optional[int] = None
+    max_tasks_per_day: Optional[int] = None
+    max_task_minutes: Optional[int] = None
+    ci_wait_minutes: Optional[int] = None
+    review: Optional[bool] = None
+    auto_revert: Optional[bool] = None
+
+
+@app.get("/api/selfdev/bridge")
+async def api_bridge_status():
+    """Issue bridge status: config, the issue being worked on, CI watch list and recent events. No secrets."""
+    return bridge.status()
+
+
+@app.post("/api/selfdev/bridge/config")
+async def api_bridge_config(req: BridgeConfigReq):
+    """Change bridge settings. enabled=false is the kill switch: it also cancels the bridge's running task."""
+    try:
+        return bridge.update_config(req.model_dump(exclude_none=True))
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+
+
+@app.post("/api/selfdev/bridge/tick")
+async def api_bridge_tick():
+    """Run one bridge step now instead of waiting for the next poll."""
+    return {"result": await bridge.tick(), "status": bridge.status()}
 
 
 # ---------------- Goober Scout: scheduled discovery + candidate approval (issue 7.2-7.6) ----------------

@@ -1424,9 +1424,13 @@ class SwarmOrchestrator:
 
     def _not_for(self, task: Optional[dict]) -> tuple:
         """Goobers that must not work on this task: a friend's help request never goes to a 🔍 model that logs prompts
-        (they didn't agree to that)."""
-        if not task or task.get("kind") != "help": return ()
-        return tuple(n for n, a in list(self.agents.agents.items()) if a.config.logs_prompts)
+        (they didn't agree to that); a free_only task (the issue bridge's self-development work) never goes to a
+        paid Goober, whatever the paid setting says."""
+        if not task: return ()
+        out = []
+        if task.get("kind") == "help": out += [n for n, a in list(self.agents.agents.items()) if a.config.logs_prompts]
+        if task.get("free_only"): out += [n for n in list(self.agents.agents) if self._paid(n)]
+        return tuple(dict.fromkeys(out))
 
     async def _reroute(self, m: Msg, task: Optional[dict], why: str) -> bool:
         """Hand a message another Goober couldn't handle to someone else: never one that already failed this task in

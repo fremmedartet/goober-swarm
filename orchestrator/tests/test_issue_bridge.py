@@ -1,0 +1,304 @@
+"""Issue bridge checks (issue #14, H3/H6/H7): pick-up rules, caps, kill switch, closing, CI watch and auto-revert,
+the free-only routing rule, and the fresh-clone revert. GitHub and the swarm are fakes; git runs locally."""
+import asyncio
+import subprocess
+import sys
+import tempfile
+import time
+import types
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import issue_bridge as IB     # noqa: E402
+import protocol as P          # noqa: E402
+import selfdev as SD          # noqa: E402
+
+REPO = "goober-swarm/goober-swarm"
+
+
+class FakeGH:
+    def __init__(self):
+        self.calls, self.issues, self.events, self.perms, self.runs = [], [], {}, {}, {}
+        self.fail = False
+
+    def api(self, method, path, body=None):
+        if self.fail: raise RuntimeError("boom")
+        self.calls.append((method, path, body))
+        if method == "GET" and "/issues?" in path: return True, self.issues
+        if method == "GET" and path.endswith("/events?per_page=100"):
+            return True, self.events.get(int(path.split("/issues/")[1].split("/")[0]), [])
+        if method == "GET" and "/collaborators/" in path:
+            return True, {"permission": self.perms.get(path.split("/collaborators/")[1].split("/")[0], "read")}
+        if method == "GET" and "/actions/runs?head_sha=" in path:
+            return True, {"workflow_runs": self.runs.get(path.split("head_sha=")[1].split("&")[0], [])}
+        return True, {}
+
+    def posted(self, kind):
+        return [c for c in self.calls if c[0] in ("POST", "DELETE") and kind in c[1]]
+
+
+class FakeSwarm:
+    def __init__(self):
+        self.tasks, self.submitted, self.cancelled = {}, [], []
+
+    async def submit_task(self, goal, lead=None, kind="work", **extra):
+        tid = f"task-{len(self.submitted) + 1}"
+        self.submitted.append((tid, goal, extra))
+        self.tasks[tid] = {"id": tid, "status": "RUNNING", "result": "", **extra}
+        return tid
+
+    def cancel_task(self, tid):
+        self.cancelled.append(tid)
+        self.tasks[tid]["status"] = "CANCELLED"
+        return True
+
+
+def issue(n, labels=("goober:ready",), pr=False):
+    d = {"number": n, "title": f"Issue {n}", "body": "Do the thing.", "labels": [{"name": x} for x in labels]}
+    if pr: d["pull_request"] = {}
+    return d
+
+
+class Bridge(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.gh, self.swarm, self.reverted = FakeGH(), FakeSwarm(), []
+        self.b = self.make()
+        self.b.update_config({"enabled": True})
+
+    def make(self):
+        return IB.IssueBridge(self.swarm, self.gh, config_dir=self.dir / "cfg", ledger_dir=self.dir / "ledger",
+                              revert=lambda commits, why: self.reverted.append(commits) or "[REVERT OK] done", repo=REPO)
+
+    def tick(self):
+        return asyncio.run(self.b.tick())
+
+    def ready(self, n, who="maint", perm="write", **kw):
+        self.gh.issues.append(issue(n, **kw))
+        self.gh.events[n] = [{"event": "labeled", "label": {"name": "goober:ready"}, "actor": {"login": who}}]
+        self.gh.perms[who] = perm
+
+    def test_disabled_by_default_and_does_nothing(self):
+        b = IB.IssueBridge(self.swarm, self.gh, config_dir=self.dir / "other", ledger_dir=self.dir / "l2")
+        self.assertFalse(b.config["enabled"])
+        self.assertEqual(asyncio.run(b.tick()), "disabled")
+        self.assertEqual(self.gh.calls, [])
+
+    def test_picks_up_a_writer_labelled_issue_free_only(self):
+        self.ready(5)
+        self.assertEqual(self.tick(), "started #5")
+        tid, goal, extra = self.swarm.submitted[0]
+        self.assertTrue(extra["free_only"])
+        self.assertIn("Issue 5", goal)
+        self.assertIn("@GIT:COMMIT", goal)
+        self.assertIn("cannot change them", goal)
+        self.assertEqual(self.b.state["active"]["issue"], 5)
+        self.assertTrue(any("goober%3Aready" in c[1] for c in self.gh.posted("/labels")))
+        self.assertTrue(any(c[2] == {"labels": ["goober:in-progress"]} for c in self.gh.posted("/labels")))
+        self.assertEqual(len(self.gh.posted("/comments")), 1)
+        self.assertEqual(self.tick(), "working")                     # one at a time
+
+    def test_skips_untrusted_human_led_and_pull_requests(self):
+        self.ready(1, who="stranger", perm="read")
+        self.ready(2, labels=("goober:ready", "human-led"))
+        self.ready(3, pr=True)
+        self.gh.issues.append(issue(4)); self.gh.events[4] = []      # nobody we can see added the label
+        self.assertEqual(self.tick(), "nothing ready")
+        self.assertEqual(self.swarm.submitted, [])
+
+    def test_daily_cap(self):
+        self.b.update_config({"max_tasks_per_day": 0})
+        self.ready(5)
+        self.assertEqual(self.tick(), "daily cap reached")
+
+    def test_time_limit_cancels_and_blocks(self):
+        self.ready(5); self.tick()
+        self.b.state["active"]["started"] -= 121 * 60
+        self.assertEqual(self.tick(), "closed #5 as goober:blocked")
+        self.assertEqual(self.swarm.cancelled, ["task-1"])
+        self.assertIsNone(self.b.state["active"])
+
+    def test_done_with_push_closes_done_reviews_and_watches(self):
+        self.ready(5); self.tick()
+        SD.record_push({"time": time.time(), "head": "a" * 40, "commits": ["a" * 40], "task": "task-1"},
+                       self.dir / "ledger")
+        self.swarm.tasks["task-1"].update(status="DONE", result="Fixed it.")
+        self.assertEqual(self.tick(), "closed #5 as goober:done")
+        self.assertTrue(any(c[2] == {"labels": ["goober:done"]} for c in self.gh.posted("/labels")))
+        self.assertIn("aaaaaaaaaa", self.gh.posted("/comments")[-1][2]["body"])
+        review = self.swarm.submitted[-1]
+        self.assertEqual((review[2]["review_issue"], review[2]["free_only"]), (5, True))
+        self.assertIn("Do NOT change or push", review[1])
+        self.assertEqual([w["sha"] for w in self.b.state["watch"]], ["a" * 40])
+
+    def test_review_covers_every_pushed_commit(self):
+        self.ready(5); self.tick()
+        SD.record_push({"time": time.time(), "head": "a" * 40, "commits": ["a" * 40, "f" * 40], "task": "task-1"},
+                       self.dir / "ledger")
+        self.swarm.tasks["task-1"].update(status="DONE")
+        self.tick()
+        self.assertIn("ffffffffff", self.swarm.submitted[-1][1])
+
+    def test_finished_without_push_is_blocked(self):
+        self.ready(5); self.tick()
+        self.swarm.tasks["task-1"].update(status="FAILED", result="Could not.")
+        self.assertEqual(self.tick(), "closed #5 as goober:blocked")
+        self.assertIn("without a commit", self.gh.posted("/comments")[-1][2]["body"])
+
+    def test_pushes_of_other_tasks_do_not_close_this_one(self):
+        self.ready(5); self.tick()
+        SD.record_push({"time": time.time(), "head": "b" * 40, "commits": ["b" * 40], "task": "task-99"},
+                       self.dir / "ledger")
+        self.swarm.tasks["task-1"].update(status="DONE")
+        self.assertEqual(self.tick(), "closed #5 as goober:blocked")
+
+    def watched(self, sha="c" * 40, issue_n=7, since=None):
+        self.b.state["seen_heads"].append(sha)
+        self.b.state["watch"].append({"sha": sha, "commits": [sha, "d" * 40], "issue": issue_n,
+                                      "since": since or time.time()})
+
+    def test_red_ci_reverts_and_blocks(self):
+        self.watched()
+        self.gh.runs["c" * 40] = [{"status": "completed", "conclusion": "failure"}]
+        self.tick()
+        self.assertEqual(self.reverted, [["c" * 40, "d" * 40]])
+        self.assertEqual(self.b.state["watch"], [])
+        self.assertTrue(any(c[2] == {"labels": ["goober:blocked"]} for c in self.gh.posted("/issues/7/labels")))
+        self.assertIn("REVERT OK", self.gh.posted("/issues/7/comments")[-1][2]["body"])
+
+    def test_auto_revert_off_only_reports(self):
+        self.b.update_config({"auto_revert": False})
+        self.watched()
+        self.gh.runs["c" * 40] = [{"status": "completed", "conclusion": "failure"}]
+        self.tick()
+        self.assertEqual(self.reverted, [])
+        self.assertIn("needs to fix or revert", self.gh.posted("/issues/7/comments")[-1][2]["body"])
+
+    def test_green_ci_clears_watch(self):
+        self.watched()
+        self.gh.runs["c" * 40] = [{"status": "completed", "conclusion": "success"}]
+        self.tick()
+        self.assertEqual((self.reverted, self.b.state["watch"]), ([], []))
+
+    def test_pending_ci_waits_then_gives_up(self):
+        self.watched()
+        self.gh.runs["c" * 40] = [{"status": "in_progress", "conclusion": None}]
+        self.tick()
+        self.assertEqual(len(self.b.state["watch"]), 1)
+        self.b.state["watch"][0]["since"] -= 46 * 60
+        self.tick()
+        self.assertEqual((self.reverted, self.b.state["watch"]), ([], []))
+
+    def test_direct_pushes_are_watched_without_an_issue(self):
+        SD.record_push({"time": time.time(), "head": "e" * 40, "commits": ["e" * 40], "task": "task-77"},
+                       self.dir / "ledger")
+        self.tick()
+        self.assertEqual([(w["sha"], w["issue"]) for w in self.b.state["watch"]], [("e" * 40, 0)])
+        self.tick()
+        self.assertEqual(len(self.b.state["watch"]), 1)               # not added twice
+
+    def test_kill_switch_cancels_active_task(self):
+        self.ready(5); self.tick()
+        self.b.update_config({"enabled": False})
+        self.assertEqual(self.swarm.cancelled, ["task-1"])
+        self.assertIsNone(self.b.state["active"])
+        self.assertEqual(self.tick(), "disabled")
+        self.assertTrue(any(c[2] == {"labels": ["goober:blocked"]} for c in self.gh.posted("/issues/5/labels")))
+        self.assertIn("switched off", self.gh.posted("/issues/5/comments")[-1][2]["body"])
+        self.assertEqual(self.b.state["unclaim"], [])
+
+    def test_config_validation(self):
+        for bad in ({"enabled": "yes"}, {"max_tasks_per_day": 99}, {"poll_seconds": 1}, {"nope": 1},
+                    {"max_task_minutes": True}):
+            with self.assertRaises(ValueError, msg=bad):
+                self.b.update_config(bad)
+
+    def test_errors_never_escape(self):
+        self.gh.fail = True
+        self.ready(5)
+        self.assertEqual(self.tick(), "error")
+        self.assertIn("boom", self.b.state["last_error"])
+
+    def test_state_survives_a_restart(self):
+        self.ready(5); self.tick()
+        again = self.make()
+        self.assertTrue(again.config["enabled"])
+        self.assertEqual(again.state["active"]["issue"], 5)
+
+    def test_review_result_is_posted(self):
+        async def run():
+            self.b.on_finish({"review_issue": 9, "status": "DONE", "result": "Looks right."})
+            self.b.on_finish({"status": "DONE"})                       # not a review: ignored
+            await asyncio.sleep(0.05)
+        asyncio.run(run())
+        posts = self.gh.posted("/comments")
+        self.assertEqual(len(posts), 1)
+        self.assertIn("/issues/9/", posts[0][1])
+        self.assertIn("Looks right.", posts[0][2]["body"])
+
+
+class FreeOnly(unittest.TestCase):
+    def test_free_only_tasks_exclude_paid_goobers(self):
+        cfg = lambda lp: types.SimpleNamespace(config=types.SimpleNamespace(logs_prompts=lp))
+        fake = types.SimpleNamespace(agents=types.SimpleNamespace(agents={"FREE": cfg(False), "PAID": cfg(False),
+                                                                          "LOGGER": cfg(True)}),
+                                     _paid=lambda n: n == "PAID")
+        nf = lambda t: P.SwarmOrchestrator._not_for(fake, t)
+        self.assertEqual(nf({"free_only": True}), ("PAID",))
+        self.assertEqual(nf({"kind": "help"}), ("LOGGER",))
+        self.assertEqual(set(nf({"kind": "help", "free_only": True})), {"LOGGER", "PAID"})
+        self.assertEqual(nf({}), ())
+        self.assertEqual(nf(None), ())
+
+
+def git(cwd, *args):
+    p = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=cwd, capture_output=True,
+                       text=True)
+    assert p.returncode == 0, p.stderr
+    return p.stdout.strip()
+
+
+class Revert(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        w = self.work = self.root / "w"
+        git(self.root, "init", "-q", "-b", "main", str(w))
+        (w / "a.txt").write_text("a"); git(w, "add", "."); git(w, "commit", "-q", "-m", "base")
+        (w / "bad.txt").write_text("bad"); git(w, "add", "."); git(w, "commit", "-q", "-m", "bad")
+        self.bad = git(w, "rev-parse", "HEAD")
+        git(self.root, "clone", "-q", "--bare", str(w), "origin.git")
+        self.remote = str(self.root / "origin.git")
+        self.ok = lambda repo, sha: SD.GateResult(True, "passed")
+
+    def files_on_main(self):
+        return git(self.root / "origin.git", "ls-tree", "--name-only", "main").split()
+
+    def test_reverts_with_a_new_commit(self):
+        before = git(self.root / "origin.git", "rev-parse", "main")
+        res = SD.revert_on_main([self.bad], "CI failed", remote=self.remote, gate=self.ok)
+        self.assertIn("[REVERT OK]", res)
+        self.assertEqual(self.files_on_main(), ["a.txt"])
+        self.assertEqual(git(self.root / "origin.git", "rev-parse", "main~1"), before)   # history kept, not rewritten
+
+    def test_gate_failure_pushes_nothing(self):
+        before = git(self.root / "origin.git", "rev-parse", "main")
+        res = SD.revert_on_main([self.bad], "x", remote=self.remote,
+                                gate=lambda r, s: SD.GateResult(False, "tests", "FAILED"))
+        self.assertIn("failed the gate", res)
+        self.assertEqual(git(self.root / "origin.git", "rev-parse", "main"), before)
+
+    def test_conflicting_revert_is_refused(self):
+        (self.work / "bad.txt").write_text("changed later"); git(self.work, "commit", "-qam", "later")
+        git(self.work, "push", "-q", self.remote, "main")
+        before = git(self.root / "origin.git", "rev-parse", "main")
+        res = SD.revert_on_main([self.bad], "x", remote=self.remote, gate=self.ok)
+        self.assertIn("did not apply cleanly", res)
+        self.assertEqual(git(self.root / "origin.git", "rev-parse", "main"), before)
+
+    def test_rejects_non_shas(self):
+        self.assertIn("no valid commits", SD.revert_on_main(["--hard"], "x", remote=self.remote, gate=self.ok))
+
+
+if __name__ == "__main__":
+    unittest.main()
