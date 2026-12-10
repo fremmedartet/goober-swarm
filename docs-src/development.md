@@ -69,28 +69,38 @@ commands, ports, keys) are read from the code; prose comes from `docs-src/*.md`.
 
 Goober Swarm develops itself on `main`: no branches, no pull requests ([CONTRIBUTING.md](https://github.com/goober-swarm/goober-swarm/blob/main/CONTRIBUTING.md),
 [AGENTS.md](https://github.com/goober-swarm/goober-swarm/blob/main/AGENTS.md), issue #14). With no review before a commit
-lands, the safety is in three places:
+lands, the safety is in four places:
 
 1. **Before the push: the gate** (`orchestrator/selfdev.py`). For this repo, `@GIT:COMMIT` and `git_push_changes`
    commit, rebase onto `origin/main`, clone the exact commit into a fresh temporary folder and run
    `python3 -m compileall -q orchestrator` and the full unit suite there, with a credential-free environment. Only a
    passing commit is pushed, and never with force. A failure pushes nothing and hands the output back to the Goober.
-   Every gated push is written to a ledger (`~/.config/goober/selfdev/pushes.jsonl`).
+   Every gated push is written to a ledger (`~/.config/goober/selfdev/pushes.jsonl`). The swarm's clone of this repo
+   carries a `pre-push` hook that refuses any other push, so `@RUN git push` doesn't skip the gate by accident. It
+   is a speed bump, not a wall (`--no-verify` gets past it): the CI watch below is the backstop.
 2. **Work intake: the issue bridge** (`orchestrator/issue_bridge.py`, *off by default*). It takes open issues
    labelled `goober:ready` by someone with write access (never `human-led` issues or pull requests), one at a time,
    as a *free-only* task: paid Goobers are never picked for it. It comments the result and the pushed commits on the
    issue and moves the label to `goober:done` or `goober:blocked`. A reviewer Goober then reads every landed commit
    and posts its findings on the issue.
-3. **After the push: the CI watch.** While the bridge is on, it watches the `tests` run of every gated push. A red
-   run is reverted with new commits made in a fresh clone (and gated like any push). The issue is marked
-   `goober:blocked`. Commits that start no run (docs-only) are dropped from the watch after `ci_wait_minutes`.
+3. **After the push: the CI watch.** While the bridge is on, it watches the `tests` run of every commit on `main`,
+   gated or not. A red gated push is reverted with new commits made in a fresh clone (and gated like any push), and
+   its issue is marked `goober:blocked`. A red commit that did not go through the gate (a person's, or an ungated
+   push) is never reverted automatically: it is reported on one open `human-led` issue, *CI is red on main*, which
+   the bridge opens if none is open. Commits that start no run (docs-only) are dropped after `ci_wait_minutes`.
+4. **Before switching on: the preflight.** Turning the bridge on is refused, with the reasons, unless every check
+   passes: `gh` is signed in; it can push to the repo; the run mode is `off` or `all` (with `ask` every command
+   waits for a person and unattended tasks stall); a free Goober is ready; and the workspace clone, if there is
+   one, is this repo, on `main`, clean and guarded. Bridge events (picked up, finished, red CI) also go to
+   Telegram when it is set up.
 
 Limits and the kill switch live in `~/.config/goober/issue_bridge.json`, the bridge panel in the Scout pane, and the
-API (`GET /api/selfdev/bridge`, `POST /api/selfdev/bridge/config`, `POST /api/selfdev/bridge/tick`):
+API (`GET /api/selfdev/bridge`, `POST /api/selfdev/bridge/config`, `POST /api/selfdev/bridge/preflight`,
+`POST /api/selfdev/bridge/tick`):
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `enabled` | `false` | Take `goober:ready` issues and watch CI. Setting it to `false` is the kill switch: it cancels the bridge's running task and marks its issue `goober:blocked`. |
+| `enabled` | `false` | Take `goober:ready` issues and watch CI. Switching on runs the preflight first. Setting it to `false` is the kill switch: it cancels the bridge's running task and marks its issue `goober:blocked`. |
 | `max_tasks_per_day` | 3 | Issues started per UTC day (0–20). |
 | `max_task_minutes` | 120 | A task running longer is cancelled and its issue blocked (10–480). |
 | `poll_seconds` | 300 | How often the bridge looks (60–3600). |
@@ -106,8 +116,9 @@ is green. One caveat: `@RUN` commands are not sandboxed yet (#33), so keep the b
 ### Turning it on {#selfdev-on}
 
 1. In the VM: `gh auth login` (an account or token that can push to `main` and write issues; no admin rights), then
-   `@GIT:CLONE:goober-swarm/goober-swarm` once and set the run mode so the swarm can work unattended.
+   `@GIT:CLONE:goober-swarm/goober-swarm` once (that also installs the push guard) and set the run mode to `off`
+   (Goobers rely on the gate for tests) or `all` (they also run commands, unsandboxed).
 2. On GitHub: add a ruleset on `main` that blocks force-pushes and deletion (Settings → Rules → Rulesets). It must
    not require pull requests, or the swarm cannot push.
 3. Label issues `goober:ready` (use the *Goober task* issue form). Security-critical work is `human-led`.
-4. Switch the bridge on in the Scout pane and watch the first few issues.
+4. Press *Run checks* in the bridge panel, fix what fails, then switch the bridge on and watch the first few issues.
