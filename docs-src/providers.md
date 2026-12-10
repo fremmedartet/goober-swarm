@@ -285,6 +285,38 @@ A planned capability expansion for issue #7: give Goobers a browser tool approac
 - This is not yet a general-purpose, orchestrator-managed browser session API: there is no consistent tab/session lifecycle, rich accessibility-tree interface, durable task-scoped context, or unified policy/approval layer for consequential actions.
 - **Raw CDP exposure closed in provisioning:** Goober browser tools and CLI integrations connect directly to Chrome at guest loopback `127.0.0.1:9222`. The unnecessary `chrome-cdp-proxy.service` listener on `0.0.0.0:9223` and the QEMU host forward for it have been removed. Provisioning also disables and deletes the legacy proxy unit on existing images. Host-side debugging, when explicitly needed, should use the documented SSH tunnel rather than a guest-wide listener. Raw CDP remains a highly privileged interface and must not be exposed to the tailnet or public network.
 
+### Egress boundary (#34) {#browser-egress}
+
+Every connection the VM's shared Chrome makes goes through one proxy, `orchestrator/egress.py`
+(`goober-egress.service`, `127.0.0.1:5763`). Chrome starts with `--proxy-server` and `--proxy-bypass-list=<-loopback>`,
+so this covers navigations, redirects, subresources, `fetch`/XHR, WebSockets, and everything the CLIs do through
+chrome-devtools-mcp, not only `@FETCH` and `@SHOT`. QUIC is off and WebRTC may not send UDP outside the proxy.
+
+For each connection the proxy resolves the name once, refuses it if any answer is not a public unicast address
+(private, link-local, CGNAT/tailnet, multicast, reserved, the QEMU host `10.0.2.2`, IPv4-mapped, NAT64, 6to4 and
+Teredo forms), then dials exactly the address it checked. Chrome never resolves names itself, so DNS rebinding has
+nothing to swap. Local dev servers stay reachable on loopback ports 1024 and up, except the orchestrator (5700), MCP
+(5762), the proxy (5763) and Chrome's DevTools (9222/9223). Refusals answer `403`, which shows up in `@SHOT`'s
+failed requests. If the proxy is down, Chrome reaches nothing.
+
+Checked: the unit suite (`test_egress.py`: address policy, CONNECT and plain HTTP, rebinding, mixed answers,
+malformed requests) and a real Chromium run against a page that tries private, metadata, LAN, IPv4-mapped, redirect
+and WebSocket targets: all refused at the proxy, none reached directly.
+
+Known limits: any page may reach loopback dev servers on allowed ports (and other local services on high ports, such
+as a CLI's login callback while it runs). The proxy runs as `aiuser`, like the Goobers, so it only holds against a
+Goober once #36 removes passwordless sudo and it moves to its own user. `@RUN` commands (curl, pip, CLIs) don't go
+through it: that is #33.
+
+Check it in the VM after `./vm.sh rebuild`:
+
+```bash
+systemctl is-active goober-egress chrome-headless          # both: active
+shared-browser text http://169.254.169.254/                 # "blocked by the Goober egress boundary"
+shared-browser text http://10.0.2.2:5700/                   # blocked too
+shared-browser text https://example.com/ | head -3          # a public page still works
+```
+
 ### Target capability
 
 Build a first-class browser tool exposed consistently to Goobers and the UI, with:

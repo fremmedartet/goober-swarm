@@ -12,7 +12,7 @@ from urllib.parse import urlparse
 
 HERE = Path(__file__).resolve().parent
 SHOT_TIMEOUT = 90
-BLOCKED_PORTS = {5700, 5762, 9222, 9223}   # the orchestrator UI/MCP and Chrome's own debug port
+BLOCKED_PORTS = {5700, 5762, 5763, 9222, 9223}   # the orchestrator UI/MCP, the egress proxy and Chrome's debug port
 STEP_VERBS = {"click", "hover", "type", "press", "scroll", "wait", "mouse", "shot", "record"}
 SIZE_RE = re.compile(r"^(\d{2,4})x(\d{2,4})$")
 PRESETS = {"mobile": (390, 844), "tablet": (820, 1180), "desktop": (1280, 800), "wide": (1600, 900)}

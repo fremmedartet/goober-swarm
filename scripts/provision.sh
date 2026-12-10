@@ -59,10 +59,33 @@ INNER_EOF
 
 sudo npm install -g puppeteer-core chrome-devtools-mcp
 
+# Browser egress boundary (#34): Chrome reaches the network only through this proxy (orchestrator/egress.py), which
+# refuses private, link-local and other non-public addresses at connection time and dials the address it checked.
+# If it is not running, Chrome reaches nothing (fail closed).
+cat << 'INNER_EOF' | sudo tee /etc/systemd/system/goober-egress.service >/dev/null
+[Unit]
+Description=Goober browser egress proxy
+After=network-online.target mnt-orchestrator.mount
+Wants=network-online.target
+RequiresMountsFor=/mnt/orchestrator
+
+[Service]
+Type=simple
+User=aiuser
+ExecStart=/usr/bin/python3 /mnt/orchestrator/egress.py --port 5763
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target
+INNER_EOF
+sudo systemctl enable goober-egress.service
+
 cat << 'INNER_EOF' | sudo tee /etc/systemd/system/chrome-headless.service >/dev/null
 [Unit]
 Description=Shared Headless Chrome Daemon for AI Agents
-After=network.target
+After=network.target goober-egress.service
+Wants=goober-egress.service
 
 [Service]
 Type=simple
@@ -75,6 +98,10 @@ ExecStart=/usr/bin/google-chrome-stable \
   --disable-gpu \
   --remote-debugging-address=127.0.0.1 \
   --remote-debugging-port=9222 \
+  --proxy-server=http://127.0.0.1:5763 \
+  --proxy-bypass-list=<-loopback> \
+  --disable-quic \
+  --force-webrtc-ip-handling-policy=disable_non_proxied_udp \
   --user-data-dir=/home/aiuser/.chrome-shared
 Restart=always
 RestartSec=2
