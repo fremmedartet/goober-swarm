@@ -34,6 +34,7 @@ evidence_mgr = evidence_store.ProviderEvidenceStore()  # provenance store; URLs 
 benchmark_mgr = benchmark.BenchmarkRunner()  # records only externally adjudicated measurements
 verse = Verse(log=lambda text: swarm.log_msg("ORCHESTRATOR", "USER", "SYSTEM", text))
 tg = Telegram(swarm, verse, agent_mgr)
+bridge.notify = tg.send                      # bridge events to Telegram, if configured (#38)
 
 app = FastAPI(title="Goober Swarm Orchestrator")
 app.include_router(create_auth_router())

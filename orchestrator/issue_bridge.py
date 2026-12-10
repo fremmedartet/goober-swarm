@@ -3,7 +3,9 @@
 A maintainer labels an issue `goober:ready`; the bridge turns it into a swarm task (free Goobers only), comments
 the result and the pushed commit(s) back, and moves the label to `goober:done` or `goober:blocked`. After each
 gated push (selfdev ledger) it watches the commit's CI run; a red run is reverted with `git revert` (a new commit,
-never a force-push) and the issue is marked blocked. A reviewer task then reads each landed change.
+never a force-push) and the issue is marked blocked. A reviewer task then reads each landed change. Commits that
+reached `main` without the gate (a person, or an ungated push) are watched too, but never reverted automatically:
+a red one is reported on a single `human-led` triage issue (#38, N1). Events also go to `notify` (Telegram), if set.
 
 Safety: disabled by default; one issue at a time; daily cap; per-task time limit; kill switch (disable) stops
 picking up work and cancels the running bridge task. Only issues labelled by someone with write access count;
@@ -24,6 +26,11 @@ DEFAULTS = {"enabled": False, "poll_seconds": 300, "max_tasks_per_day": 3,
 LIMITS = {"poll_seconds": (60, 3600), "max_tasks_per_day": (0, 20), "max_task_minutes": (10, 480),
           "ci_wait_minutes": (5, 240)}
 FOOTER = "\n\n---\n_Goober Swarm issue bridge (issue #14)._"
+TRIAGE_TITLE = "CI is red on main"
+TRIAGE_BODY = ("The issue bridge saw a failing `tests` run on `main` for a commit it could not revert automatically "
+               "(it did not pass through the swarm's pre-push gate, or auto-revert is off). A person needs to fix or "
+               "`git revert` it. Each new red commit is added below as a comment; close this issue when `main` is "
+               "green again.")
 
 
 class GitHub:
@@ -51,15 +58,16 @@ def _today() -> str:
 
 class IssueBridge:
     def __init__(self, swarm=None, gh: GitHub = None, config_dir: Path = None, ledger_dir: Path = None,
-                 revert: Callable = None, repo: str = selfdev.SELF_REPO):
+                 revert: Callable = None, repo: str = selfdev.SELF_REPO, notify: Callable = None):
         self.swarm, self.gh, self.repo = swarm, gh or GitHub(), repo
+        self.notify = notify            # async notify(text): Telegram's send in production; None = GitHub only
         self.dir = Path(config_dir or CONFIG_DIR)
         self.ledger_dir = ledger_dir
         self.revert = revert            # revert(commits, reason) -> str: selfdev.revert_on_main in production
         self.config = self._load("issue_bridge.json", DEFAULTS)
         self.state = self._load("issue_bridge_state.json",
                                 {"active": None, "day": "", "started_today": 0, "watch": [], "seen_heads": [], "unclaim": [],
-                                 "history": [], "last_tick": 0.0, "last_error": ""})
+                                 "triage": 0, "watch_since": 0.0, "history": [], "last_tick": 0.0, "last_error": ""})
 
     # ------------------------------------------------------------ persistence
     def _load(self, name: str, defaults: dict) -> dict:
@@ -90,6 +98,7 @@ class IssueBridge:
                 if isinstance(v, bool) or not isinstance(v, int) or not lo <= v <= hi:
                     raise ValueError(f"{k} must be an integer from {lo} to {hi}")
             new[k] = v
+        if new["enabled"] and not self.config["enabled"]: self.state["watch_since"] = time.time()
         self.config = new
         if not new["enabled"]: self._stop_active("The bridge was switched off (kill switch).")
         self._save()
@@ -103,6 +112,12 @@ class IssueBridge:
 
     def _log(self, event: str, **kw):
         self.state["history"] = (self.state["history"] + [{"time": time.time(), "event": event, **kw}])[-100:]
+
+    async def _say(self, text: str):
+        """Tell the operator (Telegram), if a notifier is set. Never raises."""
+        if not self.notify: return
+        try: await self.notify(f"Issue bridge: {text}")
+        except Exception: pass
 
     # ------------------------------------------------------------ GitHub helpers
     async def _api(self, method: str, path: str, body: Optional[dict] = None):
@@ -186,6 +201,7 @@ class IssueBridge:
         await self._relabel(n, [READY], [PROGRESS])
         await self._comment(n, f"Picked up by the swarm as `{tid}` (free Goobers only). It lands on `main` through "
                                f"the pre-push test gate; I'll report the commit(s) here.")
+        await self._say(f"picked up #{n} ({issue.get('title', '')[:80]}) as {tid}.")
         return f"started #{n}"
 
     def _pushes_for(self, tid: str, since: float) -> List[dict]:
@@ -218,6 +234,7 @@ class IssueBridge:
         self._log("finished", issue=n, task=a["task"], outcome=label)
         await self._relabel(n, [PROGRESS], [label])
         await self._comment(n, text)
+        await self._say(f"#{n} finished: {label}.")
         if review and self.config["review"]:
             await self.swarm.submit_task(
                 f"Review the change(s) {', '.join(s[:10] for s in review)} just pushed to main of {self.repo} "
@@ -243,18 +260,32 @@ class IssueBridge:
         except RuntimeError: pass
 
     # ------------------------------------------------------------ CI watch + auto-revert (H6)
-    def _watch(self, push: dict, issue: int):
-        if push["head"] in self.state["seen_heads"]: return
-        self.state["seen_heads"] = (self.state["seen_heads"] + [push["head"]])[-200:]
-        self.state["watch"].append({"sha": push["head"], "commits": push.get("commits") or [push["head"]],
-                                    "issue": issue, "since": time.time()})
+    def _watch(self, push: dict, issue: int, direct: bool = False):
+        """Watch the CI run of a push's head. `direct`: seen on main but not (yet) in the gate's ledger. A later
+        sighting of the same head with an issue or from the ledger upgrades the watch instead of adding another."""
+        sha, commits = push["head"], push.get("commits") or [push["head"]]
+        for w in self.state["watch"]:
+            if w["sha"] == sha:
+                if not direct: w.update(commits=commits, direct=False, issue=issue or w["issue"])
+                return
+        seen = self.state["seen_heads"]
+        if sha in seen: return
+        self.state["seen_heads"] = (seen + [c for c in commits if c not in seen])[-500:]
+        self.state["watch"].append({"sha": sha, "commits": commits, "issue": issue, "since": time.time(),
+                                    "direct": direct})
 
     async def watch_ci(self) -> None:
-        """Watch every gated push of the last day. The active task's pushes are left to _check_active, which
-        watches them with their issue number; any other push (someone asked the swarm directly) has no issue."""
+        """Watch every gated push of the last day, and every other commit that reached main since the bridge was
+        switched on. The active task's pushes are left to _check_active, which links them to their issue."""
         active = (self.state["active"] or {}).get("task")
         for e in selfdev.read_pushes(self.ledger_dir, since=time.time() - 86400):
             if not active or e.get("task") != active: self._watch(e, 0)
+        since = max(time.time() - 86400, self.state.get("watch_since") or 0)
+        iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(since))
+        ok, commits = await self._api("GET", f"repos/{self.repo}/commits?sha=main&since={iso}&per_page=30")
+        for c in commits if ok and isinstance(commits, list) else []:
+            sha = c.get("sha") if isinstance(c, dict) else None
+            if isinstance(sha, str) and len(sha) == 40: self._watch({"head": sha}, 0, direct=True)
         keep = []
         for w in self.state["watch"]:
             verdict = await self._ci_verdict(w["sha"])
@@ -276,18 +307,42 @@ class IssueBridge:
         return "failure" if any(r.get("conclusion") in bad for r in runs) else "success"
 
     async def _red(self, w: dict):
-        sha, n = w["sha"], w["issue"]
+        sha, n, commits = w["sha"], w["issue"], w.get("commits") or [w["sha"]]
+        entry = next((e for e in selfdev.read_pushes(self.ledger_dir, since=time.time() - 7 * 86400)
+                      if e.get("head") == sha), None)
+        gated = bool(entry) or not w.get("direct")
+        if entry:                                   # first seen on main before its ledger line was written
+            commits = entry.get("commits") or commits
+            a = self.state["active"] or {}
+            if not n and a.get("task") and entry.get("task") == a["task"]: n = a["issue"]
         msg = f"CI failed for `{sha[:10]}` on `main`."
-        if self.config["auto_revert"] and self.revert:
-            out = await asyncio.to_thread(self.revert, w.get("commits") or [sha],
-                                          f"CI failed for {sha[:10]}" + (f" (#{n})" if n else ""))
+        if not gated:
+            msg += (" It did not pass through the swarm's pre-push gate, so it is not reverted automatically: "
+                    "a person needs to fix or revert it.")
+        elif self.config["auto_revert"] and self.revert:
+            out = await asyncio.to_thread(self.revert, commits, f"CI failed for {sha[:10]}" + (f" (#{n})" if n else ""))
             msg += f" Auto-revert: {out[:600]}"
         else:
             msg += " Auto-revert is off: a person needs to fix or revert it."
-        self._log("red", sha=sha[:12], issue=n)
+        self._log("red", sha=sha[:12], issue=n, gated=gated)
         if n:
             await self._relabel(n, [DONE, PROGRESS], [BLOCKED])
             await self._comment(n, msg)
+        if "[REVERT OK]" not in msg: await self._triage(msg)     # still red: people need to know
+        await self._say(msg + (f" (#{n})" if n else ""))
+
+    async def _triage(self, text: str):
+        """Report on the one open `human-led` triage issue, opening it if there is none."""
+        r, n = self.repo, self.state.get("triage") or 0
+        if n:
+            ok, iss = await self._api("GET", f"repos/{r}/issues/{n}")
+            if not ok or not isinstance(iss, dict) or iss.get("state") != "open": n = 0
+        if not n:
+            ok, iss = await self._api("POST", f"repos/{r}/issues", {"title": TRIAGE_TITLE, "body": TRIAGE_BODY + FOOTER,
+                                                                  "labels": [HUMAN]})
+            n = iss.get("number", 0) if ok and isinstance(iss, dict) else 0
+            self.state["triage"] = n
+        if n: await self._comment(n, text)
 
 
 async def loop(bridge: IssueBridge, log=None):

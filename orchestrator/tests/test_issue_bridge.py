@@ -20,7 +20,7 @@ REPO = "goober-swarm/goober-swarm"
 class FakeGH:
     def __init__(self):
         self.calls, self.issues, self.events, self.perms, self.runs = [], [], {}, {}, {}
-        self.fail = False
+        self.commits, self.open_issues, self.fail = [], {}, False
 
     def api(self, method, path, body=None):
         if self.fail: raise RuntimeError("boom")
@@ -30,6 +30,13 @@ class FakeGH:
             return True, self.events.get(int(path.split("/issues/")[1].split("/")[0]), [])
         if method == "GET" and "/collaborators/" in path:
             return True, {"permission": self.perms.get(path.split("/collaborators/")[1].split("/")[0], "read")}
+        if method == "GET" and "/commits?sha=main&since=" in path: return True, self.commits
+        if method == "POST" and path.endswith("/issues"):
+            n = 100 + len(self.open_issues)
+            self.open_issues[n] = "open"
+            return True, {"number": n}
+        if method == "GET" and path.split("/issues/")[-1].isdigit():
+            return True, {"state": self.open_issues.get(int(path.split("/issues/")[-1]), "closed")}
         if method == "GET" and "/actions/runs?head_sha=" in path:
             return True, {"workflow_runs": self.runs.get(path.split("head_sha=")[1].split("&")[0], [])}
         return True, {}
@@ -197,6 +204,86 @@ class Bridge(unittest.TestCase):
         self.assertEqual([(w["sha"], w["issue"]) for w in self.b.state["watch"]], [("e" * 40, 0)])
         self.tick()
         self.assertEqual(len(self.b.state["watch"]), 1)               # not added twice
+
+    def red(self, sha):
+        self.gh.runs[sha] = [{"status": "completed", "conclusion": "failure"}]
+
+    def test_ungated_red_commit_goes_to_one_triage_issue_and_is_not_reverted(self):
+        self.gh.commits = [{"sha": "f" * 40}]
+        self.red("f" * 40)
+        self.tick()
+        self.assertEqual(self.reverted, [])
+        opened = [c for c in self.gh.calls if c[0] == "POST" and c[1].endswith("/issues")]
+        self.assertEqual(len(opened), 1)
+        self.assertEqual(opened[0][2]["labels"], ["human-led"])
+        self.assertIn("not reverted automatically", self.gh.posted("/issues/100/comments")[-1][2]["body"])
+        self.gh.commits = [{"sha": "a" * 40}, {"sha": "f" * 40}]       # a second red commit: same triage issue
+        self.red("a" * 40)
+        self.tick()
+        self.assertEqual(len([c for c in self.gh.calls if c[0] == "POST" and c[1].endswith("/issues")]), 1)
+        self.assertEqual(len(self.gh.posted("/issues/100/comments")), 2)
+        self.gh.open_issues[100] = "closed"                             # closed by a person: a new one is opened
+        self.gh.commits = [{"sha": "b" * 40}]
+        self.red("b" * 40)
+        self.tick()
+        self.assertEqual(self.b.state["triage"], 101)
+
+    def test_green_and_reverted_reds_open_no_triage(self):
+        self.gh.commits = [{"sha": "f" * 40}]
+        self.gh.runs["f" * 40] = [{"status": "completed", "conclusion": "success"}]
+        self.watched()
+        self.red("c" * 40)
+        self.tick()
+        self.assertEqual(self.reverted, [["c" * 40, "d" * 40]])
+        self.assertFalse([c for c in self.gh.calls if c[0] == "POST" and c[1].endswith("/issues")])
+
+    def test_commit_seen_on_main_first_is_upgraded_by_the_ledger(self):
+        self.gh.commits = [{"sha": "e" * 40}]
+        self.gh.runs["e" * 40] = [{"status": "in_progress"}]
+        self.tick()
+        self.assertTrue(self.b.state["watch"][0]["direct"])
+        SD.record_push({"time": time.time(), "head": "e" * 40, "commits": ["e" * 40, "9" * 40], "task": "task-77"},
+                       self.dir / "ledger")
+        self.tick()
+        self.assertEqual(len(self.b.state["watch"]), 1)
+        self.assertEqual((self.b.state["watch"][0]["direct"], self.b.state["watch"][0]["commits"]),
+                         (False, ["e" * 40, "9" * 40]))
+        self.red("e" * 40)
+        self.tick()
+        self.assertEqual(self.reverted, [["e" * 40, "9" * 40]])
+
+    def test_active_tasks_push_seen_first_is_linked_to_its_issue(self):
+        self.ready(5); self.tick()
+        self.gh.commits = [{"sha": "e" * 40}]
+        self.gh.runs["e" * 40] = [{"status": "in_progress"}]
+        self.tick()
+        SD.record_push({"time": time.time(), "head": "e" * 40, "commits": ["e" * 40], "task": "task-1"},
+                       self.dir / "ledger")
+        self.swarm.tasks["task-1"].update(status="DONE")
+        self.assertEqual(self.tick(), "closed #5 as goober:done")
+        self.assertEqual([(w["sha"], w["issue"], w["direct"]) for w in self.b.state["watch"]], [("e" * 40, 5, False)])
+
+    def test_only_commits_since_switch_on_are_read(self):
+        self.tick()
+        path = [c[1] for c in self.gh.calls if "/commits?" in c[1]][-1]
+        since = time.strptime(path.split("since=")[1].split("&")[0], "%Y-%m-%dT%H:%M:%SZ")
+        self.assertLessEqual(abs(time.mktime(since) - time.mktime(time.gmtime(self.b.state["watch_since"]))), 1)
+
+    def test_events_are_notified_and_notifier_errors_are_ignored(self):
+        said = []
+
+        async def notify(text):
+            said.append(text)
+            if len(said) > 1: raise RuntimeError("telegram down")
+        self.b.notify = notify
+        self.ready(5)
+        self.assertEqual(self.tick(), "started #5")
+        self.gh.commits = [{"sha": "f" * 40}]
+        self.red("f" * 40)
+        self.tick()
+        self.assertIn("picked up #5", said[0])
+        self.assertIn("CI failed", said[1])
+        self.assertEqual(self.b.state["last_error"], "")
 
     def test_kill_switch_cancels_active_task(self):
         self.ready(5); self.tick()
