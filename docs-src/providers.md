@@ -432,3 +432,60 @@ rollback, and adversarial tests are in place.
 
 The north star is broad task capability with narrow, explicit authority: Goobers may reason and coordinate freely, but tools enforce what they can read, change, publish, execute, and spend. A workflow is not production-ready until its permissions are understandable, its limits are enforced outside the model, its actions are auditable and reversible where possible, and its security boundaries have been tested adversarially.
 
+
+## Runtime evaluations {#runtime-evals}
+
+Three candidate runtimes were checked against the #7 §3 criteria, from their own docs and source only. None was
+installed or run. Verdicts are for use as a **headless Goober runtime** the orchestrator starts as a subprocess.
+Where the docs say nothing about a criterion, the table says *not documented*.
+
+### Goose (#28): maybe, the strongest of the three
+
+| Criterion | Finding | Source |
+|---|---|---|
+| Headless | `goose run -t "…"` runs one task and exits; `-q`, `--no-session`, `--max-turns`. `goose acp` serves ACP over stdio. | [CLI commands](https://goose-docs.ai/docs/guides/goose-cli-commands), [ACP](https://goose-docs.ai/docs/oi-kit/acp/) |
+| Model / provider | `GOOSE_PROVIDER` / `GOOSE_MODEL` or `--provider` / `--model`. OpenAI-compatible endpoints via `OPENAI_HOST`, `OPENAI_BASE_PATH` and `OPENAI_API_KEY`. | [Env vars](https://goose-docs.ai/docs/guides/environment-variables), [Providers](https://goose-docs.ai/docs/getting-started/providers) |
+| Sessions | `run -n NAME`, `-r/--resume`, `session --resume --session-id`, `--fork`, `session list --format json` (SQLite store). | [CLI commands](https://goose-docs.ai/docs/guides/goose-cli-commands) |
+| Parallel instances | Not documented. `GOOSE_PATH_ROOT` gives each process its own config and data root. | [Env vars](https://goose-docs.ai/docs/guides/environment-variables) |
+| Permissions | `GOOSE_MODE` = `auto`, `approve` or `smart_approve`. | [Env vars](https://goose-docs.ai/docs/guides/environment-variables) |
+| Isolation | Uses the shell's working directory. `--container` runs extensions in Docker. Permission callbacks "are not a sandbox". | [ACP](https://goose-docs.ai/docs/oi-kit/acp/) |
+| Errors / output | Exit codes not documented. `--output-format text\|json\|stream-json`. | [CLI commands](https://goose-docs.ai/docs/guides/goose-cli-commands) |
+| Install / auth | Release script or `brew install block-goose-cli`. Keys by env or keyring; `GOOSE_DISABLE_KEYRING=1` for unattended use. | [Installation](https://goose-docs.ai/docs/getting-started/installation) |
+
+**Verdict: maybe.** Headless `run`, JSON output, sessions and env-based provider choice fit how the swarm starts
+runtimes. Before any roster use, a spike must pin down exit codes and parallel-session safety (one
+`GOOSE_PATH_ROOT` per Goober), and `@RUN`-style isolation still has to come from the swarm (B1).
+
+### Crush (#29): maybe, leaning no
+
+| Criterion | Finding | Source |
+|---|---|---|
+| Headless | `crush run` exists, but its flags are not documented on the pages read. | [CLI reference](https://crush.charm.land/reference/cli) |
+| Model / provider | Custom OpenAI-compatible providers via `provider add --type completions --base-url`; keys by env. No per-run model flag found. | [Custom providers](https://crush.charm.land/providers/custom) |
+| Sessions | Each run starts a fresh session. Resuming is done in the TUI; `--session` and `--continue` are mentioned without usage. | [Sessions](https://crush.charm.land/advanced/sessions), [Configuration](https://crush.charm.land/configuration/index) |
+| Parallel instances | Clients with the same `--cwd` share sessions and the permission queue. Isolate with a separate cwd or `CRUSH_DATA_DIR`. | [Sessions](https://crush.charm.land/advanced/sessions) |
+| Permissions | Prompts by default; allow-list, `--yolo`, deny-list. How prompts behave without a terminal is not documented. | [Permissions](https://crush.charm.land/configuration/permissions) |
+| Isolation | Data in `.crush`; `CRUSH_DATA_DIR` overrides it. Project config runs at startup, so an untrusted repo runs code. | [Configuration](https://crush.charm.land/configuration/index) |
+| Errors / output | Exit codes and machine-readable output not documented. | — |
+| Install / auth | brew, npm or `go install`; API key by env. Licence FSL-1.1-MIT (source-available, not OSI). | [README](https://github.com/charmbracelet/crush) |
+
+**Verdict: maybe, leaning no.** Provider and permission settings are well documented, but the headless contract is
+not, and project config that runs on start is a risk on repos the swarm doesn't trust. Revisit once `crush run`
+and its server API are documented, after a licence review.
+
+### Aider (#30): maybe, one worktree per instance
+
+| Criterion | Finding | Source |
+|---|---|---|
+| Headless | `--message` (or `--message-file`) does one instruction, applies the edits and exits; `--yes-always` answers prompts. | [Scripting](https://aider.chat/docs/scripting.html), [Options](https://aider.chat/docs/config/options.html) |
+| Model / provider | `--model openai/<name>` with `OPENAI_API_BASE` / `OPENAI_API_KEY`, or `--openai-api-base`. | [OpenAI-compatible](https://aider.chat/docs/llms/openai-compat.html) |
+| Sessions | Only `--restore-chat-history` (off by default; `.aider.chat.history.md`). No session ids. | [Options](https://aider.chat/docs/config/options.html) |
+| Parallel instances on one repo | Not documented. Aider auto-commits each edit, so several instances in one checkout would race on git: give each its own worktree. | [Git](https://aider.chat/docs/git.html), [FAQ](https://aider.chat/docs/faq.html) |
+| Permissions | `--suggest-shell-commands` (on by default) and `/run`. `--yes-always` is the only control; no sandbox. | [Options](https://aider.chat/docs/config/options.html), [FAQ](https://aider.chat/docs/faq.html) |
+| Isolation | None. `--subtree-only`, `.aiderignore` and `--no-git` only narrow the scope. | [Options](https://aider.chat/docs/config/options.html) |
+| Errors / output | Exit codes not documented; no JSON output. The Python API is "not officially supported". | [Scripting](https://aider.chat/docs/scripting.html) |
+| Install / auth | `pip install aider-install` then `aider-install`. Keys by env or `--api-key`. Apache-2.0. | [OpenAI-compatible](https://aider.chat/docs/llms/openai-compat.html), [FAQ](https://aider.chat/docs/faq.html) |
+
+**Verdict: maybe.** The one-shot `--message` path and env-based endpoint fit, but there is no output or exit-code
+contract. Its git auto-commits clash with the swarm's own `@GIT` flow and with parallel Goobers in one repo. Use
+it only with `--no-auto-commits` (or one worktree per Goober), after a spike.

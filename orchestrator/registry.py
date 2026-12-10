@@ -305,15 +305,21 @@ CURATED_RUNTIMES: List[RuntimeRecord] = [
     # --- candidates from the issue (3): to evaluate, not promises ---
     _r("gemini", "Gemini CLI", verified=False,
        note="NOT USABLE: reportedly shut down on 2026-06-18, replaced by Antigravity (our DERP runs agy) (#14 C3)."),
-    _r("goose", "Goose (block)", verified=False, note="CANDIDATE."),
+    _r("goose", "Goose (block)", headless=True, session=True, model_selectable=True, auth="env", verified=False,
+       note="EVALUATED (#28): MAYBE, the best of the three. `goose run -t` + --output-format json, sessions, "
+            "GOOSE_PROVIDER/GOOSE_MODEL + OPENAI_HOST; no documented exit codes, parallel safety or sandbox."),
     _r("openhands", "OpenHands", verified=False, note="CANDIDATE: heavy; evaluate isolation needs."),
-    _r("aider", "Aider", verified=False, note="CANDIDATE: git-native; check parallel instances."),
+    _r("aider", "Aider", headless=True, model_selectable=True, auth="env", verified=False,
+       note="EVALUATED (#30): MAYBE. --message + --yes-always, OPENAI_API_BASE; auto-commits each edit and documents "
+            "no parallel use on one repo (one worktree per instance); no exit-code or JSON contract, no sandbox."),
     _r("cline", "Cline", verified=False, note="CANDIDATE: IDE-shaped; headless story unclear."),
     _r("qwen", "Qwen Code", verified=False,
        note="NOT USABLE for free: its free OAuth tier reportedly ended on 2026-04-15 (#14 C3); would need a paid key."),
     _r("continue", "Continue", verified=False, note="CANDIDATE: IDE-shaped."),
     _r("pi", "Pi (badlogic)", verified=False, note="CANDIDATE."),
-    _r("crush", "Crush (charmbracelet)", verified=False, note="CANDIDATE."),
+    _r("crush", "Crush (charmbracelet)", model_selectable=True, auth="env", verified=False,
+       note="EVALUATED (#29): MAYBE, leaning no. `crush run` flags, exit codes and output are undocumented; project "
+            "config runs at startup; FSL-1.1-MIT licence (source-available) needs review."),
     _r("swe-agent", "SWE-agent", verified=False, note="CANDIDATE: research harness; heavy."),
     _r("janus", "Janus", verified=False, note="CANDIDATE."),
     _r("tgpt", "tgpt", verified=False, note="CANDIDATE: keyless provider access; reliability unknown."),

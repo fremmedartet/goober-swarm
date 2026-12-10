@@ -92,6 +92,14 @@ class TestCuratedCatalog(unittest.TestCase):
         self.assertIn("https://mistral.ai/pricing", p.notes)
         self.assertEqual((p.classification, p.verified), (R.FREE_LIMITED, True))
 
+    def test_evaluated_runtimes_have_verdicts_and_stay_candidates(self):
+        """#28-#30: each evaluated runtime carries its verdict; none is verified or in the roster."""
+        for rid, issue in (("goose", "#28"), ("crush", "#29"), ("aider", "#30")):
+            r = self.reg.runtimes[rid]
+            self.assertIn(f"EVALUATED ({issue}): MAYBE", r.note)
+            self.assertFalse(r.verified)
+            self.assertFalse([c for c in A.ROSTER if (c.runtime_id or c.cmd[0]) == rid], rid)
+
     def test_wave1_candidates_are_unverified_leads(self):
         """#27: new C1 providers are unverified UNKNOWN candidates that name env vars, never credential values."""
         for pid in ("runcrate", "llm7", "kado", "synap", "anyapi", "agnes-ai", "pollinations", "routeway"):
