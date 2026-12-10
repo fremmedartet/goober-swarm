@@ -21,6 +21,7 @@ class FakeGH:
     def __init__(self):
         self.calls, self.issues, self.events, self.perms, self.runs = [], [], {}, {}, {}
         self.commits, self.open_issues, self.fail = [], {}, False
+        self.login, self.push = "maint", True
 
     def api(self, method, path, body=None):
         if self.fail: raise RuntimeError("boom")
@@ -30,6 +31,8 @@ class FakeGH:
             return True, self.events.get(int(path.split("/issues/")[1].split("/")[0]), [])
         if method == "GET" and "/collaborators/" in path:
             return True, {"permission": self.perms.get(path.split("/collaborators/")[1].split("/")[0], "read")}
+        if method == "GET" and path == "user": return (True, {"login": self.login}) if self.login else (False, "401")
+        if method == "GET" and path == f"repos/{REPO}": return True, {"permissions": {"push": self.push}}
         if method == "GET" and "/commits?sha=main&since=" in path: return True, self.commits
         if method == "POST" and path.endswith("/issues"):
             n = 100 + len(self.open_issues)
@@ -87,6 +90,7 @@ class Bridge(unittest.TestCase):
         self.gh.perms[who] = perm
 
     def test_disabled_by_default_and_does_nothing(self):
+        self.gh.calls.clear()                                           # setUp's own preflight
         b = IB.IssueBridge(self.swarm, self.gh, config_dir=self.dir / "other", ledger_dir=self.dir / "l2")
         self.assertFalse(b.config["enabled"])
         self.assertEqual(asyncio.run(b.tick()), "disabled")
@@ -284,6 +288,54 @@ class Bridge(unittest.TestCase):
         self.assertIn("picked up #5", said[0])
         self.assertIn("CI failed", said[1])
         self.assertEqual(self.b.state["last_error"], "")
+
+    def fresh(self, name="pf"):
+        return IB.IssueBridge(self.swarm, self.gh, config_dir=self.dir / name, ledger_dir=self.dir / "l3", repo=REPO)
+
+    def test_switching_on_is_refused_unless_preflight_passes(self):
+        self.gh.push = False
+        b = self.fresh()
+        b.checks = lambda: [{"name": "run mode", "ok": False, "detail": "ask: stalls"}]
+        with self.assertRaises(ValueError) as e:
+            b.update_config({"enabled": True})
+        self.assertIn("push access", str(e.exception))
+        self.assertIn("run mode", str(e.exception))
+        self.assertFalse(b.config["enabled"])
+        self.assertFalse(self.fresh().config["enabled"])               # refused state is not saved as on
+        self.assertEqual([c["ok"] for c in b.status()["preflight"]["checks"]], [True, False, False])
+        self.gh.push = True
+        b.checks = lambda: [{"name": "run mode", "ok": True, "detail": "off"}]
+        self.assertTrue(b.update_config({"enabled": True})["config"]["enabled"])
+        self.assertGreater(b.state["watch_since"], 0)
+        b.update_config({"poll_seconds": 120})                          # already on: no new preflight needed
+        self.gh.login = ""
+        b.update_config({"enabled": False})
+        with self.assertRaises(ValueError) as e:
+            b.update_config({"enabled": True})
+        self.assertIn("gh signed in", str(e.exception))
+
+    def test_preflight_given_by_the_caller_is_used_and_check_errors_fail(self):
+        b = self.fresh()
+        self.gh.calls.clear()
+        with self.assertRaises(ValueError):
+            b.update_config({"enabled": True}, preflight=[{"name": "x", "ok": False, "detail": "no"}])
+        self.assertEqual(self.gh.calls, [])
+        b.checks = lambda: 1 / 0
+        self.assertFalse(b.preflight()[-1]["ok"])
+
+    def test_swarm_checks(self):
+        ns = types.SimpleNamespace
+        agents = {"FREE": ns(auth_status="READY"), "PAID": ns(auth_status="READY"), "OUT": ns(auth_status="NEEDS_AUTH")}
+        sw = ns(settings={"run_mode": "ask"}, agents=ns(agents=agents), _paid=lambda n: n == "PAID",
+                _usable=lambda a: a.auth_status != "NEEDS_AUTH")
+        mode, free = IB.swarm_checks(sw)
+        self.assertFalse(mode["ok"])
+        self.assertTrue(free["ok"]); self.assertIn("FREE", free["detail"]); self.assertNotIn("PAID", free["detail"])
+        for m in ("off", "all"):
+            sw.settings["run_mode"] = m
+            self.assertTrue(IB.swarm_checks(sw)[0]["ok"])
+        del agents["FREE"]
+        self.assertFalse(IB.swarm_checks(sw)[1]["ok"])
 
     def test_kill_switch_cancels_active_task(self):
         self.ready(5); self.tick()

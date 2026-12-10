@@ -183,6 +183,54 @@ class GatedPush(unittest.TestCase):
         self.assertEqual(self.gated, [])
 
 
+    def test_guard_refuses_plain_push_but_not_the_gated_one(self):
+        (self.work / "new.txt").write_text("hi")
+        self.assertIn("[GIT OK]", self.push())
+        self.assertTrue(SD.guard_installed(self.work))
+        (self.work / "more.txt").write_text("x"); must(self.work, "add", "."); must(self.work, "commit", "-q", "-m", "x")
+        before = self.origin_head()
+        rc, out = git(self.work, "push", "origin", "HEAD:refs/heads/main")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("@GIT:COMMIT", out)
+        self.assertEqual(self.origin_head(), before)
+        self.assertIn("[GIT OK]", self.push("more"))                 # the gated push still lands it
+        self.assertNotEqual(self.origin_head(), before)
+
+    def test_install_guard_is_idempotent_and_repairs(self):
+        hook = self.work / ".git" / "hooks" / "pre-push"
+        self.assertTrue(SD.install_guard(self.work)); self.assertTrue(SD.install_guard(self.work))
+        hook.write_text("#!/bin/sh\nexit 0\n")
+        self.assertFalse(SD.guard_installed(self.work))
+        SD.install_guard(self.work)
+        self.assertTrue(SD.guard_installed(self.work))
+
+
+class CloneChecks(unittest.TestCase):
+    """#38 N4: the bridge's preflight looks at the workspace clone of this repo."""
+    def setUp(self):
+        self.ws = Path(tempfile.mkdtemp())
+        self.d = self.ws / SD.SELF_REPO.split("/")[-1]
+
+    def failing(self):
+        return [c["name"] for c in SD.clone_checks(self.ws) if not c["ok"]]
+
+    def test_no_clone_yet_is_fine(self):
+        self.assertEqual(self.failing(), [])
+
+    def test_clone_must_be_ours_on_main_clean_and_guarded(self):
+        must(self.ws, "init", "-q", "-b", "main", str(self.d))
+        (self.d / "a.txt").write_text("a"); must(self.d, "add", "."); must(self.d, "commit", "-q", "-m", "a")
+        must(self.d, "remote", "add", "origin", "https://github.com/someone/else.git")
+        self.assertEqual(self.failing(), ["workspace clone", "push guard"])
+        must(self.d, "remote", "set-url", "origin", f"https://github.com/{SD.SELF_REPO}.git")
+        SD.install_guard(self.d)
+        self.assertEqual(self.failing(), [])
+        (self.d / "a.txt").write_text("changed")
+        self.assertEqual(self.failing(), ["clean"])
+        must(self.d, "checkout", "-q", "-b", "side")
+        self.assertEqual(self.failing(), ["on main", "clean"])
+
+
 class RunningCodeIsSeparate(unittest.TestCase):
     """H4: the swarm edits its workspace clone; the service runs from the hot-reloaded host mount."""
     def test_workspace_is_not_the_service_directory(self):

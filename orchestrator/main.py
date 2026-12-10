@@ -30,6 +30,7 @@ swarm = SwarmOrchestrator(agent_mgr, ws_mgr, db)
 scout_mgr = scout.GooberScout(agent_mgr.registry)   # optional scheduled discovery (issue 7.2, disabled by default)
 bridge = issue_bridge.IssueBridge(swarm, revert=selfdev.revert_on_main)   # issue -> task bridge (#14), off by default
 swarm.on_finish.append(bridge.on_finish)
+bridge.checks = lambda: issue_bridge.swarm_checks(swarm) + selfdev.clone_checks(ws_mgr.root)   # preflight (#38)
 evidence_mgr = evidence_store.ProviderEvidenceStore()  # provenance store; URLs are never fetched
 benchmark_mgr = benchmark.BenchmarkRunner()  # records only externally adjudicated measurements
 verse = Verse(log=lambda text: swarm.log_msg("ORCHESTRATOR", "USER", "SYSTEM", text))
@@ -358,11 +359,20 @@ async def api_bridge_status():
 
 @app.post("/api/selfdev/bridge/config")
 async def api_bridge_config(req: BridgeConfigReq):
-    """Change bridge settings. enabled=false is the kill switch: it also cancels the bridge's running task."""
+    """Change bridge settings. enabled=false is the kill switch: it also cancels the bridge's running task.
+    Switching on runs the preflight first and is refused (422, with the reasons) unless every check passes."""
+    changes = req.model_dump(exclude_none=True)
+    pf = await asyncio.to_thread(bridge.preflight) if changes.get("enabled") and not bridge.config["enabled"] else None
     try:
-        return bridge.update_config(req.model_dump(exclude_none=True))
+        return bridge.update_config(changes, preflight=pf)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
+
+
+@app.post("/api/selfdev/bridge/preflight")
+async def api_bridge_preflight():
+    """Run the preflight checks now (gh, push access, run mode, a free Goober, the workspace clone)."""
+    return {"checks": await asyncio.to_thread(bridge.preflight), "status": bridge.status()}
 
 
 @app.post("/api/selfdev/bridge/tick")

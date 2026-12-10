@@ -6,6 +6,7 @@ gated push (selfdev ledger) it watches the commit's CI run; a red run is reverte
 never a force-push) and the issue is marked blocked. A reviewer task then reads each landed change. Commits that
 reached `main` without the gate (a person, or an ungated push) are watched too, but never reverted automatically:
 a red one is reported on a single `human-led` triage issue (#38, N1). Events also go to `notify` (Telegram), if set.
+Switching on runs a preflight (#38, N4) and is refused, with the reasons, unless every check passes.
 
 Safety: disabled by default; one issue at a time; daily cap; per-task time limit; kill switch (disable) stops
 picking up work and cancels the running bridge task. Only issues labelled by someone with write access count;
@@ -61,13 +62,14 @@ class IssueBridge:
                  revert: Callable = None, repo: str = selfdev.SELF_REPO, notify: Callable = None):
         self.swarm, self.gh, self.repo = swarm, gh or GitHub(), repo
         self.notify = notify            # async notify(text): Telegram's send in production; None = GitHub only
+        self.checks: Optional[Callable[[], List[dict]]] = None   # extra preflight checks (swarm, workspace clone)
         self.dir = Path(config_dir or CONFIG_DIR)
         self.ledger_dir = ledger_dir
         self.revert = revert            # revert(commits, reason) -> str: selfdev.revert_on_main in production
         self.config = self._load("issue_bridge.json", DEFAULTS)
         self.state = self._load("issue_bridge_state.json",
                                 {"active": None, "day": "", "started_today": 0, "watch": [], "seen_heads": [], "unclaim": [],
-                                 "triage": 0, "watch_since": 0.0, "history": [], "last_tick": 0.0, "last_error": ""})
+                                 "triage": 0, "watch_since": 0.0, "preflight": None, "history": [], "last_tick": 0.0, "last_error": ""})
 
     # ------------------------------------------------------------ persistence
     def _load(self, name: str, defaults: dict) -> dict:
@@ -86,7 +88,30 @@ class IssueBridge:
             tmp.write_text(json.dumps(data, indent=1, sort_keys=True), encoding="utf-8")
             os.replace(tmp, self.dir / name)
 
-    def update_config(self, changes: dict) -> dict:
+    def preflight(self) -> List[dict]:
+        """Can the bridge run unattended? Blocking (calls gh and git): run it off the event loop."""
+        ok, me = self.gh.api("GET", "user")
+        out = [{"name": "gh signed in", "ok": bool(ok and isinstance(me, dict) and me.get("login")),
+                "detail": "GitHub CLI is signed in" if ok else "sign in to GitHub in the VM (gh auth login)"}]
+        ok, repo = self.gh.api("GET", f"repos/{self.repo}")
+        push = bool(ok and isinstance(repo, dict) and (repo.get("permissions") or {}).get("push"))
+        out.append({"name": "push access", "ok": push, "detail": f"can push to {self.repo}" if push else
+                    f"the signed-in account cannot push to {self.repo} (labels, comments and pushes need it)"})
+        if self.checks:
+            try: out += self.checks()
+            except Exception as e: out.append({"name": "checks", "ok": False, "detail": f"{type(e).__name__}: {e}"[:200]})
+        self.state["preflight"] = {"time": time.time(), "checks": out}
+        return out
+
+    def update_config(self, changes: dict, preflight: Optional[List[dict]] = None) -> dict:
+        """`preflight`: checks already run off the event loop; switching on runs them here if not given."""
+        if changes.get("enabled") is True and not self.config["enabled"]:
+            checks = self.preflight() if preflight is None else preflight
+            self.state["preflight"] = {"time": time.time(), "checks": checks}
+            bad = [f"{c['name']}: {c['detail']}" for c in checks if not c.get("ok")]
+            if bad:
+                self._save()
+                raise ValueError("Not switched on. Preflight failed: " + "; ".join(bad))
         new = dict(self.config)
         for k, v in changes.items():
             if v is None: continue
@@ -108,6 +133,7 @@ class IssueBridge:
         return {"config": dict(self.config), "repo": self.repo, "active": self.state["active"], "started_today":
                 self.state["started_today"] if self.state["day"] == _today() else 0,
                 "watching": self.state["watch"], "history": self.state["history"][-20:],
+                "preflight": self.state["preflight"], "triage_issue": self.state["triage"],
                 "last_tick": self.state["last_tick"], "last_error": self.state["last_error"]}
 
     def _log(self, event: str, **kw):
@@ -343,6 +369,21 @@ class IssueBridge:
             n = iss.get("number", 0) if ok and isinstance(iss, dict) else 0
             self.state["triage"] = n
         if n: await self._comment(n, text)
+
+
+def swarm_checks(swarm) -> List[dict]:
+    """Preflight checks on the swarm itself: commands must not wait for a person, and a free Goober must be ready."""
+    mode = swarm.settings.get("run_mode")
+    out = [{"name": "run mode", "ok": mode in ("off", "all"), "detail": {
+        "off": "off: Goobers run no shell commands; the pre-push gate still tests every commit",
+        "all": "all: Goobers run shell commands unattended (not sandboxed yet, B1)",
+    }.get(mode, f"{mode}: every command outside the allowlist waits for a person, so unattended tasks stall. "
+                f"Set run mode to off (the gate still tests every push) or all")}]
+    free = [n for n, a in swarm.agents.agents.items()
+            if not swarm._paid(n) and a.auth_status == "READY" and swarm._usable(a)]
+    out.append({"name": "free Goober ready", "ok": bool(free), "detail": f"{len(free)} ready: {', '.join(sorted(free)[:5])}"
+                if free else "no free Goober is signed in and ready"})
+    return out
 
 
 async def loop(bridge: IssueBridge, log=None):

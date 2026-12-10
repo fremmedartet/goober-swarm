@@ -6,7 +6,9 @@ The gate therefore runs BEFORE the push: the exact commit is checked out in a fr
 is recorded in a small ledger so the issue bridge can watch its CI run afterwards (H6).
 
 The self repo is identified by its GitHub slug (GOOBER_SELF_REPO, default goober-swarm/goober-swarm). Work on it
-happens in the swarm's workspace clone, never in the hot-reloaded orchestrator mount (H4).
+happens in the swarm's workspace clone, never in the hot-reloaded orchestrator mount (H4). That clone carries a
+`pre-push` hook that refuses every push except the gated one (#38, N3): a speed bump against `@RUN git push`, not a
+wall (`--no-verify` gets past it); the bridge's watch of every commit on main is the backstop.
 """
 import json, os, re, shutil, subprocess, sys, tempfile, time
 from dataclasses import dataclass
@@ -18,6 +20,11 @@ STATE_DIR = Path(os.environ.get("GOOBER_SELFDEV_DIR", str(Path.home() / ".config
 LEDGER = "pushes.jsonl"
 GATE_TIMEOUT = 900          # seconds for the whole gate (clone + compile + tests)
 TAIL = 1500                 # characters of failing output handed back to the Goober
+GUARD_MARK = "goober-swarm-guard"
+GUARD = ("#!/bin/sh\n# " + GUARD_MARK + " (issue #38): this clone is main-only and every push must pass the gate.\n"
+         "echo 'Goober Swarm: plain git push is refused here. Use @GIT:COMMIT:message: it tests the exact commit in a "
+         "fresh clone and pushes it to main only if it passes (AGENTS.md).' >&2\nexit 1\n")
+NO_HOOKS = ["-c", "core.hooksPath=/dev/null"]      # the gated push itself skips the guard
 _SLUG = re.compile(r"github\.com[:/]([\w.-]+/[\w.-]+?)(?:\.git)?/?$")
 
 
@@ -81,6 +88,48 @@ def run_gate(repo: Path, sha: str, timeout: int = GATE_TIMEOUT, run: Callable = 
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def install_guard(repo: Path) -> bool:
+    """Put the refusing pre-push hook into `repo` (idempotent). False if it could not be written."""
+    hook = Path(repo) / ".git" / "hooks" / "pre-push"
+    try:
+        if not hook.is_file() or hook.read_text(encoding="utf-8") != GUARD:
+            hook.parent.mkdir(parents=True, exist_ok=True)
+            hook.write_text(GUARD, encoding="utf-8")
+        hook.chmod(0o755)
+        return True
+    except OSError:
+        return False
+
+
+def guard_installed(repo: Path) -> bool:
+    hook = Path(repo) / ".git" / "hooks" / "pre-push"
+    try: return GUARD_MARK in hook.read_text(encoding="utf-8") and os.access(hook, os.X_OK)
+    except OSError: return False
+
+
+def clone_checks(workspace: Path, run: Callable = subprocess.run) -> List[dict]:
+    """Preflight for the bridge (#38, N4): the workspace clone of this repo, if there is one, is the right repo, on
+    main, clean and guarded. No clone yet is fine: the first task clones it (and installs the guard)."""
+    d = Path(workspace) / SELF_REPO.split("/")[-1]
+    if not (d / ".git").is_dir():
+        return [{"name": "workspace clone", "ok": True, "detail": f"not cloned yet: the first task clones {SELF_REPO}"}]
+
+    def git(*args) -> str:
+        try: p = run(["git", *args], cwd=str(d), capture_output=True, text=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired): return "\0"
+        return p.stdout.strip() if p.returncode == 0 else "\0"
+
+    origin, branch, dirty = git("remote", "get-url", "origin"), git("branch", "--show-current"), git("status", "--porcelain")
+    return [
+        {"name": "workspace clone", "ok": is_self_repo(origin), "detail": f"{d.name}: origin is {slug_of(origin) or 'unknown'}"},
+        {"name": "on main", "ok": branch == "main", "detail": f"branch: {branch if branch != chr(0) else 'unknown'}"},
+        {"name": "clean", "ok": dirty == "", "detail": "no uncommitted changes" if dirty == "" else
+         "uncommitted changes (or git failed): a person should look before the swarm works there"},
+        {"name": "push guard", "ok": guard_installed(d), "detail": "pre-push hook refuses ungated pushes" if
+         guard_installed(d) else "missing: run @GIT:CLONE on it again, or switch on once more after a gated push"},
+    ]
+
+
 # ---------------------------------------------------------------- ledger of gated pushes (read by the bridge, H6)
 def record_push(entry: dict, state_dir: Path = None) -> None:
     d = Path(state_dir or STATE_DIR)
@@ -112,6 +161,7 @@ def gated_push(git: Callable[[list], Tuple[int, str]], repo: Path, msg: str, tas
         return ("[GIT ERROR] This repository is main-only (CONTRIBUTING.md): work on `main`, not "
                 f"{branch.strip() or 'a detached HEAD'!r}. `git checkout main` (bring your commits along with "
                 "`git cherry-pick`), then @GIT:COMMIT again.")
+    install_guard(repo)
     git(["add", "-A"])
     rc, out = git(["commit", "-m", msg])
     if rc != 0 and "nothing to commit" not in out and "nothing added" not in out:
@@ -135,7 +185,7 @@ def gated_push(git: Callable[[list], Tuple[int, str]], repo: Path, msg: str, tas
         return (f"[GIT ERROR] Pre-push gate failed at '{g.step}' for {sha[:10]} (fresh clone: compileall + the full "
                 f"unit suite). NOTHING was pushed; your commit(s) are still local. Fix it and @GIT:COMMIT again.\n"
                 f"{g.detail}")
-    rc, out = git(["push", "origin", "HEAD:refs/heads/main"])
+    rc, out = git(NO_HOOKS + ["push", "origin", "HEAD:refs/heads/main"])
     if rc != 0:
         return (f"[GIT ERROR] The gate passed but the push was rejected (someone pushed first?). Nothing was "
                 f"force-pushed. @GIT:COMMIT again to rebase, re-test and retry.\n{out[-400:]}")

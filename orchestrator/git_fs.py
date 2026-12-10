@@ -279,6 +279,7 @@ class WorkspaceManager:
         if dest.parent != self.root or name.startswith("."): return f"[GIT ERROR] Bad repo name: {name!r}"
         if dest.exists():
             self.active_repo = dest; self._remember()
+            if self._is_self(dest): selfdev.install_guard(dest)
             _, out = self._git(["pull"], cwd=dest)
             return f"[GIT] {name} was already here: switched to it and pulled.\n{out}"
         t0 = time.time()
@@ -297,6 +298,7 @@ class WorkspaceManager:
         self.active_repo = dest; self._remember()
         self._identity(dest)
         if self._is_self(dest):
+            selfdev.install_guard(dest)
             return (f"[GIT OK] Cloned {name} in {time.time() - t0:.0f}s; it's now the active repo, on `main`. This repo "
                     "is main-only: no branches or PRs. @GIT:COMMIT:message runs the full test suite on your commit in "
                     "a fresh clone and pushes it to main only if it passes. Read AGENTS.md first.")
