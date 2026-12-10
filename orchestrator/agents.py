@@ -477,7 +477,6 @@ class AgentManager:
         self.on_settle = None   # callback(name, verdict) after every turn: the orchestrator's usage meter
         self.ws_dir, self.db = ws_dir, db
         self.registry = REG.Registry()   # providers/models/runtimes/roles (issue #7); curated + discovered
-        self.registry.probe_local()      # detect Ollama / llama.cpp: LOCAL providers become visible when present
         self.dynamic_roster = load_dynamic_roster(self.registry)   # approved scout candidates (7.4 H)
         self._validate_roster()
         self.live_models: set = set()

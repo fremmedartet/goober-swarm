@@ -32,7 +32,7 @@ REGISTRY_FILE = Path.home() / ".config" / "goober" / "registry.json"
 FREE_RECURRING = "FREE_RECURRING"   # free to use again and again (no account or a free account; pool rotates)
 FREE_LIMITED = "FREE_LIMITED"       # free account/key with a quota (daily/monthly caps, credits that reset)
 TRIAL_CREDITS = "TRIAL_CREDITS"     # one-off credits: NOT a free tier (2.3: never call a trial a free tier)
-LOCAL = "LOCAL"                     # runs on this machine, no per-token charge
+LOCAL = "LOCAL"                     # unused: kept only to parse old stored data. No local models (#14 C6, #17)
 PAID = "PAID"                       # subscription or paid credits
 UNKNOWN = "UNKNOWN"                 # not yet verified: never route a task to it as "free"
 CLASSIFICATIONS = (FREE_RECURRING, FREE_LIMITED, TRIAL_CREDITS, LOCAL, PAID, UNKNOWN)
@@ -136,7 +136,10 @@ CURATED_PROVIDERS: List[ProviderRecord] = [
     _p("kilo", "Kilo CLI", protocol="cli", auth="login:kilo", classification=FREE_RECURRING, verified=True,
        notes="Kilo's free models need no login; a Kilo account adds its paid models."),
     _p("mistral", "Mistral", protocol="openai", auth="env:MISTRAL_API_KEY",
-       classification=FREE_LIMITED, verified=True, notes="Free 'Experiment' plan key (console.mistral.ai)."),
+       classification=FREE_LIMITED, verified=True,
+       notes="Free 'Experiment' plan key (console.mistral.ai). DISPUTED (#19): contributor reports say the API is no "
+             "longer free, and https://mistral.ai/pricing names a 'Free' plan (limited Vibe access), not 'Experiment'. "
+             "Check https://mistral.ai/pricing and https://docs.mistral.ai/ before relying on it (BLORP uses it)."),
     _p("xai", "xAI Grok", protocol="cli", auth="env:XAI_API_KEY", classification=FREE_LIMITED, verified=True,
        notes="Grok Free (small, unpublished cap); SuperGrok or XAI_API_KEY for more."),
     _p("atlassian-rovo", "Atlassian Rovo Dev", protocol="cli", auth="key:ROVO_DEV_TOKEN",
@@ -166,7 +169,7 @@ CURATED_PROVIDERS: List[ProviderRecord] = [
     _p("zai", "Z.AI (GLM)", endpoint="https://api.z.ai", docs_url="https://docs.z.ai/",
        notes="CANDIDATE: GLM coding models; verify free tier."),
     _p("cerebras", "Cerebras Inference", endpoint="https://api.cerebras.ai", docs_url="https://inference-docs.cerebras.ai/",
-       notes="CANDIDATE: verify free tier."),
+       notes="CANDIDATE: TRIAL_CREDITS, not a free tier: reported $5 for 30 days, card required (#14 C4). Unverified."),
     _p("fireworks", "Fireworks AI", endpoint="https://api.fireworks.ai", docs_url="https://docs.fireworks.ai/",
        notes="CANDIDATE: verify trial credits."),
     _p("together", "Together AI", endpoint="https://api.together.xyz", docs_url="https://docs.together.ai/",
@@ -179,16 +182,28 @@ CURATED_PROVIDERS: List[ProviderRecord] = [
        notes="CANDIDATE: verify free models/tier."),
     _p("hyperbolic", "Hyperbolic", endpoint="https://api.hyperbolic.xyz", docs_url="https://docs.hyperbolic.xyz/",
        notes="CANDIDATE: verify free credits."),
-    _p("ovh-ai-endpoints", "OVHcloud AI Endpoints", endpoint="https://oai.endpoints.kepler.ovh.net",
-       docs_url="https://help.ovhcloud.com/csm/en-ai-endpoints-overview", notes="CANDIDATE: verify free quota."),
+    _p("ovh-ai-endpoints", "OVHcloud AI Endpoints", endpoint="https://oai.endpoints.kepler.ai.cloud.ovh.net/v1",
+       docs_url="https://docs.ovhcloud.com/en/guides/public-cloud/ai-machine-learning/ai-endpoints-responses-api.md",
+       notes="CANDIDATE: verify free quota. Endpoint as in OVH's own code samples (#16)."),
     _p("hf-inference", "Hugging Face Inference Providers", endpoint="https://router.huggingface.co",
        docs_url="https://huggingface.co/docs/inference-providers", notes="CANDIDATE: free monthly credits; verify."),
-    _p("ollama", "Ollama (local)", protocol="local-http", endpoint="http://127.0.0.1:11434",
-       docs_url="https://github.com/ollama/ollama", classification=LOCAL, verified=False,
-       notes="LOCAL: only advertised when the binary exists and models are pulled (see probe_local())."),
-    _p("llamacpp", "llama.cpp server (local)", protocol="local-http", endpoint="http://127.0.0.1:8080",
-       docs_url="https://github.com/ggml-org/llama.cpp", classification=LOCAL, verified=False,
-       notes="LOCAL: OpenAI-compatible server; verify hardware before advertising models."),
+    # --- wave-1 providers from #14 Part C1 (#27): leads only, endpoints as the community sources give them ---
+    _p("runcrate", "Runcrate", endpoint="https://api.runcrate.ai/v1", auth="env:RUNCRATE_API_KEY",
+       notes="CANDIDATE: verify against the provider's own docs. Reported: GitHub sign-in (account 30+ days), weekly allowance."),
+    _p("llm7", "LLM7.io", endpoint="https://api.llm7.io/v1", auth="none",
+       notes="CANDIDATE: verify against the provider's own docs. Reported keyless, but its docs no longer promise a free tier."),
+    _p("kado", "Kado", endpoint="https://api.kado.so/v1", auth="env:KADO_API_KEY",
+       notes="CANDIDATE: verify against the provider's own docs. Reported ad-supported, 60 RPM, 1K/day per end user."),
+    _p("synap", "Synap", endpoint="https://synap402.com", auth="env:SYNAP_API_KEY",
+       notes="CANDIDATE: verify against the provider's own docs (API path unknown). Reported 100K tokens/day, Google sign-in."),
+    _p("anyapi", "AnyAPI", auth="env:ANYAPI_API_KEY",
+       notes="CANDIDATE: verify against the provider's own docs (endpoint unknown). Reported 20 RPM, 200/day, key."),
+    _p("agnes-ai", "Agnes AI", endpoint="https://apihub.agnes-ai.com/v1", auth="env:AGNES_API_KEY",
+       notes="CANDIDATE: verify against the provider's own docs. Reported ~30 RPM, email sign-up."),
+    _p("pollinations", "Pollinations", endpoint="https://gen.pollinations.ai/v1", auth="env:POLLINATIONS_API_KEY",
+       notes="CANDIDATE: verify against the provider's own docs. Sources disagree: keyless vs key + pollen credits."),
+    _p("routeway", "Routeway", auth="env:ROUTEWAY_API_KEY",
+       notes="CANDIDATE: verify against the provider's own docs (endpoint unknown). Reported :free models, 5 RPM, 200/day."),
 ]
 
 # ---------------------------------------------------------------- curated models (the roster's real ones)
@@ -288,12 +303,14 @@ CURATED_RUNTIMES: List[RuntimeRecord] = [
     _r("venice", "Venice CLI (paid)", headless=True, model_selectable=True, auth="env:VENICE_API_KEY", verified=True,
        note="Chat CLI without file tools: works through the swarm's @ tags."),
     # --- candidates from the issue (3): to evaluate, not promises ---
-    _r("gemini", "Gemini CLI", verified=False, note="CANDIDATE: evaluate headless use, auth, model selection."),
+    _r("gemini", "Gemini CLI", verified=False,
+       note="NOT USABLE: reportedly shut down on 2026-06-18, replaced by Antigravity (our DERP runs agy) (#14 C3)."),
     _r("goose", "Goose (block)", verified=False, note="CANDIDATE."),
     _r("openhands", "OpenHands", verified=False, note="CANDIDATE: heavy; evaluate isolation needs."),
     _r("aider", "Aider", verified=False, note="CANDIDATE: git-native; check parallel instances."),
     _r("cline", "Cline", verified=False, note="CANDIDATE: IDE-shaped; headless story unclear."),
-    _r("qwen", "Qwen Code", verified=False, note="CANDIDATE."),
+    _r("qwen", "Qwen Code", verified=False,
+       note="NOT USABLE for free: its free OAuth tier reportedly ended on 2026-04-15 (#14 C3); would need a paid key."),
     _r("continue", "Continue", verified=False, note="CANDIDATE: IDE-shaped."),
     _r("pi", "Pi (badlogic)", verified=False, note="CANDIDATE."),
     _r("crush", "Crush (charmbracelet)", verified=False, note="CANDIDATE."),
@@ -435,7 +452,7 @@ class Registry:
 
     def routable_classifications(self) -> List[str]:
         """Classifications the swarm may treat as usable now (never UNKNOWN as free)."""
-        return [FREE_RECURRING, FREE_LIMITED, LOCAL]
+        return [FREE_RECURRING, FREE_LIMITED]
 
     # ---------- provider-neutral catalogue discovery (issue 7.4) ----------
     def register_discovery_source(self, source_id: str, source: DiscoverySource):
@@ -564,21 +581,6 @@ class Registry:
         self.save()
         return {"id": model_id, **result,
                 "note": "Basic endpoint reachability only; pricing, terms and capabilities remain unverified."}
-
-    # ---------- local providers (issue 2.1: local inference is first-class) ----------
-    def probe_local(self) -> List[str]:
-        """Detect local runtimes that exist on this machine. Only DETECTS: never advertises models
-        that are not actually pulled/loaded (that check belongs to a future capability probe)."""
-        found = []
-        if shutil.which("ollama"):
-            found.append("ollama")
-            if p := self.providers.get("ollama"):
-                p.classification, p.verified = LOCAL, True
-        if shutil.which("llama-server") or shutil.which("llama.cpp"):
-            found.append("llamacpp")
-            if p := self.providers.get("llamacpp"):
-                p.classification, p.verified = LOCAL, True
-        return found
 
     # ---------- audit / dex ----------
     def summary(self) -> dict:

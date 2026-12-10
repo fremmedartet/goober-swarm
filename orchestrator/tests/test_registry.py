@@ -58,14 +58,48 @@ class TestCuratedCatalog(unittest.TestCase):
         self.assertTrue(self.reg.runtimes["opencode"].session)     # oc_session plumbing
         self.assertTrue(self.reg.runtimes["opencode"].model_selectable)
 
-    def test_local_probes_are_detect_only(self):
-        """probe_local must never invent models: LOCAL classification only when the binary exists."""
-        found = self.reg.probe_local()
-        for pid in found:
-            self.assertEqual(self.reg.providers[pid].classification, R.LOCAL)
-        for m in self.reg.models.values():   # no local model is advertised from thin air
-            if m.provider_id in ("ollama", "llamacpp"):
-                self.fail(f"model {m.id} claims a local provider without a real probe/pull")
+    def test_no_local_models(self):
+        """#17: hosted APIs only. Nothing is LOCAL, nothing probes for local runtimes, LOCAL is never routable."""
+        self.assertFalse(hasattr(self.reg, "probe_local"))
+        self.assertEqual(self.reg.by_classification(R.LOCAL), [])
+        self.assertNotIn(R.LOCAL, self.reg.routable_classifications())
+        self.assertFalse({"ollama", "llamacpp"} & set(self.reg.providers))
+        self.assertFalse([p for p in self.reg.providers.values() if p.protocol == "local-http"])
+
+    def test_discontinued_runtimes_and_trials_are_marked(self):
+        """#18: Gemini CLI and Qwen Code say why they aren't usable; Cerebras is not called free."""
+        self.assertIn("NOT USABLE", self.reg.runtimes["gemini"].note)
+        self.assertIn("2026-06-18", self.reg.runtimes["gemini"].note)
+        self.assertIn("NOT USABLE", self.reg.runtimes["qwen"].note)
+        self.assertIn("2026-04-15", self.reg.runtimes["qwen"].note)
+        c = self.reg.providers["cerebras"]
+        self.assertIn("TRIAL_CREDITS", c.notes)
+        self.assertNotIn("free tier.", c.notes.replace("not a free tier", ""))
+        self.assertFalse(c.verified)
+        self.assertNotIn(c.classification, self.reg.routable_classifications())
+
+    def test_ovh_endpoint_matches_ovh_docs(self):
+        """#16: the host OVH's own code samples use; still an unverified candidate."""
+        p = self.reg.providers["ovh-ai-endpoints"]
+        self.assertEqual(p.endpoint, "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1")
+        self.assertTrue(p.docs_url.startswith("https://docs.ovhcloud.com/"))
+        self.assertEqual((p.verified, p.classification), (False, R.UNKNOWN))
+
+    def test_mistral_free_status_is_marked_disputed(self):
+        """#19: a note with Mistral's pricing link; routing unchanged."""
+        p = self.reg.providers["mistral"]
+        self.assertIn("DISPUTED", p.notes)
+        self.assertIn("https://mistral.ai/pricing", p.notes)
+        self.assertEqual((p.classification, p.verified), (R.FREE_LIMITED, True))
+
+    def test_wave1_candidates_are_unverified_leads(self):
+        """#27: new C1 providers are unverified UNKNOWN candidates that name env vars, never credential values."""
+        for pid in ("runcrate", "llm7", "kado", "synap", "anyapi", "agnes-ai", "pollinations", "routeway"):
+            p = self.reg.providers[pid]
+            self.assertEqual((p.verified, p.classification), (False, R.UNKNOWN), pid)
+            self.assertIn("CANDIDATE: verify against the provider's own docs", p.notes)
+            self.assertRegex(p.auth, r"^(none|env:[A-Z][A-Z0-9_]+)$", pid)
+            self.assertTrue(p.endpoint == "" or p.endpoint.startswith("https://"), pid)
 
     def test_role_catalog_and_assignments(self):
         self.assertEqual(len(R.ROLE_CATALOG), 12)

@@ -12,11 +12,12 @@ The old code tied one Goober to one CLI and one free-text provider string. The r
 
 - **Runtime** — the executable that carries a turn (`opencode`, `codex`, `agy`, …). Owns the
   command plumbing: headless flags, sessions, model selection, image attachment.
-- **Provider** — the service serving a model (OpenCode's free pool, OpenRouter, Groq, local
-  Ollama, …). Owns auth, quotas, pricing and terms. Records reference credentials by
+- **Provider** — the service serving a model (OpenCode's free pool, OpenRouter, Groq, …;
+  hosted APIs only: Goober Swarm does not run local models). Owns auth, quotas, pricing and terms. Records reference credentials by
   **env-var name only** — the values stay in your `~/.config/goober/.env`, exactly as before.
 - **Model** — the model, with a canonical id, capabilities and an honest cost classification:
-  `FREE_RECURRING`, `FREE_LIMITED`, `TRIAL_CREDITS`, `LOCAL`, `PAID`, `UNKNOWN`. Trials are never
+  `FREE_RECURRING`, `FREE_LIMITED`, `TRIAL_CREDITS`, `PAID`, `UNKNOWN` (`LOCAL` remains only to read
+  old stored data: no local models). Trials are never
   called free tiers; unverified candidates stay `UNKNOWN` and are never routed as free.
 - **Goober** — a stable worker identity (name, role, talents, avatar) that *points* at a preferred
   backend plus fallbacks. Changing its model never changes its identity or its saved stats.
@@ -32,8 +33,8 @@ registered as unverified instead of crashing — a hand-edited roster must never
   {{registry_runtimes}} runtimes): the providers the roster already runs on daily are
   `verified=True` with honest classifications; the issue's first-wave candidates (Google AI Studio,
   Groq, Cloudflare Workers AI, NVIDIA NIM, SambaNova, Cohere, Z.AI, Cerebras, Fireworks, Together,
-  DeepInfra, Mistral, DeepSeek, SiliconFlow, Hyperbolic, OVHcloud, Hugging Face, plus local
-  Ollama/llama.cpp) are in as **candidates** with `verified=False` — leads to verify, not promises.
+  DeepInfra, Mistral, DeepSeek, SiliconFlow, Hyperbolic, OVHcloud, Hugging Face, and from #14's
+  wave 1 Runcrate, LLM7.io, Kado, Synap, AnyAPI, Agnes AI, Pollinations, Routeway) are in as **candidates** with `verified=False` — leads to verify, not promises.
 - **Runtime candidates** (Goose, OpenHands, Aider, Cline, Qwen Code, Continue, Pi, Crush,
   SWE-agent, Janus, tgpt, Gemini CLI) are registered with capability flags to fill in during
   evaluation — so "avoid adding a CLI just to reach a model" is now a data question.
@@ -169,7 +170,7 @@ leads, not promises; each registry note records its source and what to verify):
 - **Google AI Studio** — `gemini-flash-latest` (ranked the top free model by the Janus list),
   `gemini-3.8-flash`; free tier without a card, but EEA/UK/CH restrictions apply and the free tier
   may train on prompts.
-- **Mistral** — `codestral-latest` on the free Experiment plan (~1 RPS, 500K TPM).
+- **Mistral** — `codestral-latest` on the free Experiment plan (~1 RPS, 500K TPM). ⚠ **Disputed:** contributor reports say Mistral's API is no longer free, and [Mistral's pricing page](https://mistral.ai/pricing) names a *Free* plan (limited Vibe access) rather than *Experiment*. Check it there before relying on it: BLORP depends on it.
 - **Cohere** — `command-a`; a trial key (1000 calls/month, non-commercial) is a TRIAL, not a free
   tier (2.3), so it stays `UNKNOWN`.
 
