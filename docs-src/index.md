@@ -41,3 +41,4 @@ Built by `scripts/provision.sh`:
 - [The web app](webapp.html): every button explained.
 - [The Goobers](goobers.html): who's who, and how to sign each one in.
 - [MCP server](mcp.html): drive the swarm from Claude or any MCP client.
+- [Self-development](development.html#selfdev): let the swarm work on Goober Swarm itself.

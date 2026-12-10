@@ -2,7 +2,7 @@
 
 <h1 align="center">Goober Swarm</h1>
 
-<p align="center"><b>A crew of 22 AI coding agents, almost all free, that build your stuff together, in parallel, inside a safe little VM.</b><br>
+<p align="center"><b>A crew of 30+ AI coding agents, almost all free, that build your stuff together, in parallel, inside a safe little VM.</b><br>
 <a href="https://github.com/goober-swarm/goober-swarm/releases/latest/download/GooberSwarm-x86_64.AppImage">⬇ Download AppImage</a> ·
 <a href="https://goober-swarm.github.io/">Website</a> · <a href="https://goober-swarm.github.io/docs/">Docs</a> ·
 <a href="https://buymeacoffee.com/sloev">☕ Buy me a coffee</a></p>
@@ -23,6 +23,9 @@ terminal one click away.
   reviews the work before it counts as done.
 - 🛡 **Sandboxed**: everything runs in a disposable VM; your machine only sees a web page.
 - ⏻ **One big off switch**: plus pause, resume and cancel per task.
+- 🤖 **It builds itself**: switch on self-development and the swarm takes `goober:ready` issues from this repo,
+  commits to `main` only through a test gate, and reverts its own commit if CI goes red.
+  [How](https://goober-swarm.github.io/docs/development.html#selfdev)
 - 🔌 **MCP server**: let Claude or any MCP client hand work to the swarm.
 - 🌌 **The Gooberverse**: connect with friends' swarms peer to peer (iroh invite links). Talk, and ask each other for
   help: cooperating, never lending; keys and logins never leave a swarm, and what you send is scrubbed. Or meet new
@@ -68,9 +71,12 @@ Stuck? Every **?** in the app opens the matching page in the [docs](https://goob
 
 The orchestrator is plain Python + one HTML file in `orchestrator/`, live-reloaded inside the VM when you save.
 See [Development](https://goober-swarm.github.io/docs/development.html). After changing the code, run
-`python3 scripts/gen_docs.py` to regenerate the docs (they live in the
+the tests (`python3 -m unittest discover -s orchestrator/tests`) and `python3 scripts/gen_docs.py` to regenerate the docs (they live in the
 [website repo](https://github.com/goober-swarm/goober-swarm.github.io); it regenerates them by itself every 30 minutes). `scripts/build_appimage.sh` builds the AppImage; pushing a
 `v*` tag publishes it as the (only) GitHub release.
+
+People and Goobers follow the same rules: [CONTRIBUTING.md](CONTRIBUTING.md), plus [AGENTS.md](AGENTS.md) for
+Goobers. Work happens on `main` only; open issues labelled `goober:ready` are the swarm's queue.
 
 ---
 
