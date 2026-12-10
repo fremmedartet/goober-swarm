@@ -130,6 +130,20 @@ def clone_checks(workspace: Path, run: Callable = subprocess.run) -> List[dict]:
     ]
 
 
+def git_push_checks(run: Callable = subprocess.run) -> List[dict]:
+    """Preflight: the gated push and the auto-revert use plain `git push` over https to github.com, which works only
+    if git has a credential helper for it (normally the signed-in GitHub CLI, via `gh auth setup-git`)."""
+    try:
+        p = run(["git", "config", "--get-urlmatch", "credential.helper", "https://github.com"],
+                capture_output=True, text=True, timeout=10)
+        helper = p.stdout.strip() if p.returncode == 0 else ""
+    except (OSError, subprocess.TimeoutExpired):
+        helper = ""
+    return [{"name": "git can push", "ok": bool(helper),
+             "detail": f"credential helper for github.com: {helper.split()[0] if helper else ''}" if helper else
+             "git has no credential helper for github.com, so pushes would fail: run `gh auth setup-git` in the VM"}]
+
+
 # ---------------------------------------------------------------- ledger of gated pushes (read by the bridge, H6)
 def record_push(entry: dict, state_dir: Path = None) -> None:
     d = Path(state_dir or STATE_DIR)

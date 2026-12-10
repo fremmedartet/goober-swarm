@@ -31,7 +31,8 @@ scout_mgr = scout.GooberScout(agent_mgr.registry)   # optional scheduled discove
 updates = update_check.UpdateChecker()            # opt-in 'check for update' (#31), off by default
 bridge = issue_bridge.IssueBridge(swarm, revert=selfdev.revert_on_main)   # issue -> task bridge (#14), off by default
 swarm.on_finish.append(bridge.on_finish)
-bridge.checks = lambda: issue_bridge.swarm_checks(swarm) + selfdev.clone_checks(ws_mgr.root)   # preflight (#38)
+bridge.checks = lambda: (issue_bridge.swarm_checks(swarm) + selfdev.clone_checks(ws_mgr.root)   # preflight (#38)
+                         + selfdev.git_push_checks())
 evidence_mgr = evidence_store.ProviderEvidenceStore()  # provenance store; URLs are never fetched
 benchmark_mgr = benchmark.BenchmarkRunner()  # records only externally adjudicated measurements
 verse = Verse(log=lambda text: swarm.log_msg("ORCHESTRATOR", "USER", "SYSTEM", text))

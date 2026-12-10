@@ -205,6 +205,30 @@ class GatedPush(unittest.TestCase):
         self.assertTrue(SD.guard_installed(self.work))
 
 
+class GitPushChecks(unittest.TestCase):
+    """Preflight: without a credential helper for github.com the gated push would fail after all the work."""
+    def run_with(self, rc, out):
+        calls = []
+        def fake(cmd, **kw):
+            calls.append(cmd)
+            return subprocess.CompletedProcess(cmd, rc, out, "")
+        return SD.git_push_checks(run=fake), calls
+
+    def test_helper_present(self):
+        (check,), calls = self.run_with(0, "!/usr/bin/gh auth git-credential\n")
+        self.assertTrue(check["ok"])
+        self.assertIn("/usr/bin/gh", check["detail"])
+        self.assertEqual(calls[0][-2:], ["credential.helper", "https://github.com"])
+
+    def test_helper_missing_or_git_broken(self):
+        for rc, out in ((1, ""), (0, "   ")):
+            (check,), _ = self.run_with(rc, out)
+            self.assertFalse(check["ok"])
+            self.assertIn("gh auth setup-git", check["detail"])
+        boom = lambda *a, **k: (_ for _ in ()).throw(OSError("no git"))
+        self.assertFalse(SD.git_push_checks(run=boom)[0]["ok"])
+
+
 class CloneChecks(unittest.TestCase):
     """#38 N4: the bridge's preflight looks at the workspace clone of this repo."""
     def setUp(self):

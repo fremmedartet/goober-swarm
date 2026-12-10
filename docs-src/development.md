@@ -91,7 +91,7 @@ lands, the safety is in four places:
 4. **Before switching on: the preflight.** Turning the bridge on is refused, with the reasons, unless every check
    passes: `gh` is signed in; it can push to the repo; the run mode is `off` or `all` (with `ask` every command
    waits for a person and unattended tasks stall); a free Goober is ready; and the workspace clone, if there is
-   one, is this repo, on `main`, clean and guarded. Bridge events (picked up, finished, red CI) also go to
+   one, is this repo, on `main`, clean and guarded; and git has a credential helper for github.com. Bridge events (picked up, finished, red CI) also go to
    Telegram when it is set up.
 
 The bridge panel in the Scout pane also lists the last 20 bridge events, with links to their issues.
@@ -116,7 +116,8 @@ is green. One caveat: `@RUN` commands are not sandboxed yet (#33), so keep the b
 
 ### Turning it on {#selfdev-on}
 
-1. In the VM: `gh auth login` (an account or token that can push to `main` and write issues; no admin rights), then
+1. In the VM: `gh auth login` (an account or token that can push to `main` and write issues; no admin rights) and
+   `gh auth setup-git` (so the gated push and the auto-revert can push over https; the preflight checks it), then
    `@GIT:CLONE:goober-swarm/goober-swarm` once (that also installs the push guard) and set the run mode to `off`
    (Goobers rely on the gate for tests) or `all` (they also run commands, unsandboxed).
 2. On GitHub: add a ruleset on `main` that blocks force-pushes and deletion (Settings → Rules → Rulesets). It must

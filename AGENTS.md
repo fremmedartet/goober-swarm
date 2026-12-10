@@ -15,8 +15,10 @@ The plan behind them is issue #14.
 2. Change only what the issue needs. Prefer `@EDIT` to rewriting whole files.
 3. Add or update a test in `orchestrator/tests/` for what you fix or build. Tests use the standard library only and
    nothing outside a temporary folder: no network, no keys, no VM.
-4. Run the suite yourself first:
-   `python3 -m compileall -q orchestrator && python3 -m unittest discover -s orchestrator/tests`
+4. If `@RUN` is allowed, run the suite yourself first:
+   `python3 -m compileall -q orchestrator && python3 -m unittest discover -s orchestrator/tests`.
+   If the run mode is `off` (`@RUN` is refused), go straight to step 5: the gate runs exactly this on your commit.
+   To check facts on the web (provider docs, pricing, limits), read the page with `@FETCH:url` and quote the URL.
 5. `@GIT:COMMIT:message` commits, rebases onto `origin/main`, runs compileall and the full suite on that exact commit
    in a fresh clone, and pushes to `main` only if it passes. If the gate fails, nothing is pushed: fix and commit
    again. Never force-push; never rewrite history.
