@@ -95,6 +95,18 @@ The first discovery increment is deliberately read-only with respect to the acti
   or model availability beyond that single request. It never changes `UNKNOWN` classification,
   sets `verified`, or registers a Goober. No automatic or scheduled probes run.
 
+More official catalogue adapters exist in `discovery_sources.CATALOGUE_SOURCES`. They follow the same rules (bounded,
+sanitized, every entry `UNKNOWN` and unverified), but nothing calls them yet:
+
+- **Groq** (#20): `api.groq.com/openai/v1/models`, needs `GROQ_API_KEY`.
+- **Kilo gateway** (#21): `api.kilo.ai/api/gateway/models`, keyless. A `:free` suffix is a hint, not a classification.
+- **OpenCode Zen** (#22): `opencode.ai/zen/v1/models`. A `-free` suffix is a hint only.
+- **Google AI Studio** (#23): `generativelanguage.googleapis.com/v1beta/models`, needs `GEMINI_API_KEY`. Only models
+  that support `generateContent` are kept.
+- **Cloudflare Workers AI** (#24): `…/accounts/{id}/ai/models/search?task=Text Generation`, needs
+  `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`.
+- **NVIDIA NIM** (#25): `integrate.api.nvidia.com/v1/models`. Hosted NIM is for prototyping and development only.
+
 ## Benchmark result collection preview {#benchmark-preview}
 
 `orchestrator/benchmark.py` defines ten repeatable synthetic benchmark cases covering repository

@@ -482,7 +482,7 @@ class Registry:
             upstream_id = row.get("upstream_id")
             canonical_id = row.get("canonical_id")
             if not isinstance(upstream_id, str) or not re.fullmatch(
-                r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,239}", upstream_id
+                r"@?[A-Za-z0-9][A-Za-z0-9._:/-]{0,239}", upstream_id
             ):
                 continue
             expected_id = source.provider_id + "/" + upstream_id
