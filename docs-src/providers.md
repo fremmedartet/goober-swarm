@@ -107,6 +107,10 @@ sanitized, every entry `UNKNOWN` and unverified), but nothing calls them yet:
   `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`.
 - **NVIDIA NIM** (#25): `integrate.api.nvidia.com/v1/models`. Hosted NIM is for prototyping and development only.
 
+Community free-model lists (the #7 links) go through `community_leads.py` (#26): it reads Janus `free-models.json`
+and Free-LLM `catalog.json`. Each entry becomes a **lead** that is never verified or classified, keeps its source
+URL, and is dropped if the registry already knows it. The module neither fetches nor registers anything.
+
 ## Benchmark result collection preview {#benchmark-preview}
 
 `orchestrator/benchmark.py` defines ten repeatable synthetic benchmark cases covering repository
