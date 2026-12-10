@@ -13,7 +13,7 @@ variable "operator_ssh_public_key" {
 
   validation {
     condition     = can(regex("^ssh-ed25519 [A-Za-z0-9+/]{68}( .*)?$", trimspace(var.operator_ssh_public_key)))
-    error_message = "operator_ssh_public_key must contain a 68-character Ed25519 SSH wire blob."
+    error_message = "The operator_ssh_public_key must contain a 68-character Ed25519 SSH wire blob."
   }
 }
 
@@ -23,7 +23,7 @@ variable "operator_ssh_private_key_file" {
 
   validation {
     condition     = startswith(var.operator_ssh_private_key_file, "/") && fileexists(var.operator_ssh_private_key_file)
-    error_message = "operator_ssh_private_key_file must be an existing absolute path."
+    error_message = "The operator_ssh_private_key_file must be an existing absolute path."
   }
 }
 

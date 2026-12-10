@@ -40,6 +40,23 @@ class TestIdentityCandidateImageInputs(unittest.TestCase):
             with self.subTest(invalid=invalid):
                 self.assertIsNone(re.fullmatch(pattern, invalid.strip()))
 
+    def test_validation_messages_satisfy_packer_sentence_rule(self):
+        # Packer refuses to parse a template whose variable validation error_message is not a full
+        # sentence: it must start with an uppercase letter and end with a period or question mark.
+        import re
+
+        for name in ("identity-candidate.pkr.hcl", "ai-vm.pkr.hcl"):
+            template = (ROOT / "packer" / name).read_text()
+            for message in re.findall(r'error_message\s*=\s*"([^"]*)"', template):
+                with self.subTest(template=name, message=message):
+                    self.assertRegex(message, r"^[A-Z].*[.?]$")
+
+    def test_installed_validator_runs_as_python(self):
+        # The candidate installs the validator 0755 and the docs run it directly, so it needs a shebang
+        # (without one the kernel hands it to /bin/sh, which fails on the docstring).
+        first_line = (ROOT / "orchestrator/validate_task_identity_vm.py").read_text().splitlines()[0]
+        self.assertEqual(first_line, "#!/usr/bin/env python3")
+
     def test_candidate_output_and_provisioning_are_isolated(self):
         template = (ROOT / "packer/identity-candidate.pkr.hcl").read_text()
         self.assertIn('output_directory = "${path.root}/../images/identity-candidate"', template)

@@ -1,8 +1,8 @@
 # Disposable task-identity candidate image
 
-**Status: build and recovery plan only. No image has been built and no VM has
-been changed.** This plan deliberately does not modify the production
-`packer/cloud-init/user-data`, `packer/ai-vm.pkr.hcl`, or `vm.sh`.
+**Status: built, booted and validated on 2026-12-10 (see "Validation run" at the end).** This
+candidate deliberately does not modify the production `packer/cloud-init/user-data`,
+`packer/ai-vm.pkr.hcl`, or `vm.sh`; migrating those is the next step of #36.
 
 ## Why the existing build path is not a candidate workflow
 
@@ -100,16 +100,9 @@ review gates pass.
 
 ## Current execution status
 
-- Repository inspection only: current Packer and cloud-init inputs are not
-  suitable for a disposable identity candidate.
-- A separate candidate Packer template and cloud-init template are committed,
-  but have not yet been validated or run.
-- No image has been built or booted; no credentials have been generated.
-- No VM, production configuration, or persistent overlay has been modified.
-- No authorized VM command interface is available in this workflow.
-
-This document is a checklist, not evidence that any gate has passed.
-
+- The candidate template and cloud-init template are committed, build with Packer and boot.
+- See "Validation run" at the end for what passed and what is still open.
+- The production image, its persistent overlay and `vm.sh` are unchanged.
 
 ## Candidate-only Packer prototype
 
@@ -181,6 +174,28 @@ This candidate has no production orchestrator, browser, CLI state, task
 database, or baseline store. Its pass result would validate only the account,
 operator-home, placeholder source-mount, delegated-cgroup-control, procfs,
 signal, and sudo checks in this minimal image. It is not a substitute for the
-full protected-path matrix or end-to-end launcher/service tests. The template
-has not yet been run through Packer or booted; syntax, provider behavior,
-cloud-init completion, and kernel cgroup delegation remain unverified here.
+full protected-path matrix or end-to-end launcher/service tests.
+
+## Validation run (2026-12-10, #36)
+
+On a KVM host (Packer, QEMU), following the steps above with a fresh Ed25519 key kept outside the repository:
+
+- **Build.** `packer validate` failed at first: Packer requires each `error_message` to be a full sentence
+  starting with a capital letter. Fixed, with a static test. The build then passed every in-image check in
+  1m46s: `ubuntu` removed, `goober-task` with nologin shell, locked, one group, UID different from `aiuser`;
+  `sshd -T` reports password and keyboard-interactive auth off; the delegated cgroup service active.
+- **SSH.** Booted on a fresh overlay, with only SSH forwarded and no 9p mount. Key login works, and the
+  operator's `sudo -n` works. Password login is refused (`Permission denied (publickey)`). With the host key
+  pinned, a connection with `StrictHostKeyChecking=yes` succeeds.
+- **Identity validator.** Running the installed validator directly failed: it had no shebang, so it ran
+  under `/bin/sh`. Fixed, with a static test. Run with Python, all 20 checks passed (the protected paths,
+  the operator's `/proc` environ, fd and mem, the signal to the operator, no supplementary groups, the
+  expected UID and GID, sudo unavailable).
+- **Recovery.** Deleting `~/.ssh/authorized_keys` locked the operator out. Powering off, discarding the
+  overlay and booting a fresh one from the base (checksum unchanged) restored key login, with the same
+  pinned host key.
+- **Not done.** Console login is impossible by design (every password is locked), so recovery means
+  discarding the overlay, which loses its state, or repairing the disk offline from the host as root
+  (`qemu-nbd` or libguestfs), which was not exercised. The host key is baked into the image, so every
+  overlay of one build shares it. `validate_sandbox_vm.py` was not run: the candidate has no bubblewrap,
+  Node or sandbox rootfs (that belongs to #33).

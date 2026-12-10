@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """Operator-run identity isolation checks for a disposable, provisioned VM.
 
 Run as root only on a disposable candidate VM after provisioning a dedicated
