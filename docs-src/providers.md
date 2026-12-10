@@ -181,6 +181,17 @@ model list, keyless, no prompts sent) found two rotations and four new free mode
 - **BLIP** (spark, new) is on `openrouter/liquid/lfm-3-1.7b:free` 🔍: small and fast, for triage and structured
   answers. Its catalogue entry says prompts may be retained.
 
+**Free GLM Flash (#40).** Two Goobers run GLM-4.7-Flash on routes whose free tier the providers' own pages confirm:
+
+| Goober | Route | Free limit | Key |
+|---|---|---|---|
+| **GLUG** (forge) | Z.AI, `zai/glm-4.7-flash`: 200K context, 128K output, tools | Free on [Z.AI's pricing page](https://docs.z.ai/guides/overview/pricing). Limits aren't published; community lists say about one request at a time. | a Z.AI API key (`ZHIPU_API_KEY`) |
+| **FLURB** (oracle) | Cloudflare Workers AI, `@cf/zai-org/glm-4.7-flash`: 131K context, tools | [10,000 Neurons a day](https://developers.cloudflare.com/workers-ai/platform/pricing/), about 1.8M input or 0.27M output tokens. Over the cap, requests fail and nothing is billed. | `ACCOUNT_ID:TOKEN` in its Auth panel (`CLOUDFLARE_ACCOUNT_ID` + `CLOUDFLARE_API_KEY`) |
+
+GLM-5.3-Flash is paid on Z.AI and needs Workers Paid on Cloudflare. NVIDIA lists it only as a trial. Community
+"free GLM-5.3-Flash" gateways (AxForge, Gonka, Runcrate, LLM7, Perch) couldn't be confirmed from their own sites,
+so they stay unverified leads.
+
 🔍 marks models that are free for a limited time or say they retain prompts. Those Goobers get scrubbed prompts and
 are kept off help tasks, like the earlier stealth models. None of the new Goobers has run a live turn yet: the first
 real task is the check.

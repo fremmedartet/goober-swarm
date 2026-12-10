@@ -43,7 +43,10 @@ class TestCuratedCatalog(unittest.TestCase):
         self.assertEqual(self.reg.providers["openrouter"].classification, R.FREE_LIMITED)
         self.assertFalse(self.reg.providers["google-ai-studio"].verified)   # candidate, not a promise
         self.assertEqual(self.reg.providers["google-ai-studio"].classification, R.UNKNOWN)
-        self.assertIn("CANDIDATE", self.reg.providers["cloudflare-workers-ai"].notes)
+        self.assertIn("CANDIDATE", self.reg.providers["sambanova"].notes)
+        cf = self.reg.providers["cloudflare-workers-ai"]     # #40: verified from Cloudflare's own pricing page
+        self.assertEqual((cf.classification, cf.verified), (R.FREE_LIMITED, True))
+        self.assertIn("10,000 Neurons/day", cf.notes)
 
     def test_all_roster_models_registered(self):
         for c in A.ROSTER:
@@ -99,6 +102,49 @@ class TestCuratedCatalog(unittest.TestCase):
             self.assertIn(f"EVALUATED ({issue}): MAYBE", r.note)
             self.assertFalse(r.verified)
             self.assertFalse([c for c in A.ROSTER if (c.runtime_id or c.cmd[0]) == rid], rid)
+
+    def test_free_glm_flash_goobers(self):
+        """#40: GLUG (Z.AI) and FLURB (Cloudflare) run only the free GLM-4.7-Flash, with their own keys."""
+        names = {c.name: c for c in A.ROSTER}
+        for name, model, provider, env, account in (
+                ("GLUG", "zai/glm-4.7-flash", "zai", "ZHIPU_API_KEY", ""),
+                ("FLURB", "cloudflare-workers-ai/@cf/zai-org/glm-4.7-flash", "cloudflare-workers-ai",
+                 "CLOUDFLARE_API_KEY", "CLOUDFLARE_ACCOUNT_ID")):
+            c = names[name]
+            self.assertEqual((c.model, c.provider_id, c.requires_env, c.account_env, c.key_only, c.tier),
+                             (model, provider, env, account, True, "free tier"), name)
+            self.assertEqual((c.runtime_id, c.fallbacks), ("opencode", []), name)      # never the pool's fallbacks
+            m = self.reg.models[model]
+            self.assertEqual((m.classification, m.verified), (R.FREE_LIMITED, True), name)
+            self.assertIn(m.classification, self.reg.routable_classifications())
+        z = self.reg.providers["zai"]
+        self.assertEqual((z.classification, z.verified, z.auth), (R.FREE_LIMITED, True, "env:ZHIPU_API_KEY"))
+        self.assertIn("docs.z.ai", z.docs_url)
+        # the refactored oc() keeps the old defaults for the pool and OpenRouter
+        self.assertEqual((names["SPLAT"].provider_id, names["SPLAT"].tier, names["SPLAT"].requires_env,
+                          names["SPLAT"].fallbacks), ("opencode-pool", "free", "", A.OC_FALLBACK))
+        self.assertEqual((names["GLORP"].provider_id, names["GLORP"].requires_env, names["GLORP"].key_only),
+                         ("openrouter", "OPENROUTER_API_KEY", True))
+
+    def test_account_and_key_are_both_required_and_saved(self):
+        """#40: FLURB's key panel takes ACCOUNT_ID:TOKEN; it is routable only with both values."""
+        mgr = A.AgentManager.__new__(A.AgentManager)
+        flurb = A.AgentState(next(c for c in A.ROSTER if c.name == "FLURB"))
+        mgr.agents, saved, env = {"FLURB": flurb}, [], {}
+        mgr.save_env_key = lambda k, v: saved.append((k, v)) or env.__setitem__(k, v)
+        mgr.read_env_file = lambda: dict(env)
+        self.assertFalse(mgr.has_required_env(flurb))
+        acct, tok = "0123456789abcdef0123456789abcdef", "cf-token-abcdefghijklmnop"
+        for bad in ("just-a-token-without-account", "nothex:" + tok, acct + ":short", acct + ":has space token"):
+            with self.assertRaises(ValueError, msg=bad):
+                mgr.save_agent_key("FLURB", bad)
+        self.assertEqual(saved, [])
+        self.assertEqual(mgr.save_agent_key("FLURB", acct.upper() + ":" + tok), "CLOUDFLARE_API_KEY")
+        self.assertEqual(saved, [("CLOUDFLARE_ACCOUNT_ID", acct), ("CLOUDFLARE_API_KEY", tok)])
+        self.assertTrue(mgr.has_required_env(flurb))
+        del env["CLOUDFLARE_ACCOUNT_ID"]
+        self.assertFalse(mgr.has_required_env(flurb))
+        self.assertEqual(mgr.save_agent_key("FLURB", ""), "CLOUDFLARE_API_KEY")       # empty = remove the key
 
     def test_wave1_candidates_are_unverified_leads(self):
         """#27: new C1 providers are unverified UNKNOWN candidates that name env vars, never credential values."""

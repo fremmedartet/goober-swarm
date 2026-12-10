@@ -49,6 +49,7 @@ class AgentConfig:
     requires_env: str = ""                   # e.g. OPENROUTER_API_KEY: not routable until that key is saved
     key_env: str = ""                        # the API key it can use (entered in its Auth panel); default: requires_env
     key_only: bool = False                   # signing in IS pasting that key: Auth shows the key form, no CLI login
+    account_env: str = ""                    # a second value the key needs (CLOUDFLARE_ACCOUNT_ID): paste "ACCOUNT:KEY"
     logs_prompts: bool = False               # stealth/eval model: provider logs prompts; don't send secrets
     # (prompt text, reply) pairs answered automatically in interactive sessions, e.g. keychain fallbacks
     auto_answers: List[Tuple[str, str]] = field(default_factory=list)
@@ -130,18 +131,19 @@ def ensure_slim_agent():
 
 
 def oc(name, provider, talents, model, **kw):
-    provider_id = "openrouter" if model.startswith("openrouter/") else "opencode-pool"
-    kw.setdefault("runtime_id", "opencode")
-    kw.setdefault("provider_id", provider_id)
-    kw.setdefault("fallbacks", OC_FALLBACK if provider_id == "opencode-pool" else [])
+    """An OpenCode Goober. Defaults by route: OpenRouter (key) or the keyless free pool; `kw` overrides any of them
+    (other keyed providers such as Z.AI pass their own provider_id, requires_env, tier and hint)."""
+    on_or = model.startswith("openrouter/")
+    provider_id = kw.get("provider_id") or ("openrouter" if on_or else "opencode-pool")
+    defaults = dict(runtime_id="opencode", provider_id=provider_id,
+                    fallbacks=OC_FALLBACK if provider_id == "opencode-pool" else [],
+                    auth_hint=OR_HINT if on_or else OC_HINT, requires_env="OPENROUTER_API_KEY" if on_or else "",
+                    key_only=on_or, tier="free tier" if on_or else "free",
+                    tier_note="OpenRouter :free models (free key; daily request cap)" if on_or
+                    else "OpenCode's free model pool: no account or key")
     return AgentConfig(name, provider, OC, OC_AUTH, talents, model=model, tui_cmd=OC_TUI, resume_flag="-s",
                        oc_session=True, auth_group="opencode", max_turns=40, image_args=["-f", "{image}"],
-                       auth_hint=OR_HINT if model.startswith("openrouter/") else OC_HINT,
-                       requires_env="OPENROUTER_API_KEY" if model.startswith("openrouter/") else "",
-                       key_only=model.startswith("openrouter/"),
-                       tier="free tier" if model.startswith("openrouter/") else "free",
-                       tier_note="OpenRouter :free models (free key; daily request cap)" if model.startswith("openrouter/")
-                       else "OpenCode's free model pool: no account or key", **kw)
+                       **{**defaults, **kw})
 
 
 AGY_STREAM = ["agy", "--input-format", "stream-json", "--output-format", "stream-json", "--print="]
@@ -200,6 +202,19 @@ ROSTER = [
     oc("BLIP", "OpenCode · OpenRouter LFM3 1.7B" + LOGS, "Quick triage, labels & structured answers",
        "openrouter/liquid/lfm-3-1.7b:free", logs_prompts=True, role="spark",
        avatar="Original mascot: pocket-sized sonar bat with a clipboard"),
+    # --- free GLM Flash (#40): the two routes whose free tier the provider's own pages confirm (2026-12-10) ---
+    oc("GLUG", "OpenCode · Z.AI GLM-4.7 Flash", "Long-context coding with GLM (200K context)", "zai/glm-4.7-flash",
+       provider_id="zai", role="forge", requires_env="ZHIPU_API_KEY", key_only=True, tier="free tier",
+       tier_note="Z.AI's free GLM Flash (free key; about one request at a time)",
+       auth_hint="Paste a Z.AI API key (free: z.ai, API keys). GLM-4.7-Flash is free; GLUG never uses paid GLM models.",
+       avatar="Original mascot: round blue pufferfish blowing tidy code bubbles"),
+    oc("FLURB", "OpenCode · Cloudflare GLM-4.7 Flash", "GLM reads & reviews on Cloudflare's daily free allowance",
+       "cloudflare-workers-ai/@cf/zai-org/glm-4.7-flash", provider_id="cloudflare-workers-ai", role="oracle",
+       requires_env="CLOUDFLARE_API_KEY", account_env="CLOUDFLARE_ACCOUNT_ID", key_only=True, tier="free tier",
+       tier_note="Workers AI free allocation: 10,000 Neurons a day (about 1.8M input or 0.27M output tokens)",
+       auth_hint="Paste ACCOUNT_ID:TOKEN: your Cloudflare account ID (32 hex characters, on the dashboard), a colon, "
+                 "then an API token with Workers AI permission. On the Workers Free plan nothing is ever billed.",
+       avatar="Original mascot: orange cloud-puff otter surfing a lightning bolt"),
     # Goobers work only through the swarm's @ tags: deny every built-in tool kind Copilot documents
     # (`copilot help permissions`: shell, write, read, memory, url), or a headless run tries one and the
     # approval prompt is denied in -p mode. A bare rule denies all of that kind. Verified:
@@ -705,7 +720,8 @@ class AgentManager:
         ENV_FILE.write_text("\n".join(lines) + "\n")
         ENV_FILE.chmod(0o600)
         if not reverify: return          # at startup: nothing to re-check yet
-        prefix = {"OPENROUTER_API_KEY": "openrouter/", "GROQ_API_KEY": "groq/"}.get(key)
+        prefix = {"OPENROUTER_API_KEY": "openrouter/", "GROQ_API_KEY": "groq/", "ZHIPU_API_KEY": "zai/",
+                  "CLOUDFLARE_API_KEY": "cloudflare-workers-ai/"}.get(key)
         affected = [a.config.name for a in self.agents.values() if prefix and self.model_for(a).startswith(prefix)]
         if prefix: asyncio.create_task(self.refresh_models(force=True))  # new provider -> new models in the list
         if key.endswith("_MODEL") and self.get(key[:-6]): affected = [key[:-6]]
@@ -795,7 +811,8 @@ class AgentManager:
         return self.installed(a) and self.has_required_env(a)
 
     def has_required_env(self, a: AgentState) -> bool:
-        return not a.config.requires_env or bool(self.read_env_file().get(a.config.requires_env))
+        env = self.read_env_file()
+        return all(env.get(k) for k in (a.config.requires_env, a.config.account_env) if k)
 
     def all_states(self) -> List[dict]:
         for a in self.agents.values(): a.is_available()
@@ -938,6 +955,14 @@ class AgentManager:
         a = self.get(name)
         if not a: raise KeyError(name)
         t = key.strip()
+        if a.config.account_env and t:          # "ACCOUNT_ID:TOKEN": both values this provider needs
+            account, sep, token = t.partition(":")
+            if not sep or not re.fullmatch(r"[0-9a-f]{32}", account.strip().lower()):
+                raise ValueError(f"Paste ACCOUNT_ID:TOKEN for {a.config.name}: the 32-character account ID, a colon, "
+                                 "then the API token.")
+            t = token.strip()
+            if len(t) < 16 or re.search(r"\s", t): raise ValueError("That doesn't look like an API token.")
+            self.save_env_key(a.config.account_env, account.strip().lower())
         env = next((k for p, k in KEY_PREFIXES if t.startswith(p)), "") or a.config.api_key_env
         if not env: raise ValueError(f"{a.config.name} doesn't use an API key: click Auth to sign in with its CLI.")
         if t and (len(t) < 16 or re.search(r"\s", t)): raise ValueError("That doesn't look like an API key.")
@@ -1014,7 +1039,8 @@ class AgentManager:
         if not a: raise ValueError(f"Unknown Goober: {name}")
         if a.interactive: return "BUSY", f"{a.config.name} has an interactive session open"
         if not self.installed(a): return "ERROR", f"{a.config.cmd[0]} is not installed in the VM"
-        if not self.has_required_env(a): return "AUTH", f"{a.config.requires_env} is not set"
+        if not self.has_required_env(a):
+            return "AUTH", f"{' and '.join(k for k in (a.config.requires_env, a.config.account_env) if k)} must be set"
         prompt = self.with_image_note(a, prompt, images)
         if a.config.logs_prompts:
             # 🔍 its provider keeps prompts: secrets, emails and user names go out as placeholders, come back real
