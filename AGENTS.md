@@ -18,7 +18,8 @@ The plan behind them is issue #14.
 4. If `@RUN` is allowed, run the suite yourself first:
    `python3 -m compileall -q orchestrator && python3 -m unittest discover -s orchestrator/tests`.
    If the run mode is `off` (`@RUN` is refused), go straight to step 5: the gate runs exactly this on your commit.
-   To check facts on the web (provider docs, pricing, limits), read the page with `@FETCH:url` and quote the URL.
+   To check facts on the web (provider docs, pricing, limits), find pages with `@WEB:query`, read them with
+   `@FETCH:url`, and quote the URL.
 5. `@GIT:COMMIT:message` commits, rebases onto `origin/main`, runs compileall and the full suite on that exact commit
    in a fresh clone, and pushes to `main` only if it passes. If the gate fails, nothing is pushed: fix and commit
    again. Never force-push; never rewrite history.

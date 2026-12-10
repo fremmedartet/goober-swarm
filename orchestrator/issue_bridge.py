@@ -199,7 +199,7 @@ class IssueBridge:
                 f"- Work in the workspace clone of {self.repo} on `main` (@GIT:CLONE:{self.repo} "
                 f"if it isn't the active repo). Read AGENTS.md first and follow it.\n"
                 f"- Do only what this issue asks. Add or update tests in orchestrator/tests/.\n"
-                f"- Read web pages (provider docs, pricing, limits) with @FETCH:url and quote the URL. Never call a "
+                f"- Find pages with @WEB:query, read them (provider docs, pricing, limits) with @FETCH:url and quote the URL. Never call a "
                 f"provider's API to test it. If @RUN is refused, don't stop: @GIT:COMMIT runs the tests for you.\n"
                 f"- Land it with @GIT:COMMIT:<message ending with (#{n})>. That runs the full test suite on the exact "
                 f"commit in a fresh clone and pushes to main only if it passes. No branches, no pull requests.\n"

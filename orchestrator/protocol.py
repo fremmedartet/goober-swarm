@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Deque, Dict, List, Optional, Set, Tuple
 from urllib.parse import quote
-import browser
+import browser, websearch
 from agents import AgentManager
 from db import SwarmDB
 from git_fs import WorkspaceManager
@@ -29,7 +29,7 @@ BT3 = chr(96) * 3
 WRITE_RE = re.compile(r"^@WRITE:[ \t]*([^\n]+?)[ \t]*\n" + BT3 + r"[^\n]*\n([\s\S]*?)\n?" + BT3 + r"[ \t]*$", re.MULTILINE)
 OWN_TOOLS_RE = re.compile(r"(shell|bash|terminal|tool|command|permission)s?\b[^.\n]{0,60}\b(denied|rejected|blocked|"
                           r"not (?:available|allowed|permitted))|(?:no|without) (?:shell|terminal|tool) access", re.I)
-CMD_RE = re.compile(r"^@(TO|SPLIT|CANCEL|WAIT|READ|RUN|SHOT|SHOW|FETCH|SEARCH|DIFF|SERVE|ASK|GIT|DONE|BLOCKED):[ \t]*(.*)$", re.MULTILINE)
+CMD_RE = re.compile(r"^@(TO|SPLIT|CANCEL|WAIT|READ|RUN|SHOT|SHOW|FETCH|WEB|SEARCH|DIFF|SERVE|ASK|GIT|DONE|BLOCKED):[ \t]*(.*)$", re.MULTILINE)
 # Some models leak their own tool-call markup after a tag ("@RUN:ls</arg_value:…></tool_call:…>"): cut it off.
 MARKUP_RE = re.compile(r"\s*</?\s*[｜|]\s*DSML\s*[｜|].*$|\s*</?(?:arg_value|arg_key|tool_call|tool_calls|tool_use|function_call|function_calls|parameter|invoke)\b[^>]*>.*$", re.S)
 LEAK_RE = re.compile(r"</?[a-z_]+:[0-9a-f]{6,}>|</?\s*[｜|]\s*DSML\s*[｜|][^>\n]*>")   # DeepSeek: </｜DSML｜ parameter>   # the same, anywhere: tags with an id suffix never occur in real files
@@ -55,7 +55,7 @@ def parse_hunks(body: str) -> List[Tuple[str, str]]:
     return hunks
 MAX_REROUTES = 6      # one message is handed on at most this many times
 FEEDBACK_MAX = 60000   # characters of tool results in one turn (prompts go on the command line: ~128 KB max)
-LOOK_CMDS = ("READ", "SEARCH", "RUN", "FETCH", "DIFF", "SHOT")
+LOOK_CMDS = ("READ", "SEARCH", "RUN", "FETCH", "WEB", "DIFF", "SHOT")
 WROTE_RE = re.compile(r"^\[FS OK\] Wrote \d+ bytes to (.+)$")
 # No turn limit: a task runs until it is done or you stop it (Cancel, ⏸ Off, or the swarm switch).
 MAX_NUDGES = 2      # "please answer in UCP-1" retries per task
@@ -112,6 +112,7 @@ TAG_LINES = [
     ("all", "  @SHOW:path|caption    show an image, GIF or video you made (e.g. with ffmpeg/ImageMagick) to the user"),
     ("all", "  @SERVE:command|PORT   start a dev server in the background (for @SHOT); stops when the task ends"),
     ("all", "  @FETCH:url            a web page (docs, references), rendered in a real browser, as markdown"),
+    ("all", "  @WEB:query            search the web (DuckDuckGo): titles, links and snippets come back; @FETCH what you need"),
     ("all", "  @ASK:question         ask the user something only they can answer; wait for the reply"),
     ("lead", "  @SPLIT:brief|files    one sizeable independent part; the orchestrator picks who does it (parallel)"),
     ("lead", "  @CANCEL:s4,s5         stop parts you no longer need (e.g. before splitting the same work again)"),
@@ -340,6 +341,7 @@ class SwarmOrchestrator:
         self.on_msg: List = []         # callbacks(SwarmMessage) for every message logged (Telegram relays ones to USER)
         agents.on_settle = self._on_turn
         self.servers: Dict[str, List[dict]] = {}   # tid -> background dev servers (@SERVE)
+        self.web = websearch.WebSearch()           # @WEB, shared so the whole swarm keeps one polite pace
         tools = [t for t in VM_TOOLS if shutil.which(t)]
         self.tools_line = (f"Tools in the VM for @RUN: {', '.join(tools)}"
                            + (" (ImageMagick = convert)" if "convert" in tools else "") + ".\n") if tools else ""
@@ -1575,6 +1577,12 @@ class SwarmOrchestrator:
                                                      f"({len(res.get('markdown', ''))} chars)", tid)
         return browser.fetch_text(url, res)
 
+    async def _web(self, tid: str, agent: str, query: str) -> str:
+        out = await asyncio.to_thread(self.web.search, query)
+        self.log_msg(agent, "ORCHESTRATOR", "FETCH", f"web search: {' '.join(query.split())[:120]} — "
+                                                     f"{out.splitlines()[0][:160] if out else ''}", tid)
+        return out
+
     async def _search(self, tid: str, agent: str, arg: str) -> str:
         pattern, glob = split_search(arg)
         if glob.endswith("/"): glob += "**"
@@ -1784,6 +1792,8 @@ class SwarmOrchestrator:
                 fb.append(text); shots += seen
             elif cmd == "FETCH":
                 fb.append(await self._fetch(tid, target, arg))
+            elif cmd == "WEB":
+                fb.append(await self._web(tid, target, arg))
             elif cmd == "SEARCH":
                 fb.append(await self._search(tid, target, arg))
             elif cmd == "DIFF":

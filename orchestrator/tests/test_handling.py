@@ -25,6 +25,25 @@ class HandlingTests(unittest.IsolatedAsyncioTestCase):
             await h.handle(fb[0])
             self.assertEqual(t["status"], "DONE")
 
+    async def test_web_search_results_come_back_and_hold_done(self):
+        """@WEB is a look: its results come back next turn (a @DONE in the same reply waits), through the shared
+        WebSearch (one polite pace for the whole swarm), and the user sees that a search ran."""
+        async with Harness(scripts={"BLOOP": ["@WEB:groq free tier limits\n@DONE:ok", "@DONE:ok"]}) as h:
+            asked = []
+            class FakeWeb:
+                def search(self, q):
+                    asked.append(q); return 'WEB "groq free tier limits" (DuckDuckGo), top 1:\n1. Rate limits'
+            h.swarm.web = FakeWeb()
+            tid = h.task()
+            await h.handle(tid, "BLOOP", "do it")
+            self.assertEqual(asked, ["groq free tier limits"])
+            fb = h.queued("BLOOP")
+            self.assertEqual(len(fb), 1)
+            self.assertIn("1. Rate limits", fb[0].body)
+            self.assertIn("[DONE HELD]", fb[0].body)
+            self.assertTrue(any("web search: groq free tier limits" in m.body for m in h.messages(kind="FETCH", tid=tid)))
+            self.assertIn("@WEB:query", "".join(t for _, t in P.TAG_LINES))
+
     async def test_done_whose_report_is_a_command_is_held(self):
         """'@DONE:@RUN npm install x' never ran the command: hold it, the Goober must run it and report."""
         async with Harness(scripts={"BLOOP": ["@DONE:@RUN npm install x", "@DONE:installed, it works"]}) as h:
