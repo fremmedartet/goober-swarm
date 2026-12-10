@@ -183,6 +183,29 @@ class GatedPush(unittest.TestCase):
         self.assertEqual(self.gated, [])
 
 
+class RunningCodeIsSeparate(unittest.TestCase):
+    """H4: the swarm edits its workspace clone; the service runs from the hot-reloaded host mount."""
+    def test_workspace_is_not_the_service_directory(self):
+        root = Path(__file__).resolve().parents[2]
+        main = (root / "orchestrator" / "main.py").read_text()
+        unit = (root / "scripts" / "provision.sh").read_text()
+        ws_root = main.split('GOOBER_WS_ROOT", "', 1)[1].split('"', 1)[0]
+        service_dir = unit.split("WorkingDirectory=", 1)[1].split()[0]
+        self.assertEqual((ws_root, service_dir), ("/home/aiuser/workspace", "/mnt/orchestrator"))
+        self.assertFalse(Path(ws_root).is_relative_to(service_dir))
+        self.assertFalse(Path(service_dir).is_relative_to(ws_root))
+
+    def test_file_tools_cannot_leave_the_active_repo(self):
+        root = Path(tempfile.mkdtemp())
+        repo = project(root, "        self.assertTrue(True)")
+        ws = git_fs.WorkspaceManager(str(root))
+        ws.active_repo = repo
+        for bad in ("../outside.py", "orchestrator/../../x", "../" * 20 + "mnt/orchestrator/main.py"):
+            with self.assertRaises(PermissionError, msg=bad):
+                ws._safe_path(bad)
+        self.assertTrue(ws._safe_path("/mnt/orchestrator/main.py").is_relative_to(repo))   # absolute = inside repo
+
+
 class WorkspaceRouting(unittest.TestCase):
     """The self repo is routed through the gate; other repos keep the old branch/PR flow."""
     def ws(self):

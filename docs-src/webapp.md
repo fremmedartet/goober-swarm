@@ -235,3 +235,9 @@ Goobers can also bring their branch up to date and propose it:
   swarm only opens pull requests; merging is yours.
 
 New repos get a commit author: the connected GitHub account, with its private noreply address.
+
+**Goober Swarm's own repo is different: main-only.** Cloned, it stays on `main` (no `ai-goober-swarm` branch).
+`@GIT:COMMIT` (and the `git_push_changes` MCP tool) commits, rebases onto `origin/main`, checks the exact commit
+out in a fresh temporary clone, runs `compileall` and the full unit suite there, and pushes to `main` only if that
+passes. Never with force. `@GIT:PR` is refused and `@GIT:SYNC` rebases without pushing. See
+[self-development](development.html#selfdev).

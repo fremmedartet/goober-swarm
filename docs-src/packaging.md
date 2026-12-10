@@ -16,7 +16,7 @@ the right trade: agent `@RUN` commands execute in a disposable sandbox, logins a
 overlay disk, and the host never runs model CLIs directly. It is also exactly what makes non-Linux hosts hard:
 `vm.sh` is a bash script tuned for apt, QEMU/KVM, 9p virtfs and `/dev/kvm`.
 
-> ⚠ This page is the feasibility study behind [gap 6](development.html#selfdev-gaps), not a promise. Every route
+> ⚠ This page is the feasibility study behind gap 6 of the handover plan (issue #14), not a promise. Every route
 > below names the spike that must pass before anything is announced or shipped. Nothing here changes the Linux
 > AppImage, which stays the only packaged artifact until a route graduates.
 

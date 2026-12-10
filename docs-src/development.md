@@ -67,35 +67,47 @@ commands, ports, keys) are read from the code; prose comes from `docs-src/*.md`.
 
 ## Self-development & handover {#selfdev}
 
-The swarm can already work on repositories, including this one: `git_clone_repo` / `git_push_changes` over MCP,
-`gh auth login` in any idle terminal, hot reload carrying host edits into the running VM, and a test suite that
-runs in under a second without services or keys. Goober Scout closes the loop on the roster side: the swarm can
-discover free models and propose candidate Goobers, and a human approves them. That is most of what "the swarm
-maintaining itself" needs. What remains is policy and plumbing; the table below is the gap analysis behind the
-current roadmap, in priority order.
+Goober Swarm develops itself on `main`: no branches, no pull requests ([CONTRIBUTING.md](https://github.com/goober-swarm/goober-swarm/blob/main/CONTRIBUTING.md),
+[AGENTS.md](https://github.com/goober-swarm/goober-swarm/blob/main/AGENTS.md), issue #14). With no review before a commit
+lands, the safety is in three places:
 
-### The gaps, prioritized {#selfdev-gaps}
+1. **Before the push: the gate** (`orchestrator/selfdev.py`). For this repo, `@GIT:COMMIT` and `git_push_changes`
+   commit, rebase onto `origin/main`, clone the exact commit into a fresh temporary folder and run
+   `python3 -m compileall -q orchestrator` and the full unit suite there, with a credential-free environment. Only a
+   passing commit is pushed, and never with force. A failure pushes nothing and hands the output back to the Goober.
+   Every gated push is written to a ledger (`~/.config/goober/selfdev/pushes.jsonl`).
+2. **Work intake: the issue bridge** (`orchestrator/issue_bridge.py`, *off by default*). It takes open issues
+   labelled `goober:ready` by someone with write access (never `human-led` issues or pull requests), one at a time,
+   as a *free-only* task: paid Goobers are never picked for it. It comments the result and the pushed commits on the
+   issue and moves the label to `goober:done` or `goober:blocked`. A reviewer Goober then reads every landed commit
+   and posts its findings on the issue.
+3. **After the push: the CI watch.** While the bridge is on, it watches the `tests` run of every gated push. A red
+   run is reverted with new commits made in a fresh clone (and gated like any push). The issue is marked
+   `goober:blocked`. Commits that start no run (docs-only) are dropped from the watch after `ci_wait_minutes`.
 
-| # | Gap | Why it matters | The fix, concretely |
-|---|---|---|---|
-| 1 | No branch protection or PR gate | A Goober with `gh` auth can push `main` directly, and `tests.yml` runs after the push: a broken push lands before anyone looks at it | Protect `main` (require the `tests` check), and make the swarm's push helper open a PR and merge only when CI is green |
-| 2 | No issue → task bridge | Work enters only when a human types it into the app or MCP; the swarm cannot pick up its own backlog | A small watcher: issues labelled `goober:build` become `submit_task` calls with the issue body as the goal, and the result is commented back on the issue |
-| 3 | Self-edit policy is implicit | `@RUN` gating exists, but nothing stops a Goober editing `orchestrator/` while hot reload makes the change live mid-task | A `selfdev` setting: edits to `orchestrator/` land on a branch only, and the orchestrator restarts on them only after a green test run |
-| 4 | Scout HTTP endpoints lack integration tests | The Scout pipeline has 29 unit checks, but the six `/api/discovery/scout` endpoints are untested: an auth or CSRF regression there would be silent | `TestClient` coverage for the six endpoints (authentication required, 422 on bad config, the approve/reject flows) |
-| 5 | Updates are manual | The release is rolling, but an installed swarm never learns that a new version exists | In-app "check for update" plus an `--update` flag in the AppImage launcher |
-| 6 | One platform | The AppImage is Linux-only; Windows and macOS users have no path, mostly because the VM rides on QEMU | A packaging study per OS: WSL2 on Windows, QEMU/HVF on macOS, or a remote-VM mode that needs no local hypervisor — the study is written: `docs-src/packaging.md` |
-| 7 | Non-coding use cases lack tools | The roster and the tags (`@READ`, `@WRITE`, `@RUN`, `@SHOT`) are coding-shaped; marketing, social, blog, email/calendar or personal-assistant work needs broader browser automation, OAuth surfaces and scheduling | A per-use-case tool audit before promising anything |
+Limits and the kill switch live in `~/.config/goober/issue_bridge.json`, the bridge panel in the Scout pane, and the
+API (`GET /api/selfdev/bridge`, `POST /api/selfdev/bridge/config`, `POST /api/selfdev/bridge/tick`):
 
-### Handover checklist {#selfdev-handover}
+| Setting | Default | Meaning |
+|---|---|---|
+| `enabled` | `false` | Take `goober:ready` issues and watch CI. Setting it to `false` is the kill switch: it cancels the bridge's running task and marks its issue `goober:blocked`. |
+| `max_tasks_per_day` | 3 | Issues started per UTC day (0–20). |
+| `max_task_minutes` | 120 | A task running longer is cancelled and its issue blocked (10–480). |
+| `poll_seconds` | 300 | How often the bridge looks (60–3600). |
+| `ci_wait_minutes` | 45 | How long to wait for a commit's CI run (5–240). |
+| `auto_revert` | `true` | Revert commits whose CI fails; off = only report it. |
+| `review` | `true` | A reviewer Goober reads every landed change. |
 
-For the next maintainer or automation session, the state after issue #7's final milestone (2026-12-08):
+**The running code doesn't change under a task.** The swarm edits its workspace clone (`/home/aiuser/workspace`),
+and the Goobers' file tools can't leave the active repo. The orchestrator runs from the host checkout mounted at
+`/mnt/orchestrator`, which moves only when the operator pulls `main` on the host: do that after the commit's CI run
+is green. One caveat: `@RUN` commands are not sandboxed yet (#33), so keep the bridge to this trusted repo.
 
-- **Code**: the registry/Scout milestone is on `main` (head `31bae65`); 179/179 checks are green locally and in CI,
-  and every file the milestone touched is byte-identical to the locally tested tree (verified by git blob SHAs).
-- **Tests**: `python3 -m unittest discover -s orchestrator/tests` needs no services, no API keys and no VM.
-- **Branches**: eight stale branches (`swarm-v2`, the five old `issue-7` branches, `zz-write-probe-delete-me`, and
-  the merged feature branch) hold **no unique work** — verified line-by-line against `main` — and can be deleted
-  with `git push origin --delete <branch>`; the full command list is in the issue #7 wrap-up comment.
-- **Docs**: the site regenerates itself from `main` every 30 minutes, so a `docs-src/` change needs no manual sync.
-- **Roadmap**: next in order — packaging beyond Linux, in-app updates, and the per-use-case feasibility review for
-  non-coding workloads.
+### Turning it on {#selfdev-on}
+
+1. In the VM: `gh auth login` (an account or token that can push to `main` and write issues; no admin rights), then
+   `@GIT:CLONE:goober-swarm/goober-swarm` once and set the run mode so the swarm can work unattended.
+2. On GitHub: add a ruleset on `main` that blocks force-pushes and deletion (Settings → Rules → Rulesets). It must
+   not require pull requests, or the swarm cannot push.
+3. Label issues `goober:ready` (use the *Goober task* issue form). Security-critical work is `human-led`.
+4. Switch the bridge on in the Scout pane and watch the first few issues.
