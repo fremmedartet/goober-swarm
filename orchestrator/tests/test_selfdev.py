@@ -1,0 +1,219 @@
+"""Self-development gate checks (issue #14, H1): the pre-push gate runs on the exact commit in a fresh clone, and
+the main-only push never lands a commit that failed it. Standard library + git only, all in temporary folders."""
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import git_fs                 # noqa: E402
+import selfdev as SD          # noqa: E402
+
+
+def git(cwd, *args):
+    p = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=cwd, capture_output=True,
+                       text=True)
+    return p.returncode, (p.stdout + "\n" + p.stderr).strip()
+
+
+def must(cwd, *args):
+    rc, out = git(cwd, *args)
+    assert rc == 0, out
+    return out
+
+
+def project(root: Path, test_body: str) -> Path:
+    """A tiny repo shaped like ours: orchestrator/ with one unittest module."""
+    repo = root / "proj"
+    (repo / "orchestrator" / "tests").mkdir(parents=True)
+    (repo / "orchestrator" / "mod.py").write_text("X = 1\n")
+    (repo / "orchestrator" / "tests" / "test_x.py").write_text(
+        "import unittest\nclass T(unittest.TestCase):\n    def test_x(self):\n" + test_body + "\n")
+    must(root, "init", "-q", "-b", "main", str(repo))
+    must(repo, "add", "."); must(repo, "commit", "-q", "-m", "base")
+    return repo
+
+
+class Identity(unittest.TestCase):
+    def test_self_repo_detection(self):
+        for url in ("https://github.com/goober-swarm/goober-swarm.git", "git@github.com:goober-swarm/goober-swarm.git",
+                    "https://github.com/Goober-Swarm/goober-swarm"):
+            self.assertTrue(SD.is_self_repo(url), url)
+        for url in ("https://github.com/someone/goober-swarm.git", "/tmp/goober-swarm", "",
+                    "https://github.com/goober-swarm/goober-swarm.github.io.git"):
+            self.assertFalse(SD.is_self_repo(url), url)
+
+
+class Gate(unittest.TestCase):
+    def test_passing_commit_passes(self):
+        repo = project(Path(tempfile.mkdtemp()), "        self.assertTrue(True)")
+        sha = must(repo, "rev-parse", "HEAD").strip()
+        g = SD.run_gate(repo, sha, timeout=120)
+        self.assertTrue(g.ok, g.detail)
+        self.assertEqual(g.step, "passed")
+
+    def test_failing_test_fails_and_reports(self):
+        repo = project(Path(tempfile.mkdtemp()), "        self.assertEqual(1, 2)")
+        g = SD.run_gate(repo, must(repo, "rev-parse", "HEAD").strip(), timeout=120)
+        self.assertFalse(g.ok)
+        self.assertEqual(g.step, "tests")
+        self.assertIn("FAILED", g.detail)
+
+    def test_syntax_error_fails_at_compile(self):
+        repo = project(Path(tempfile.mkdtemp()), "        self.assertTrue(True)")
+        (repo / "orchestrator" / "broken.py").write_text("def f(:\n")
+        must(repo, "add", "."); must(repo, "commit", "-q", "-m", "broken")
+        g = SD.run_gate(repo, must(repo, "rev-parse", "HEAD").strip(), timeout=120)
+        self.assertEqual((g.ok, g.step), (False, "compile"))
+
+    def test_gate_tests_the_commit_not_the_working_tree(self):
+        repo = project(Path(tempfile.mkdtemp()), "        self.assertTrue(True)")
+        sha = must(repo, "rev-parse", "HEAD").strip()
+        (repo / "orchestrator" / "mod.py").write_text("def f(:\n")   # uncommitted breakage is not what is pushed
+        self.assertTrue(SD.run_gate(repo, sha, timeout=120).ok)
+
+    def test_relative_repo_path_works(self):
+        repo = project(Path(tempfile.mkdtemp()), "        self.assertTrue(True)")
+        sha = must(repo, "rev-parse", "HEAD").strip()
+        cwd = Path.cwd()
+        try:
+            os.chdir(repo.parent)
+            self.assertTrue(SD.run_gate(Path(repo.name), sha, timeout=120).ok)
+        finally:
+            os.chdir(cwd)
+
+    def test_unknown_commit_fails_closed(self):
+        repo = project(Path(tempfile.mkdtemp()), "        self.assertTrue(True)")
+        g = SD.run_gate(repo, "0" * 40, timeout=120)
+        self.assertEqual((g.ok, g.step), (False, "clone"))
+
+    def test_timeout_fails_closed(self):
+        def slow(*a, **k): raise subprocess.TimeoutExpired(a[0], 1)
+        g = SD.run_gate(Path("/nonexistent"), "abc", timeout=5, run=slow)
+        self.assertFalse(g.ok)
+        self.assertIn("timed out", g.detail)
+
+    def test_gate_env_has_no_credentials(self):
+        with mock.patch.dict("os.environ", {"GITHUB_TOKEN": "ghp_x", "OPENROUTER_API_KEY": "sk-or-v1-x"}):
+            env = SD._gate_env("/tmp/h")
+        self.assertEqual(set(env), {"PATH", "HOME", "LANG", "PYTHONDONTWRITEBYTECODE", "GIT_TERMINAL_PROMPT"})
+
+
+class GatedPush(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        up = project(self.root, "        self.assertTrue(True)")
+        must(self.root, "clone", "-q", "--bare", str(up), "origin.git")
+        must(self.root, "clone", "-q", "origin.git", "work")
+        self.work, self.state = self.root / "work", self.root / "state"
+        self.gate_ok = True
+        self.gated = []
+
+    def git(self, args):
+        return git(self.work, *args)
+
+    def gate(self, repo, sha):
+        self.gated.append(sha)
+        return SD.GateResult(self.gate_ok, "passed" if self.gate_ok else "tests", "" if self.gate_ok else "FAILED x")
+
+    def push(self, msg="change", task=""):
+        return SD.gated_push(self.git, self.work, msg, task, gate=self.gate, state_dir=self.state)
+
+    def origin_head(self):
+        return must(self.root / "origin.git", "rev-parse", "main").strip()
+
+    def test_passing_change_is_pushed_to_main_and_recorded(self):
+        (self.work / "new.txt").write_text("hi")
+        res = self.push("add new", task="task-1")
+        self.assertIn("[GIT OK]", res)
+        head = must(self.work, "rev-parse", "HEAD").strip()
+        self.assertEqual(self.origin_head(), head)
+        self.assertEqual(self.gated, [head])                       # the gate saw exactly the pushed commit
+        entries = SD.read_pushes(self.state)
+        self.assertEqual(len(entries), 1)
+        self.assertEqual((entries[0]["head"], entries[0]["task"], entries[0]["commits"]), (head, "task-1", [head]))
+        self.assertIn("CI has not run yet", res)
+
+    def test_failing_gate_pushes_nothing(self):
+        before = self.origin_head()
+        (self.work / "new.txt").write_text("hi")
+        self.gate_ok = False
+        res = self.push()
+        self.assertIn("[GIT ERROR] Pre-push gate failed", res)
+        self.assertIn("NOTHING was pushed", res)
+        self.assertEqual(self.origin_head(), before)
+        self.assertEqual(SD.read_pushes(self.state), [])
+        self.assertNotEqual(must(self.work, "rev-parse", "HEAD").strip(), before)   # the commit is kept locally
+
+    def test_other_branch_is_refused(self):
+        must(self.work, "checkout", "-q", "-b", "feature")
+        (self.work / "new.txt").write_text("hi")
+        self.assertIn("main-only", self.push())
+        self.assertEqual(self.gated, [])
+
+    def test_rebases_onto_newer_main_then_gates_the_result(self):
+        other = self.root / "other"
+        must(self.root, "clone", "-q", "origin.git", str(other))
+        (other / "theirs.txt").write_text("theirs"); must(other, "add", "."); must(other, "commit", "-q", "-m", "theirs")
+        must(other, "push", "-q", "origin", "main")
+        (self.work / "mine.txt").write_text("mine")
+        self.assertIn("[GIT OK]", self.push("mine"))
+        head = self.origin_head()
+        self.assertEqual(self.gated, [head])
+        self.assertIn("theirs", must(self.work, "log", "--format=%s", "-2", head))
+
+    def test_conflict_aborts_without_pushing(self):
+        other = self.root / "other"
+        must(self.root, "clone", "-q", "origin.git", str(other))
+        (other / "same.txt").write_text("theirs"); must(other, "add", "."); must(other, "commit", "-q", "-m", "theirs")
+        must(other, "push", "-q", "origin", "main")
+        before = self.origin_head()
+        (self.work / "same.txt").write_text("mine")
+        res = self.push("mine")
+        self.assertIn("conflict", res)
+        self.assertEqual(self.origin_head(), before)
+        self.assertEqual(self.gated, [])
+        self.assertFalse((self.work / ".git" / "rebase-merge").exists())
+
+    def test_nothing_to_push(self):
+        self.assertIn("Nothing to push", self.push())
+        self.assertEqual(self.gated, [])
+
+
+class WorkspaceRouting(unittest.TestCase):
+    """The self repo is routed through the gate; other repos keep the old branch/PR flow."""
+    def ws(self):
+        root = Path(tempfile.mkdtemp())
+        repo = project(root, "        self.assertTrue(True)")
+        ws = git_fs.WorkspaceManager(str(root))
+        ws.active_repo = repo
+        return ws
+
+    def test_self_repo_commit_uses_gated_push(self):
+        ws = self.ws()
+        with mock.patch.object(git_fs.selfdev, "is_self_repo", return_value=True), \
+                mock.patch.object(git_fs.selfdev, "gated_push", return_value="[GIT OK] gated") as gp:
+            self.assertEqual(ws.git_commit_and_push("m", "", "task-9"), "[GIT OK] gated")
+        self.assertEqual(gp.call_args.args[2:], ("m", "task-9"))
+
+    def test_self_repo_refuses_pull_requests(self):
+        with mock.patch.object(git_fs.selfdev, "is_self_repo", return_value=True):
+            self.assertIn("main-only", self.ws().open_pr("t", "b"))
+
+    def test_self_repo_sync_does_not_push(self):
+        with mock.patch.object(git_fs.selfdev, "is_self_repo", return_value=True):
+            res = self.ws()._push_synced({"default": "main"}, "main", "Rebased")
+        self.assertIn("Not pushed", res)
+
+    def test_other_repos_keep_the_old_flow(self):
+        ws = self.ws()
+        with mock.patch.object(git_fs.selfdev, "gated_push") as gp:
+            ws.git_commit_and_push("m")
+        gp.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

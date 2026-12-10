@@ -26,4 +26,4 @@ Goober Swarm is developed partly by Goober Swarm. Whether you're a person or a G
   credential hardening) are not for autonomous Goober work.
 - **Never commit secrets**: no API keys, tokens, IP addresses or personal details, in code, tests or messages.
 
-The handover plan these rules belong to is issue #14.
+Goobers: read [AGENTS.md](AGENTS.md) too. The handover plan these rules belong to is issue #14.

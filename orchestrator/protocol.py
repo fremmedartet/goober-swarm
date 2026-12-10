@@ -1831,7 +1831,8 @@ class SwarmOrchestrator:
                         fb.append("[GIT] Opening the pull request needs the user's OK; you'll hear back."); waiting = True
                         continue
                 elif sub_cmd.strip().upper() == "COMMIT":
-                    res = self.ws.git_commit_and_push(rest.strip() or f"Goober Swarm: {goal[:60]}")
+                    res = await asyncio.to_thread(self.ws.git_commit_and_push,
+                                                  rest.strip() or f"Goober Swarm: {goal[:60]}", "", tid or "")
                 else:
                     fb.append(f"[GIT ERROR] Unknown @GIT:{arg[:40]}. Use STATUS, COMMIT:message, SYNC, PR:title|description, "
                               "CLONE:owner/repo or REPOS."); continue

@@ -2,6 +2,8 @@ import re, subprocess, time
 from pathlib import Path
 from typing import List, Optional, Tuple
 
+import selfdev
+
 # owner/repo, github.com/owner/repo, https://host/path(.git), git@github.com:owner/repo(.git)
 _SHORT = re.compile(r"^(?:github\.com/)?([\w.-]+)/([\w.-]+?)(?:\.git)?/?$")
 _SCP = re.compile(r"^git@github\.com:([\w.-]+)/([\w.-]+?)(?:\.git)?$")
@@ -187,7 +189,13 @@ class WorkspaceManager:
         return (f"[GIT OK] {rel_path}: {n} conflict(s) settled ({how}). Check it reads right (@READ; with 'both', anything "
                 "added twice), then @GIT:SYNC to carry on.")
 
+    def _is_self(self, repo: Path = None) -> bool:
+        """The active repo is Goober Swarm itself: main-only, every push gated (issue #14, H1)."""
+        return selfdev.is_self_repo(self._git(["remote", "get-url", "origin"], cwd=repo)[1])
+
     def _push_synced(self, gh: dict, branch: str, what: str) -> str:
+        if self._is_self():
+            return f"[GIT OK] {what}. Not pushed: this repo is main-only and gated, so @GIT:COMMIT to test and push."
         protected = branch in (gh["default"], "main", "master")
         rc, push = self._git(["push", "-u", "origin", branch] + ([] if protected else ["--force-with-lease"]), timeout=180)
         return f"[GIT OK] {what}" + (f"; pushed.\n{push[-300:]}" if rc == 0 else f"; push failed: {push[-400:]}")
@@ -240,6 +248,9 @@ class WorkspaceManager:
         """@GIT:PR: open a pull request from the current branch: into the upstream repo for a fork, else into the
         repo's default branch. If one is open already, returns it."""
         if self._rebasing(): return "[GIT ERROR] A @GIT:SYNC is unfinished: fix its conflicts and @GIT:SYNC again first."
+        if self._is_self():
+            return ("[GIT ERROR] Goober Swarm itself takes no pull requests: it is main-only (CONTRIBUTING.md). "
+                    "@GIT:COMMIT:message tests your commit in a fresh clone and pushes it to main.")
         try: gh, branch = self._github(), self._branch()
         except ValueError as e: return f"[GIT ERROR] {e}"
         target = gh["parent"] or gh["slug"]
@@ -284,8 +295,12 @@ class WorkspaceManager:
                 err += "\n(Private repo? Sign in to GitHub with the 🐙 GitHub button first.)"
             return f"[GIT ERROR] {err[-600:]}"
         self.active_repo = dest; self._remember()
-        self._git(["checkout", "-B", "ai-goober-swarm"], cwd=dest)
         self._identity(dest)
+        if self._is_self(dest):
+            return (f"[GIT OK] Cloned {name} in {time.time() - t0:.0f}s; it's now the active repo, on `main`. This repo "
+                    "is main-only: no branches or PRs. @GIT:COMMIT:message runs the full test suite on your commit in "
+                    "a fresh clone and pushes it to main only if it passes. Read AGENTS.md first.")
+        self._git(["checkout", "-B", "ai-goober-swarm"], cwd=dest)
         return (f"[GIT OK] Cloned {name} in {time.time() - t0:.0f}s; it's now the active repo, on branch "
                 "'ai-goober-swarm'. File paths are relative to it.")
 
@@ -306,9 +321,11 @@ class WorkspaceManager:
         _, out = self._git(["status", "-s"])
         return out or "Clean working tree."
 
-    def git_commit_and_push(self, msg: str, branch: str = "") -> str:
+    def git_commit_and_push(self, msg: str, branch: str = "", task_id: str = "") -> str:
         if self._rebasing(): return "[GIT ERROR] A @GIT:SYNC is unfinished: fix its conflicts and @GIT:SYNC again first."
         self._identity(self.active_repo)
+        if self._is_self():
+            return selfdev.gated_push(lambda a: self._git(a, timeout=180), self.active_repo, msg, task_id)
         self._git(["add", "-A"])
         _, oc = self._git(["commit", "-m", msg])
         rc, current = self._git(["branch", "--show-current"])

@@ -86,15 +86,16 @@ async def message_agent(agent_name: str, message: str) -> str:
 
 
 @mcp.tool()
-def git_clone_repo(repo_url: str, branch: str = "") -> str:
+async def git_clone_repo(repo_url: str, branch: str = "") -> str:
     """Clone a GitHub repository into the VM workspace and make it the active repo."""
-    return ws_mgr.clone_repo(repo_url, branch)
+    return await asyncio.to_thread(ws_mgr.clone_repo, repo_url, branch)
 
 
 @mcp.tool()
-def git_push_changes(commit_message: str, branch: str = "ai-goober-swarm") -> str:
-    """Commit and push workspace changes to GitHub."""
-    return ws_mgr.git_commit_and_push(commit_message, branch)
+async def git_push_changes(commit_message: str, branch: str = "ai-goober-swarm") -> str:
+    """Commit and push workspace changes to GitHub. For Goober Swarm itself (main-only), the commit is tested in a
+    fresh clone first and pushed to main only if it passes; `branch` is ignored there."""
+    return await asyncio.to_thread(ws_mgr.git_commit_and_push, commit_message, branch)
 
 
 def build_mcp_app():
