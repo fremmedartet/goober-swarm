@@ -198,6 +198,12 @@ async def index():
     return (STATIC_DIR / "index.html").read_text(encoding="utf-8")
 
 
+@app.get("/m", response_class=HTMLResponse)
+async def mobile():
+    """The simple mobile view: one conversation between you and the swarm, and a list of tasks."""
+    return (STATIC_DIR / "mobile.html").read_text(encoding="utf-8")
+
+
 @app.get("/llms.txt", response_class=PlainTextResponse)
 async def llms_txt():
     """Plain-text pointers for AI clients: MCP and HTTP endpoints."""
