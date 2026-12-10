@@ -369,7 +369,7 @@ class SchedulerMath(unittest.TestCase):
 class CuratedExpansion(unittest.TestCase):
     def test_new_frontier_free_models_are_curated_and_routable(self):
         reg = REG.Registry(Path(tempfile.mkdtemp()) / "registry.json")
-        for mid in ("openrouter/particle-ai/particle-1:free", "openrouter/google/gemma-4-26b-a4b-it:free",
+        for mid in ("openrouter/meta/muse-ember-1.1:free", "openrouter/google/gemma-4-26b-a4b-it:free",
                     "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
                     "openrouter/recursive/flint-v1.1:free", "openrouter/nvidia/nemotron-3.5-super-vl:free",
                     "openrouter/nvidia/nemotron-3.5-lightning:free", "openrouter/openrouter/free"):
@@ -377,7 +377,11 @@ class CuratedExpansion(unittest.TestCase):
             self.assertIsNotNone(m, mid)
             self.assertTrue(m.verified, mid)
             self.assertEqual(m.classification, REG.FREE_LIMITED, mid)
-        self.assertIsNotNone(reg.provider_of_model("openrouter/particle-ai/particle-1:free"))
+        self.assertIsNotNone(reg.provider_of_model("openrouter/meta/muse-ember-1.1:free"))
+        gone = reg.models["openrouter/particle-ai/particle-1:free"]       # #39: priced now, never routed as free
+        self.assertEqual(gone.classification, REG.PAID)
+        self.assertNotIn(gone.classification, reg.routable_classifications())
+        self.assertFalse(reg.models["opencode/flint-40b-free"].verified)
 
     def test_issue_link_candidates_stay_unverified(self):
         """2.3: community-list leads ship as UNKNOWN candidates, never as routable free models."""
@@ -395,7 +399,7 @@ class RosterIntegrity(unittest.TestCase):
     def test_new_goobers_are_wired_correctly(self):
         names = {c.name: c for c in A.ROSTER}
         for name, model, role in (
-                ("PRISM", "openrouter/particle-ai/particle-1:free", "atlas"),
+                ("PRISM", "openrouter/meta/muse-ember-1.1:free", "atlas"),
                 ("GLITCH", "openrouter/google/gemma-4-26b-a4b-it:free", "pixel"),
                 ("OMNI", "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", "scout"),
                 ("CHISEL", "openrouter/recursive/flint-v1.1:free", "patch"),
@@ -407,6 +411,30 @@ class RosterIntegrity(unittest.TestCase):
             self.assertEqual(c.requires_env, "OPENROUTER_API_KEY", name)
             self.assertTrue(c.tier.startswith("free"), name)
             self.assertTrue(c.avatar.startswith("Original mascot:"), name)
+
+    def test_december_10_refresh(self):
+        """#39: PRISM and SQUONK keep their identity on live free models; SLURP, ZORP and BLIP are hatched."""
+        names = {c.name: c for c in A.ROSTER}
+        reg = REG.Registry(Path(tempfile.mkdtemp()) / "registry.json")
+        self.assertEqual((names["SQUONK"].model, names["SQUONK"].role, names["SQUONK"].talents),
+                         ("opencode/flint-v1.1-free", "forge", "SWE-style multi-file fixes"))
+        self.assertEqual((names["PRISM"].role, names["PRISM"].talents),
+                         ("atlas", "1M-token multimodal reasoning & cross-file synthesis"))
+        for name, model, role, provider, logs in (
+                ("SLURP", "opencode/subq-savant-1.4-free", "atlas", "opencode-pool", False),
+                ("ZORP", "opencode/muse-ember-1.1-free", "forge", "opencode-pool", True),
+                ("BLIP", "openrouter/liquid/lfm-3-1.7b:free", "spark", "openrouter", True),
+                ("SQUONK", "opencode/flint-v1.1-free", "forge", "opencode-pool", True)):
+            c = names[name]
+            self.assertEqual((c.model, c.role, c.provider_id, c.logs_prompts), (model, role, provider, logs), name)
+            self.assertEqual("🔍" in c.provider, logs, name)
+            self.assertTrue(c.tier.startswith("free"), name)
+            if name != "SQUONK": self.assertTrue(c.avatar.startswith("Original mascot:"), name)
+            m = reg.models[model]
+            self.assertTrue(m.verified, model)
+            self.assertIn(m.classification, reg.routable_classifications(), model)
+            self.assertEqual(m.logs_prompts, logs, model)
+        self.assertEqual(len(names), len(A.ROSTER))                     # names stay unique
 
     def test_plonk_keeps_identity_on_a_live_free_model(self):
         """ERNIE 5.5 Flash left the catalogue's free list; PLONK keeps name/role/talents, model moves."""

@@ -169,6 +169,22 @@ in the catalogue's free list**. PLONK kept its identity (name, role, talents) an
 `nemotron-3.5-lightning:free` — the architecture working as intended (issue 4: a model change never
 rebrands the Goober).
 
+**2026-12-10 check (#39).** A second read of the two public free lists (OpenRouter's catalogue and OpenCode Zen's
+model list, keyless, no prompts sent) found two rotations and four new free models:
+
+- **PRISM:** `particle-ai/particle-1` is priced now (the registry keeps it as `PAID`). PRISM moved to
+  `openrouter/meta/muse-ember-1.1:free`, which also has a 1M-token context, tools and vision.
+- **SQUONK:** `opencode/flint-40b-free` left the pool, so SQUONK moved to `opencode/flint-v1.1-free` 🔍.
+- **SLURP** (atlas, new) is on `opencode/subq-savant-1.4-free`: up to 4M tokens in one request, for whole-repo
+  reading. It is in beta.
+- **ZORP** (forge, new) is on `opencode/muse-ember-1.1-free` 🔍: Meta's agent-work model in the keyless pool.
+- **BLIP** (spark, new) is on `openrouter/liquid/lfm-3-1.7b:free` 🔍: small and fast, for triage and structured
+  answers. Its catalogue entry says prompts may be retained.
+
+🔍 marks models that are free for a limited time or say they retain prompts. Those Goobers get scrubbed prompts and
+are kept off help tasks, like the earlier stealth models. None of the new Goobers has run a live turn yet: the first
+real task is the check.
+
 Candidate providers/models from the issue's links (all `verified=False`, `UNKNOWN` on purpose —
 leads, not promises; each registry note records its source and what to verify):
 

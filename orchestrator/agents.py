@@ -163,7 +163,8 @@ ROSTER = [
     oc("DOOFUS", "OpenCode · HY4 Flash", "Repo exploration & file mapping", "opencode/hy4-flash-free", role="scout"),
     oc("WOBBLE", "OpenCode · Nemotron 3.5 Super VL", "Docs, specs & screenshots", "opencode/nemotron-3.5-super-vl-free", role="scribe"),
     oc("PICKLE", "OpenCode · Big Pickle" + LOGS, "Refactoring & bug investigation", "opencode/big-pickle", logs_prompts=True, role="patch"),
-    oc("SQUONK", "OpenCode · Flint 40B" + LOGS, "SWE-style multi-file fixes", "opencode/flint-40b-free", logs_prompts=True, role="forge"),
+    oc("SQUONK", "OpenCode · Flint 1.1" + LOGS, "SWE-style multi-file fixes", "opencode/flint-v1.1-free", logs_prompts=True,
+       role="forge"),  # identity kept: Flint 40B left the free pool (2026-12-10 check, #39)
     oc("BLOOP", "OpenCode · Iceman" + LOGS, "Second opinions & reviews", "opencode/iceman-free", logs_prompts=True, role="oracle"),
     oc("FIZZ", "OpenCode · Seaglass Alpha" + LOGS, "Experimental ideas", "opencode/seaglass-alpha-free", logs_prompts=True, role="spark"),
     # --- OpenRouter free models (need OPENROUTER_API_KEY) ---
@@ -174,8 +175,8 @@ ROSTER = [
        "openrouter/nvidia/nemotron-3.5-lightning:free", role="scribe"),  # identity kept: ERNIE 5.5 left the free list (2026-12-08 scan)
     # --- hatched from the December 2026 free-frontier scan (issue #7 links + official catalogue check):
     # all OpenRouter :free ids, verified zero-priced in the public catalogue on 2026-12-08.
-    oc("PRISM", "OpenCode · OpenRouter Particle-1", "1M-token multimodal reasoning & cross-file synthesis",
-       "openrouter/particle-ai/particle-1:free", role="atlas",
+    oc("PRISM", "OpenCode · OpenRouter Muse Ember 1.1", "1M-token multimodal reasoning & cross-file synthesis",
+       "openrouter/meta/muse-ember-1.1:free", role="atlas",   # identity kept: Particle-1 is no longer free (#39)
        avatar="Original mascot: iridescent glass chameleon on a stack of prisms"),
     oc("GLITCH", "OpenCode · OpenRouter Gemma 4 26B", "UI, CSS and visual polish from screenshots",
        "openrouter/google/gemma-4-26b-a4b-it:free", role="pixel",
@@ -189,6 +190,16 @@ ROSTER = [
     oc("JAM", "OpenCode · OpenRouter Free Router", "Auto-routes to whatever is free right now (never paid)",
        "openrouter/openrouter/free", role="relay",
        avatar="Original mascot: checkered jellyfish juggling routing arrows"),
+    # --- hatched from the 2026-12-10 check of the public free lists (#39) ---
+    oc("SLURP", "OpenCode · SubQ Savant 1.4", "Whole-repo reading: up to 4M tokens in one go",
+       "opencode/subq-savant-1.4-free", role="atlas",
+       avatar="Original mascot: bottomless teal axolotl sipping a whole repo through a bendy straw"),
+    oc("ZORP", "OpenCode · Muse Ember 1.1" + LOGS, "Coding subtasks & agent work; reads PDFs and video",
+       "opencode/muse-ember-1.1-free", logs_prompts=True, role="forge",
+       avatar="Original mascot: ember-orange moth carrying a tiny anvil"),
+    oc("BLIP", "OpenCode · OpenRouter LFM3 1.7B" + LOGS, "Quick triage, labels & structured answers",
+       "openrouter/liquid/lfm-3-1.7b:free", logs_prompts=True, role="spark",
+       avatar="Original mascot: pocket-sized sonar bat with a clipboard"),
     # Goobers work only through the swarm's @ tags: deny every built-in tool kind Copilot documents
     # (`copilot help permissions`: shell, write, read, memory, url), or a headless run tries one and the
     # approval prompt is denied in -p mode. A bare rule denies all of that kind. Verified:
