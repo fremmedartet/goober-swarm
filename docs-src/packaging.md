@@ -120,3 +120,11 @@ someone actually needs it; until then it stays a paragraph, not a project.
 Route 1 is doc-and-one-widget work and unblocks the most people; routes 2-4 are each gated on one named spike.
 Nothing here touches the orchestrator's code path, which is why this page is prose in `docs-src/` and not a
 promise in a release note.
+
+## Checking for updates {#update-check}
+
+The Scout pane's *Updates* panel (#31) compares the running version with the latest GitHub release of this repo.
+It is off by default, and switching it on is stored in `~/.config/goober/update_check.json`. It only compares
+versions: nothing is downloaded or installed. The running version comes from `GOOBER_VERSION`, a `VERSION` file,
+or `git describe --tags`, in that order. If GitHub can't be reached, the panel says *couldn't check*. API:
+`GET /api/update`, `POST /api/update/config`, `POST /api/update/check`.

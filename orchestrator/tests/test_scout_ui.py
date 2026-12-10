@@ -35,5 +35,29 @@ class ScoutUIContract(unittest.TestCase):
         self.assertIn("async function decideScout", self.html)
 
 
+    def fn(self, name):
+        start = self.html.index("function " + name + "(")
+        return self.html[start:self.html.index("\n}\n", start)]
+
+    def test_bridge_history_is_escaped_and_handles_empty(self):
+        """#32: events are built with textContent; links only for whole issue numbers; empty history is fine."""
+        self.assertIn('id="bridgeHistory"', self.html)
+        body = self.fn("renderBridgeHistory")
+        self.assertNotIn("innerHTML", body)
+        self.assertNotIn("insertAdjacentHTML", body)
+        self.assertIn("No bridge events yet.", body)
+        self.assertIn("Number.isInteger(ev.issue)", body)
+        self.assertIn("slice(-20)", body)
+        self.assertIn("renderBridgeHistory(d.history || [], d.repo || '')", self.fn("refreshBridge"))
+
+    def test_update_check_panel(self):
+        """#31: opt-in switch, manual check, and text-only rendering of the result."""
+        for needle in ('id="updateEnabled"', "/api/update/config", "/api/update/check", "/api/update'"):
+            self.assertIn(needle, self.html)
+        for name in ("showUpdate", "refreshUpdate"):
+            self.assertNotIn("innerHTML", self.fn(name))
+        self.assertIn("startsWith('https://github.com/')", self.fn("showUpdate"))
+
+
 if __name__ == "__main__":
     unittest.main()

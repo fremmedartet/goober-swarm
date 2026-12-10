@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel
-import benchmark, benchmark_fixtures, browser, evidence_store, git_fs, issue_bridge, sandbox_fixture_check, sandbox_image, sandbox_self_test, scout, selfdev, tailscale
+import benchmark, benchmark_fixtures, browser, evidence_store, git_fs, issue_bridge, sandbox_fixture_check, sandbox_image, sandbox_self_test, scout, selfdev, tailscale, update_check
 from auth_http import create_auth_router, session_claims, csrf_request_is_valid
 from mcp_auth import MCPBearerAuth
 from websocket_security import websocket_origin_is_same_origin
@@ -28,6 +28,7 @@ ws_mgr = WorkspaceManager(WS_ROOT)
 agent_mgr = AgentManager(WS_ROOT, db)
 swarm = SwarmOrchestrator(agent_mgr, ws_mgr, db)
 scout_mgr = scout.GooberScout(agent_mgr.registry)   # optional scheduled discovery (issue 7.2, disabled by default)
+updates = update_check.UpdateChecker()            # opt-in 'check for update' (#31), off by default
 bridge = issue_bridge.IssueBridge(swarm, revert=selfdev.revert_on_main)   # issue -> task bridge (#14), off by default
 swarm.on_finish.append(bridge.on_finish)
 bridge.checks = lambda: issue_bridge.swarm_checks(swarm) + selfdev.clone_checks(ws_mgr.root)   # preflight (#38)
@@ -373,6 +374,27 @@ async def api_bridge_config(req: BridgeConfigReq):
 async def api_bridge_preflight():
     """Run the preflight checks now (gh, push access, run mode, a free Goober, the workspace clone)."""
     return {"checks": await asyncio.to_thread(bridge.preflight), "status": bridge.status()}
+
+
+class UpdateConfigReq(BaseModel):
+    enabled: bool
+
+
+@app.get("/api/update")
+async def api_update_status():
+    """Update check: on/off and the last result. Off by default; comparison only, nothing is downloaded."""
+    return updates.status()
+
+
+@app.post("/api/update/config")
+async def api_update_config(req: UpdateConfigReq):
+    return updates.set_enabled(req.enabled)
+
+
+@app.post("/api/update/check")
+async def api_update_check():
+    """Compare the running version with the latest GitHub release. A failure is reported, never raised."""
+    return await asyncio.to_thread(updates.check)
 
 
 @app.post("/api/selfdev/bridge/tick")

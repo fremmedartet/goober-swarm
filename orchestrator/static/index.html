@@ -515,6 +515,7 @@
     <section class="scoutpanel"><h3>Self-development: issue bridge</h3>
       <div class="meta" id="bridgeState" style="margin-bottom:8px">Loading…</div>
       <div class="meta" id="bridgeChecks" style="margin-bottom:8px"></div>
+      <div class="meta" id="bridgeHistory" style="margin-bottom:8px"></div>
       <div class="scoutsettings">
         <label class="scoutcheck"><input type="checkbox" id="bridgeEnabled"> Take <code>goober:ready</code> issues (off = kill switch)</label>
         <label>Tasks per day<input id="bridgeCap" type="number" min="0" max="20"></label>
@@ -523,6 +524,10 @@
         <label class="scoutcheck"><input type="checkbox" id="bridgeReview"> Goober review of every landed change</label>
       </div>
       <div class="scoutactions"><button onclick="saveBridge()">Save bridge settings</button><button onclick="bridgePreflight()">Run checks</button><span class="meta">Free Goobers only. Every push is tested in a fresh clone first; see AGENTS.md and issue #14.</span></div>
+    </section>
+    <section class="scoutpanel"><h3>Updates</h3>
+      <div class="meta" id="updateState" style="margin-bottom:8px">Loading…</div>
+      <div class="scoutactions"><label class="scoutcheck"><input type="checkbox" id="updateEnabled" onchange="saveUpdate()"> Check GitHub for new releases</label><button onclick="checkUpdate()">Check now</button><span class="meta">Off by default. Compares versions only: nothing is downloaded or installed.</span></div>
     </section>
     <section class="scoutpanel"><h3>Discovery settings</h3>
       <div class="scoutsettings">
@@ -1233,6 +1238,7 @@ async function refreshScout() {
     await loadScoutCandidates();
   } catch (e) { scoutNotice(e.message || 'Scout request failed', 'err'); }
   await refreshBridge();
+  await refreshUpdate();
 }
 async function refreshBridge() {
   try {
@@ -1257,7 +1263,57 @@ async function refreshBridge() {
         box.append(row);
       }
     }
+    renderBridgeHistory(d.history || [], d.repo || '');
   } catch (e) { $('bridgeState').textContent = e.message || 'Bridge request failed'; }
+}
+// #32: the bridge's last 20 events. Built with textContent only; links only for whole issue numbers.
+function renderBridgeHistory(history, repo) {
+  const box = $('bridgeHistory'); box.replaceChildren();
+  const events = Array.isArray(history) ? history.slice(-20).reverse() : [];
+  if (!events.length) { box.textContent = 'No bridge events yet.'; return; }
+  box.append('Recent events:');
+  const okRepo = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo);
+  for (const ev of events) {
+    const row = document.createElement('div');
+    const when = typeof ev.time === 'number' ? new Date(ev.time * 1000).toLocaleString() + ' · ' : '';
+    row.append(when + String(ev.event || '?'));
+    if (Number.isInteger(ev.issue) && ev.issue > 0) {
+      row.append(' ');
+      if (okRepo) {
+        const a = document.createElement('a');
+        a.href = 'https://github.com/' + repo + '/issues/' + ev.issue; a.target = '_blank'; a.rel = 'noopener noreferrer';
+        a.textContent = '#' + ev.issue; row.append(a);
+      } else row.append('#' + ev.issue);
+    }
+    const extra = [ev.outcome, ev.verdict, ev.sha, ev.task, ev.why].filter(x => typeof x === 'string' && x);
+    if (extra.length) row.append(' · ' + extra.join(' · '));
+    box.append(row);
+  }
+}
+async function refreshUpdate() {
+  try {
+    const r = await fetch('/api/update'); const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'Could not load update status');
+    $('updateEnabled').checked = !!d.enabled; showUpdate(d.last, d.enabled);
+  } catch (e) { $('updateState').textContent = e.message || 'Update status failed'; }
+}
+function showUpdate(last, enabled) {
+  const box = $('updateState'); box.replaceChildren();
+  if (!enabled) { box.textContent = 'Off.'; return; }
+  if (!last || !last.status) { box.textContent = 'On; not checked yet.'; return; }
+  box.append(last.status + (last.detail ? ': ' + last.detail : ''));
+  if (last.status === 'update available' && typeof last.url === 'string' && last.url.startsWith('https://github.com/')) {
+    const a = document.createElement('a'); a.href = last.url; a.target = '_blank'; a.rel = 'noopener noreferrer';
+    a.textContent = ' Release notes'; box.append(a);
+  }
+}
+async function saveUpdate() {
+  await api('/api/update/config', {enabled:$('updateEnabled').checked}, $('updateEnabled').checked ? 'Update checks on' : 'Update checks off');
+  await refreshUpdate();
+}
+async function checkUpdate() {
+  const d = await api('/api/update/check', {}, null);
+  if (d) { toast(d.status === 'couldn\'t check' ? "Couldn't check for updates" : d.status, d.status === "couldn't check"); showUpdate(d, d.status !== 'off'); }
 }
 async function bridgePreflight() {
   const d = await api('/api/selfdev/bridge/preflight', {}, null);

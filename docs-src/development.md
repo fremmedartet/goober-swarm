@@ -94,6 +94,7 @@ lands, the safety is in four places:
    one, is this repo, on `main`, clean and guarded. Bridge events (picked up, finished, red CI) also go to
    Telegram when it is set up.
 
+The bridge panel in the Scout pane also lists the last 20 bridge events, with links to their issues.
 Limits and the kill switch live in `~/.config/goober/issue_bridge.json`, the bridge panel in the Scout pane, and the
 API (`GET /api/selfdev/bridge`, `POST /api/selfdev/bridge/config`, `POST /api/selfdev/bridge/preflight`,
 `POST /api/selfdev/bridge/tick`):
