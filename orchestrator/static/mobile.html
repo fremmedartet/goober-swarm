@@ -162,8 +162,9 @@
 <div id="lightbox" onclick="this.style.display='none'"><img id="lbimg" alt=""></div>
 <div id="auth"><form id="authf" autocomplete="on">
   <h2 style="margin:0">Goober Swarm</h2>
-  <div style="color:#a3a29c;font-size:14px">Enter the service token (<code>python3 auth_cli.py show-token</code>).</div>
-  <input id="token" type="password" autocomplete="current-password" required maxlength="128" placeholder="Service token">
+  <div id="authtext" style="color:#a3a29c;font-size:14px">Enter your swarm password.</div>
+  <input type="text" name="username" value="goober-swarm" autocomplete="username" hidden>
+  <input id="token" type="password" autocomplete="current-password" required maxlength="256" placeholder="Password">
   <div id="autherr" style="color:#e07a77;font-size:14px;min-height:18px"></div>
   <button class="pill go" type="submit">Sign in</button>
 </form></div>
@@ -185,14 +186,19 @@ window.fetch = (url, o = {}) => {
 async function initAuth() {
   try {
     const r = await nativeFetch('/api/auth/session', {credentials:'same-origin', cache:'no-store'});
-    if (r.ok) { csrf = (await r.json()).csrf_token || ''; $('auth').style.display = 'none'; return true; }
+    const d = await r.json().catch(() => ({}));
+    if (r.ok) { csrf = d.csrf_token || ''; $('auth').style.display = 'none'; return true; }
+    // #62: the password is chosen on the computer the swarm runs on; this page only signs in with it.
+    $('authtext').textContent = d.password_set === false
+      ? 'This swarm has no password yet. Open it on the computer it runs on (http://127.0.0.1:5700) to choose one, then come back.'
+      : 'Enter your swarm password.';
   } catch (e) {}
   $('auth').style.display = 'grid'; return false;
 }
 $('authf').addEventListener('submit', async e => {
   e.preventDefault(); $('autherr').textContent = '';
   const r = await nativeFetch('/api/auth/login', {method:'POST', credentials:'same-origin',
-    headers:{'Content-Type':'application/json'}, body:JSON.stringify({token:$('token').value})});
+    headers:{'Content-Type':'application/json'}, body:JSON.stringify({password:$('token').value})});
   const d = await r.json().catch(() => ({}));
   if (!r.ok) { $('autherr').textContent = d.detail || 'Login failed'; return; }
   csrf = d.csrf_token || ''; $('token').value = ''; $('auth').style.display = 'none'; tick();

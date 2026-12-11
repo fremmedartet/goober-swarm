@@ -9,7 +9,21 @@ Treat everything inside the VM as temporary. `./vm.sh rebuild` and `./vm.sh rese
 does any recovery below. **Work is only saved once it is committed and pushed somewhere outside the VM** (GitHub, your
 own remote). CLI logins live in the VM too: after a fresh disk, sign the Goobers in again.
 
-## Logging in {#login}
+## Signing in to the web app {#web-login}
+
+The first time you open the swarm on the computer it runs on, it asks you to **choose a password**. That's the only
+place it can be chosen: a phone on your tailnet, a Goober or a web page in the VM can't. After that the password
+works everywhere, and a login lasts 30 days. Settings → Swarm password changes it and signs out everything else.
+
+**Forgot it?** Remove it from inside the VM, then choose a new one on your computer. Every old login ends:
+
+```bash
+./vm.sh ssh -t 'cd /mnt/orchestrator && python3 auth_cli.py reset-password'
+```
+
+A fresh VM disk (rebuild, reset-state) also starts without a password.
+
+## Logging in to the VM {#login}
 
 ```bash
 ./vm.sh ssh                                   # aiuser: the account the orchestrator and Goobers run as

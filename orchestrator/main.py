@@ -46,7 +46,7 @@ app.include_router(create_auth_router())
 async def protect_browser_api(request: Request, call_next):
     """Default-deny browser API access; auth bootstrap routes are the only public API paths."""
     if (request.url.path.startswith("/api/") or request.url.path.startswith("/view/") or request.url.path.startswith("/shots/")) and request.url.path not in {
-        "/api/auth/login", "/api/auth/session", "/api/auth/logout",
+        "/api/auth/login", "/api/auth/session", "/api/auth/logout", "/api/auth/setup",
     }:
         claims = session_claims(request)
         if claims is None:

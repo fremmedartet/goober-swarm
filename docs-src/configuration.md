@@ -84,24 +84,38 @@ up). **Disconnect** in the settings forgets the token and the chat. To move the 
 connect again. The token stays in the VM and is never shown to a Goober or sent to a friend's swarm. Messages
 travel through Telegram's servers, like any Telegram chat, and the swarm needs internet access to reach them.
 
-## Service access credential (setup only) {#service-credential}
+## Signing in {#service-credential}
 
-The browser login/session endpoints are available at `/api/auth/login`, `/api/auth/session`, and `/api/auth/logout`.
-Login exchanges the bearer token for a one-hour, signed, HttpOnly, SameSite=Strict cookie and returns a session-bound
-CSRF token. Login/logout require a matching same-origin `Origin`; `/api/auth/session` restores the CSRF token after
-reload. The shared service credential is stored as a 256-bit secret in
-`~/.config/goober/auth.json` (directory mode 0700, file mode 0600). To initialize it and explicitly display the
-bearer token once in a local terminal, run from the VM:
+**First visit:** open the swarm on the computer it runs on (`http://127.0.0.1:5700`, or the AppImage) and choose a
+password of 10 or more characters. From then on, sign in with that password anywhere, including your phone over
+Tailscale. A login lasts 30 days in that browser. **⚙ Settings → Swarm password** changes it, which signs out every
+other browser and phone, or signs this one out. More in [the VM: web login](vm-access.html#web-login).
+
+The password can only be *chosen* from the computer the swarm runs on: the VM accepts setup only from QEMU's host
+address (`10.0.2.2`), never through a proxy, from the tailnet, from a Goober or from the VM's own Chrome
+(`GOOBER_SETUP_HOSTS` changes the list). It is stored as an scrypt hash (N=2^17, r=8, p=1) in
+`~/.config/goober/password.json` in the VM, mode 0600. Ten wrong attempts from one address in 15 minutes (fifty in total)
+pause logins for that window.
+
+The routes are `/api/auth/setup`, `/api/auth/login` (`{"password"}` or `{"token"}`), `/api/auth/password`,
+`/api/auth/session` and `/api/auth/logout`. Login sets a signed, HttpOnly, SameSite=Strict cookie and returns a
+session-bound CSRF token; setup and login require a matching same-origin `Origin`.
+
+**Service token (scripts and MCP).** The 256-bit service secret in `~/.config/goober/auth.json` (directory mode 0700,
+file mode 0600) signs sessions and is also a bearer token for the MCP transports and scripts. It lives in the VM, so
+show it from there:
 
 ```sh
-cd /mnt/orchestrator
-python3 auth_cli.py show-token
+./vm.sh ssh -t 'cd /mnt/orchestrator && python3 auth_cli.py show-token'
 ```
+
+Run on the host instead, `auth_cli.py` reads the host's own `~/.config/goober`, which the VM never uses: that token
+is "not valid". Every fresh VM disk (rebuild, reset-state) makes a new secret and starts without a password.
 
 The command refuses non-interactive output so the token is not accidentally written into service logs or a pipe.
 Keep it private; anyone holding it can authenticate to the browser API and MCP transports. `GOOBER_AUTH_FILE`
-can override the credential file path. Service startup does not print the token. The browser UI now requires this session for every `/api/*` endpoint (except the three login/session/logout
-bootstrap routes), workspace file and screenshot reads (`/view/*`, `/shots/*`), and the interactive terminal
+can override the credential file path. Service startup does not print the token. The browser UI requires this session for every `/api/*` endpoint (except the login, setup, session and logout
+routes), workspace file and screenshot reads (`/view/*`, `/shots/*`), and the interactive terminal
 WebSocket (`/ws/terminal/*`). API writes require both a matching same-origin `Origin` and the session-bound
 `X-CSRF-Token`; the UI restores the CSRF token after reload and attaches it to write requests. The terminal also
 requires the session cookie and a same-origin WebSocket handshake.

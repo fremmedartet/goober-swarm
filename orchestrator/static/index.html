@@ -574,7 +574,15 @@
   <div class="tsbox"><div><b>✈ Telegram: your swarm in your pocket</b> <a class="q" data-doc="configuration.html#telegram"></a></div>
     <div class="meta">Start tasks, get told when they're done, answer your Goobers' questions and approve commands and
       Gooberverse requests from your phone. Only your own chat can use the bot.</div>
-    <div id="tgbody" class="meta">…</div></div></div></div>
+    <div id="tgbody" class="meta">…</div></div>
+  <div class="tsbox"><div><b>🔒 Swarm password</b> <a class="q" data-doc="vm-access.html#web-login"></a></div>
+    <div class="meta">Changing it signs out every other browser and phone.</div>
+    <form id="pwform" class="row" style="flex-wrap:wrap" autocomplete="on" onsubmit="event.preventDefault(); changePassword()">
+      <input type="text" name="username" value="goober-swarm" autocomplete="username" hidden>
+      <input id="pwcur" type="password" autocomplete="current-password" placeholder="Current password" maxlength="256">
+      <input id="pwnew" type="password" autocomplete="new-password" placeholder="New password (10+ characters)" maxlength="256">
+      <button class="mini" type="submit">Change</button>
+      <button class="mini sec" type="button" onclick="serviceLogout()">Sign out</button></form></div></div></div>
 <div id="askdlg"><div class="box" role="dialog" aria-modal="true" aria-labelledby="asktitle">
   <b id="asktitle"></b><div id="asktext"></div>
   <input id="askin" autocomplete="off" spellcheck="false">
@@ -587,12 +595,15 @@
 <div id="toast"></div>
 <div id="serviceAuth" style="display:none;position:fixed;inset:0;z-index:10000;background:#0d1117ee;place-items:center;padding:20px">
   <form id="serviceAuthForm" class="box" style="width:min(420px,100%);padding:22px" autocomplete="on">
-    <h2 style="margin:0 0 8px">Goober Swarm login</h2>
-    <p class="meta">Enter the service credential created with <code>python3 auth_cli.py show-token</code>.</p>
-    <input id="serviceToken" type="password" autocomplete="current-password" required maxlength="128" placeholder="Service token" style="width:100%;margin:8px 0">
+    <h2 id="serviceAuthTitle" style="margin:0 0 8px">Goober Swarm login</h2>
+    <p id="serviceAuthText" class="meta">Enter your swarm password.</p>
+    <input type="text" name="username" value="goober-swarm" autocomplete="username" hidden>
+    <input id="servicePassword" type="password" autocomplete="current-password" required maxlength="256" placeholder="Password" style="width:100%;margin:8px 0">
+    <input id="servicePassword2" type="password" autocomplete="new-password" maxlength="256" placeholder="Repeat the password" style="width:100%;margin:0 0 8px;display:none">
     <div id="serviceAuthError" class="meta" style="color:#f85149;min-height:18px"></div>
-    <div class="row" style="justify-content:flex-end;margin-top:8px">
-      <button type="submit">Sign in</button>
+    <div class="row" style="justify-content:space-between;align-items:center;margin-top:8px">
+      <a href="#" id="serviceTokenToggle" class="meta" style="color:#8b949e">Use a service token instead</a>
+      <button type="submit" id="serviceAuthBtn">Sign in</button>
     </div>
   </form>
 </div>
@@ -626,29 +637,83 @@ window.fetch = (url, options = {}) => {
   return nativeFetch(url, options);
 };
 
-async function serviceLogin(token) {
-  const r = await nativeFetch('/api/auth/login', {method:'POST', credentials:'same-origin',
-    headers:{'Content-Type':'application/json'}, body:JSON.stringify({token})});
+// Login (#62): choose a password on the first visit from this computer, then sign in with it. Sessions last 30 days.
+let serviceAuthMode = 'login';  // 'setup' | 'login' | 'token' | 'wait'
+function setServiceAuthMode(mode) {
+  serviceAuthMode = mode;
+  const pw = $('servicePassword'), pw2 = $('servicePassword2');
+  const text = {
+    setup: 'Welcome! Choose a password for your swarm (10 or more characters). You\'ll use it on your other devices too.',
+    login: 'Enter your swarm password.',
+    token: 'Enter a service token: run ./vm.sh ssh -t \'cd /mnt/orchestrator && python3 auth_cli.py show-token\' on the computer the swarm runs on.',
+    wait: 'This swarm has no password yet. Open it on the computer it runs on (http://127.0.0.1:5700) to choose one.',
+  }[mode];
+  $('serviceAuthTitle').textContent = mode === 'setup' ? 'Set up Goober Swarm' : 'Goober Swarm login';
+  $('serviceAuthText').textContent = text;
+  pw.placeholder = mode === 'token' ? 'Service token' : mode === 'setup' ? 'New password' : 'Password';
+  pw.autocomplete = mode === 'setup' ? 'new-password' : mode === 'token' ? 'off' : 'current-password';
+  pw.maxLength = mode === 'token' ? 128 : 256;
+  pw.style.display = mode === 'wait' ? 'none' : '';
+  pw.required = mode !== 'wait';
+  pw2.style.display = mode === 'setup' ? '' : 'none';
+  pw2.required = mode === 'setup';
+  $('serviceAuthBtn').textContent = mode === 'setup' ? 'Set password' : mode === 'wait' ? 'Check again' : 'Sign in';
+  $('serviceTokenToggle').textContent = mode === 'token' ? 'Use the password instead' : 'Use a service token instead';
+  $('serviceTokenToggle').style.display = mode === 'setup' ? 'none' : '';
+  $('serviceAuthError').textContent = '';
+}
+$('serviceTokenToggle').addEventListener('click', e => {
+  e.preventDefault(); setServiceAuthMode(serviceAuthMode === 'token' ? 'login' : 'token');
+});
+async function serviceAuthPost(path, body) {
+  const r = await nativeFetch(path, {method:'POST', credentials:'same-origin',
+    headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
   const d = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(d.detail || 'Login failed');
   serviceCsrf = d.csrf_token || '';
-  $('serviceToken').value = '';
+  $('servicePassword').value = ''; $('servicePassword2').value = '';
   $('serviceAuth').style.display = 'none';
 }
 async function initializeServiceAuth() {
+  let d = {};
   try {
     const r = await nativeFetch('/api/auth/session', {credentials:'same-origin', cache:'no-store'});
-    if (r.ok) { const d = await r.json(); serviceCsrf = d.csrf_token || ''; $('serviceAuth').style.display = 'none'; return true; }
+    d = await r.json().catch(() => ({}));
+    if (r.ok) { serviceCsrf = d.csrf_token || ''; $('serviceAuth').style.display = 'none'; return true; }
   } catch (e) {}
+  setServiceAuthMode(d.setup_allowed ? 'setup' : d.password_set === false ? 'wait' : 'login');
   $('serviceAuth').style.display = 'grid';
   return false;
 }
 $('serviceAuthForm').addEventListener('submit', async e => {
   e.preventDefault();
   $('serviceAuthError').textContent = '';
-  try { await serviceLogin($('serviceToken').value); tick(); }
-  catch (err) { $('serviceAuthError').textContent = err.message; }
+  const value = $('servicePassword').value;
+  try {
+    if (serviceAuthMode === 'wait') { if (await initializeServiceAuth()) tick(); return; }
+    if (serviceAuthMode === 'setup') {
+      if (value !== $('servicePassword2').value) throw new Error('The two passwords are different.');
+      await serviceAuthPost('/api/auth/setup', {password: value});
+      toast('Password set. You stay signed in on this browser for 30 days.');
+    } else {
+      await serviceAuthPost('/api/auth/login', serviceAuthMode === 'token' ? {token: value} : {password: value});
+    }
+    tick();
+  } catch (err) { $('serviceAuthError').textContent = err.message; }
 });
+async function changePassword() {
+  const r = await fetch('/api/auth/password', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({current: $('pwcur').value, new: $('pwnew').value})});
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) { toast(d.detail || 'Could not change the password', true); return; }
+  serviceCsrf = d.csrf_token || serviceCsrf;
+  $('pwcur').value = ''; $('pwnew').value = '';
+  toast('Password changed. Other browsers and phones are signed out.');
+}
+async function serviceLogout() {
+  await nativeFetch('/api/auth/logout', {method:'POST', credentials:'same-origin'}).catch(() => {});
+  location.reload();
+}
 
 
 async function copyText(text, msg) {
