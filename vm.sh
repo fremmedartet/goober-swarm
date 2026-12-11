@@ -7,6 +7,10 @@ STATE_IMG="$ROOT_DIR/images/session-overlay.qcow2"
 ORCH_DIR="$ROOT_DIR/orchestrator"
 PID_FILE="/tmp/ai-orchestrator-vm.pid"
 QMP_SOCK="/tmp/ai-orchestrator-qmp.sock"
+# The VM's SSH key (#36): made once, kept outside the repository, baked into the image at build time.
+KEY_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/goober"
+SSH_KEY="$KEY_DIR/vm_ed25519"
+KNOWN_HOSTS="$KEY_DIR/vm_known_hosts"
 
 mkdir -p "$ROOT_DIR/images" "$ORCH_DIR"
 
@@ -47,12 +51,29 @@ cmd_deps() {
   echo "[+] Host dependencies installed. Next: ./vm.sh build && ./vm.sh up"
 }
 
+ensure_key() {
+  if [[ ! -f "$SSH_KEY" ]]; then
+    echo "[*] Creating the VM's SSH key at $SSH_KEY (no password logins in the VM)..."
+    (umask 077; mkdir -p "$KEY_DIR"; ssh-keygen -q -t ed25519 -N '' -C goober-vm -f "$SSH_KEY")
+  fi
+}
+
 cmd_build() {
-  check_deps qemu-system-x86_64 qemu-img packer xorriso python3
+  check_deps qemu-system-x86_64 qemu-img packer xorriso python3 ssh-keygen
+  ensure_key
+  export PKR_VAR_ssh_public_key; PKR_VAR_ssh_public_key="$(cat "$SSH_KEY.pub")"
+  export PKR_VAR_ssh_private_key_file="$SSH_KEY"
+  export PKR_VAR_dev_admin=false
+  if [[ "${GOOBER_DEV_ADMIN:-0}" == "1" ]]; then
+    PKR_VAR_dev_admin=true
+    echo "[*] GOOBER_DEV_ADMIN=1: adding goober-admin (sudo) for development. Goobers still get no sudo."
+  fi
   echo "[*] Initializing and building base image with live VNC/OCR progress..."
   cd "$ROOT_DIR/packer"
   packer init ai-vm.pkr.hcl
   python3 "$ROOT_DIR/scripts/build_progress.py"
+  # A new image has a new SSH host key.
+  [[ -f "$KNOWN_HOSTS" ]] && ssh-keygen -q -R "[127.0.0.1]:2222" -f "$KNOWN_HOSTS" >/dev/null 2>&1 || true
   echo "[+] Base image ready at $BASE_IMG"
 }
 
@@ -100,8 +121,8 @@ cmd_up() {
   echo "[+] VM running${GOOBER_HEADLESS:+ (headless)}!"
   echo "    Web UI / HTTP API : http://127.0.0.1:5700"
   echo "    MCP Server        : http://127.0.0.1:5762/mcp  (legacy SSE: /sse)"
-  echo "    SSH into VM       : ssh -p 2222 aiuser@127.0.0.1"
-  echo "    Chrome debugging  : use an SSH tunnel only when needed: ssh -p 2222 -L 9222:127.0.0.1:9222 aiuser@127.0.0.1"
+  echo "    SSH into VM       : ./vm.sh ssh   (key only; './vm.sh ssh admin' on GOOBER_DEV_ADMIN=1 builds)"
+  echo "    Chrome debugging  : use an SSH tunnel only when needed: ./vm.sh ssh -L 9222:127.0.0.1:9222"
 }
 
 # Send a QMP command over the monitor socket (no SSH / password needed).
@@ -138,13 +159,20 @@ cmd_down() {
 }
 
 cmd_rebuild() {
-  echo "[*] Rebuilding base image while preserving session state..."
+  # A new base image starts a fresh session disk: the old overlay's blocks belong to the old base and would corrupt
+  # the new one. Everything inside the VM is volatile: push work somewhere before rebuilding.
+  echo "[!] Rebuild wipes the VM's session disk: CLI logins, workspace clones and anything not pushed."
+  if [[ "${GOOBER_YES:-0}" != "1" ]]; then
+    if [[ -t 0 ]]; then
+      read -r -p "    Continue? [y/N] " answer
+      [[ "$answer" == [yY]* ]] || { echo "[*] Nothing changed."; exit 1; }
+    else
+      echo "    Not a terminal: set GOOBER_YES=1 to confirm."; exit 1
+    fi
+  fi
   cmd_down
   cmd_build
-  if [[ -f "$STATE_IMG" ]]; then
-    echo "[*] Rebasing persistent session disk onto updated base image..."
-    qemu-img rebase -u -b "$BASE_IMG" -F qcow2 "$STATE_IMG"
-  fi
+  rm -f "$STATE_IMG"
   cmd_up
 }
 
@@ -166,6 +194,14 @@ cmd_clean() {
   echo "[+] Cleanup complete."
 }
 
+cmd_ssh() {  # usage: vm.sh ssh [admin] [ssh args / command]
+  local user=aiuser
+  if [[ "${1:-}" == "admin" ]]; then user=goober-admin; shift; fi
+  [[ -f "$SSH_KEY" ]] || { echo "[!] No VM key at $SSH_KEY: build the VM first (./vm.sh build)."; exit 1; }
+  exec ssh -i "$SSH_KEY" -o IdentitiesOnly=yes -o UserKnownHostsFile="$KNOWN_HOSTS" \
+    -o StrictHostKeyChecking=accept-new -p 2222 "$user@127.0.0.1" "$@"
+}
+
 cmd_vnc() {
   ADDR=$(grep -o "127\.0\.0\.1:[0-9]*" "$ROOT_DIR/images/build.log" 2>/dev/null | tail -n 1 || true)
   if [[ -z "$ADDR" ]]; then echo "[!] No active Packer VNC session found in images/build.log"; exit 1; fi
@@ -182,18 +218,20 @@ case "${1:-}" in
   up)          cmd_up ;;
   down)        cmd_down ;;
   rebuild)     cmd_rebuild ;;
+  ssh)         shift; cmd_ssh "$@" ;;
   reset-state) cmd_reset_state ;;
   clean)       cmd_clean ;;
   *)
-    echo "Usage: $0 {deps|check|build|up|down|status|rebuild|reset-state|clean|vnc}"
+    echo "Usage: $0 {deps|check|build|up|down|status|rebuild|reset-state|clean|ssh|vnc}"
     echo "  deps         install host tools (qemu, packer, xorriso, ...) and KVM access"
     echo "  check        only check that the host tools and KVM access are there"
     echo "  build        build the base VM image (Ubuntu 24.04 + every agent CLI)"
     echo "  up / down    start / gracefully stop the VM (GOOBER_HEADLESS=1 up: no console window)"
     echo "  status       is the VM running?"
-    echo "  rebuild      rebuild the base image, keeping logins and workspace"
+    echo "  rebuild      rebuild the base image and start a fresh session disk (push your work first)"
     echo "  reset-state  wipe logins and workspace (fresh overlay disk)"
     echo "  clean        remove caches and compact the overlay disk"
+    echo "  ssh [admin]  log in with the VM key (GOOBER_DEV_ADMIN=1 build: 'admin' gives sudo)"
     exit 1
     ;;
 esac

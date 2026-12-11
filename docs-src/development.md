@@ -22,7 +22,9 @@ The host's `orchestrator/` folder is mounted into the VM; the service runs uvico
 Running tasks [carry on by themselves](concepts.html#restarts), but the turn that was running is redone, so
 save in batches while the swarm is busy.
 
-Logs: `ssh -p 2222 aiuser@127.0.0.1 journalctl -u ai-orchestrator -f`
+Logs: `./vm.sh ssh journalctl -u ai-orchestrator -f` (key-only; see [the VM](vm-access.html#login)).
+The egress proxy is the exception to hot reload: it runs from a root-owned copy in the image, so changing
+`egress.py` takes `./vm.sh rebuild`.
 
 ## Adding a Goober {#add-goober}
 

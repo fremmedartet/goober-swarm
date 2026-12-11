@@ -1,0 +1,34 @@
+#cloud-config
+# Production image identity (#36). Rendered by packer/ai-vm.pkr.hcl from vm.sh's generated key; nothing secret lives
+# here. aiuser's sudo rule exists only while Packer provisions: scripts/finalize-image.sh removes it before the image is
+# saved. No account has a password and SSH accepts keys only.
+hostname: ai-orchestrator
+users:
+  - name: aiuser
+    sudo: ["ALL=(ALL) NOPASSWD:ALL"]
+    shell: /bin/bash
+    lock_passwd: true
+    ssh_authorized_keys:
+      - ${ssh_public_key}
+%{ if dev_admin ~}
+  # GOOBER_DEV_ADMIN=1 ./vm.sh build: a separate admin for development. aiuser and the Goobers never get its sudo.
+  - name: goober-admin
+    sudo: ["ALL=(ALL) NOPASSWD:ALL"]
+    shell: /bin/bash
+    lock_passwd: true
+    ssh_authorized_keys:
+      - ${ssh_public_key}
+%{ endif ~}
+ssh_pwauth: false
+disable_root: true
+write_files:
+  - path: /etc/ssh/sshd_config.d/99-goober.conf
+    owner: root:root
+    permissions: "0644"
+    content: |
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PermitRootLogin no
+runcmd:
+  - [bash, -lc, "if getent passwd ubuntu >/dev/null; then userdel --remove ubuntu; fi"]
+  - systemctl restart ssh.socket || systemctl restart ssh

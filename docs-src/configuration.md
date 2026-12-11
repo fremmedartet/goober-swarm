@@ -53,8 +53,7 @@ The VM's own DNS isn't changed. The VM keeps working only while the computer it 
 > ⚠ The swarm has no password of its own: every device on your tailnet can use it. Keep the tailnet to your own
 > devices, and don't share the VM's machine with other people from the Tailscale admin console.
 
-VMs built before v2.6.0 don't have Tailscale. In the VM (`ssh -p 2222 aiuser@127.0.0.1`, password `aiuser`), install it from Tailscale's
-[apt repository](https://pkgs.tailscale.com/stable/#ubuntu-noble), then run `sudo tailscale set --operator=aiuser`.
+VMs built before v2.6.0 don't have Tailscale: [rebuild the VM](vm-access.html#migration) (`./vm.sh rebuild`).
 
 ## Telegram {#telegram}
 

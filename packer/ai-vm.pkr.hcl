@@ -7,6 +7,33 @@ packer {
   }
 }
 
+# vm.sh build supplies these (PKR_VAR_*) from the key it keeps in ~/.config/goober/vm_ed25519 (#36).
+variable "ssh_public_key" {
+  type        = string
+  description = "Ed25519 public key that may log in to the VM."
+
+  validation {
+    condition     = can(regex("^ssh-ed25519 [A-Za-z0-9+/]{68}( .*)?$", trimspace(var.ssh_public_key)))
+    error_message = "The ssh_public_key must be one Ed25519 public key (ssh-ed25519 and a 68-character blob)."
+  }
+}
+
+variable "ssh_private_key_file" {
+  type        = string
+  description = "Absolute path to the matching private key, outside the repository."
+
+  validation {
+    condition     = startswith(var.ssh_private_key_file, "/") && fileexists(var.ssh_private_key_file)
+    error_message = "The ssh_private_key_file must be an existing absolute path."
+  }
+}
+
+variable "dev_admin" {
+  type        = bool
+  default     = false
+  description = "Add goober-admin (key-only SSH, sudo) for development. aiuser never keeps sudo."
+}
+
 source "qemu" "ai_base" {
   iso_url          = "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img"
   iso_checksum     = "file:https://cloud-images.ubuntu.com/noble/current/SHA256SUMS"
@@ -20,18 +47,38 @@ source "qemu" "ai_base" {
   cpus             = 4
   headless         = true
 
-  cd_files         = ["cloud-init/user-data", "cloud-init/meta-data"]
-  cd_label         = "cidata"
-  boot_wait        = "0s"
+  cd_content = {
+    "user-data" = templatefile("${path.root}/cloud-init/user-data.tftpl", {
+      ssh_public_key = trimspace(var.ssh_public_key)
+      dev_admin      = var.dev_admin
+    })
+    "meta-data" = "instance-id: goober-ai-orchestrator\n"
+  }
+  cd_label  = "cidata"
+  boot_wait = "0s"
 
-  ssh_username     = "aiuser"
-  ssh_password     = "aiuser"
-  ssh_timeout      = "5m"
-  shutdown_command = "echo 'aiuser' | sudo -S shutdown -P now"
+  ssh_username         = "aiuser"
+  ssh_private_key_file = var.ssh_private_key_file
+  ssh_timeout          = "5m"
+  # finalize-image.sh removes aiuser's sudo, checks the result and powers off. If any check fails it exits without
+  # powering off, Packer times out waiting for shutdown, and no image is saved.
+  shutdown_command = "sudo /usr/local/sbin/goober-finalize-image"
+  shutdown_timeout = "5m"
 }
 
 build {
   sources = ["source.qemu.ai_base"]
+
+  # The egress proxy runs from the image, root-owned, not from the writable 9p mount (#36).
+  provisioner "file" {
+    source      = "${path.root}/../orchestrator/egress.py"
+    destination = "/tmp/egress.py"
+  }
+
+  provisioner "file" {
+    source      = "${path.root}/../scripts/finalize-image.sh"
+    destination = "/tmp/goober-finalize-image"
+  }
 
   provisioner "shell" {
     script = "../scripts/provision.sh"

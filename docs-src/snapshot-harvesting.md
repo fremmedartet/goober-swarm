@@ -175,7 +175,7 @@ The baseline store's owner-only directory checks are **not currently a security 
 
 - `scripts/provision.sh` writes `ai-orchestrator.service` with `User=aiuser` and `HOME=/home/aiuser`.
 - The general `@RUN` path uses `asyncio.create_subprocess_shell` in the orchestrator process, without a sandbox, so the command runs with the orchestrator's Unix identity. The general `@SERVE` path also starts commands directly from that process.
-- `packer/cloud-init/user-data` provisions `aiuser` with a literal default password, leaves password login enabled, and grants passwordless sudo. This is an additional provisioning security issue, separate from snapshot handling.
+- Until #36, `packer/cloud-init/user-data` gave `aiuser` a literal default password, password login and passwordless sudo. #36 removed all three (key-only SSH, no sudo for `aiuser`); the shared orchestrator/task identity below remains until #33.
 
 Therefore a task command running as `aiuser` can access files owned by `aiuser` regardless of mode 0600/0700, including the baseline store and its HMAC key. HMAC verification does not help when the same principal can replace both the record and key. The current store documentation's phrase “inaccessible to task processes” describes a required future property, **not a property the current runtime enforces**.
 

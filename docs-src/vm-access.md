@@ -1,0 +1,92 @@
+# The VM: access, recovery and keys
+
+The swarm runs in a QEMU/KVM virtual machine on your computer. Since #36 it has no passwords: you log in with an SSH
+key that `vm.sh` makes for you, and neither the orchestrator nor any Goober can become root.
+
+## The VM is volatile {#volatile}
+
+Treat everything inside the VM as temporary. `./vm.sh rebuild` and `./vm.sh reset-state` start a fresh disk, and so
+does any recovery below. **Work is only saved once it is committed and pushed somewhere outside the VM** (GitHub, your
+own remote). CLI logins live in the VM too: after a fresh disk, sign the Goobers in again.
+
+## Logging in {#login}
+
+```bash
+./vm.sh ssh                                   # aiuser: the account the orchestrator and Goobers run as
+./vm.sh ssh journalctl -u ai-orchestrator -f  # run one command
+./vm.sh ssh -L 9222:127.0.0.1:9222            # tunnel to Chrome's DevTools, only while you need it
+./vm.sh ssh admin                             # goober-admin, only on GOOBER_DEV_ADMIN=1 builds
+```
+
+The first `./vm.sh build` creates the key pair `~/.config/goober/vm_ed25519` (mode 0600, never in the repository) and
+bakes its public half into the image. `vm.sh ssh` pins the VM's host key in `~/.config/goober/vm_known_hosts` and forgets
+it after each build, because a new image has a new host key.
+
+## Who can do what {#accounts}
+
+| Account | Logs in | sudo | Runs |
+|---|---|---|---|
+| `aiuser` | SSH key | **no** | the orchestrator, Chrome, every Goober and `@RUN` (until #33) |
+| `goober-egress` | no | no | the browser egress proxy, from a root-owned copy in `/usr/local/lib/goober/` |
+| `goober-admin` | SSH key | yes | nothing; exists only in `GOOBER_DEV_ADMIN=1` builds, for development |
+| `root` | no (locked, no SSH) | | |
+
+Every password is locked, SSH takes keys only (no password, keyboard-interactive or root logins), and cloud-init is
+turned off after the build so it can't add users later. The build checks all of this in `scripts/finalize-image.sh`
+before it saves the image, and refuses to save one that fails.
+
+Without sudo, `aiuser` can't stop or change the egress proxy, install system packages, or read other accounts' files.
+It can still write the host's `orchestrator/` folder through the 9p mount (that is how hot reload works), so the
+proxy deliberately does not run from there: changing `egress.py` takes a rebuild.
+
+### Developing with root {#dev-admin}
+
+The default build, and the one the AppImage makes, has no sudo for anyone: to change the system, change
+`scripts/provision.sh` and rebuild. For development, build with a separate admin:
+
+```bash
+GOOBER_DEV_ADMIN=1 ./vm.sh rebuild
+./vm.sh ssh admin sudo systemctl restart goober-egress
+```
+
+`goober-admin` uses the same key. The Goobers run as `aiuser` and cannot use it.
+
+## Recovery {#recovery}
+
+There is no console password, so a broken SSH setup can't be fixed from inside the VM. You don't need one: the disk
+belongs to your computer.
+
+1. **Fresh disk (the normal way).** `./vm.sh reset-state` throws away the session disk and boots a new one from the
+   base image, which nothing in the VM can change. Your key works again. Anything not pushed is lost.
+2. **Lost or deleted key.** Move `~/.config/goober/vm_ed25519*` aside and run `./vm.sh rebuild`: it makes a new key
+   and a new image.
+3. **Repair in place (keeps the disk).** With the VM stopped, mount the overlay from the host as root, fix the file
+   and unmount:
+   ```bash
+   ./vm.sh down
+   sudo modprobe nbd && sudo qemu-nbd -c /dev/nbd0 images/session-overlay.qcow2
+   sudo mount /dev/nbd0p1 /mnt && sudoedit /mnt/home/aiuser/.ssh/authorized_keys
+   sudo umount /mnt && sudo qemu-nbd -d /dev/nbd0
+   ```
+   This path has not been exercised yet; options 1 and 2 have.
+
+## Rotating the key {#rotation}
+
+The public key is in the base image, so rotating means a rebuild (and a fresh disk):
+
+```bash
+mv ~/.config/goober/vm_ed25519 ~/.config/goober/vm_ed25519.old
+mv ~/.config/goober/vm_ed25519.pub ~/.config/goober/vm_ed25519.old.pub
+./vm.sh rebuild            # makes a new key; the old one no longer opens the new image
+rm ~/.config/goober/vm_ed25519.old*
+```
+
+If the key may have leaked, also think about what it could reach: the VM's SSH port is forwarded to `127.0.0.1:2222`
+only, so another program or user on your own computer would need the key to use it.
+
+## Updating a VM built before #36 {#migration}
+
+Older images have the password `aiuser` and passwordless sudo. There is nothing to migrate in place: push any work you
+want to keep, then `./vm.sh rebuild` (answer `y`, or set `GOOBER_YES=1`). The rebuild makes the key, builds the new
+image and starts a fresh disk. Sign the Goobers in again afterwards. `vm.sh rebuild` no longer stacks the old session
+disk on the new base image: the old disk's blocks belong to the old image and would corrupt the new one.

@@ -62,19 +62,44 @@ sudo npm install -g puppeteer-core chrome-devtools-mcp
 # Browser egress boundary (#34): Chrome reaches the network only through this proxy (orchestrator/egress.py), which
 # refuses private, link-local and other non-public addresses at connection time and dials the address it checked.
 # If it is not running, Chrome reaches nothing (fail closed).
+# It runs as its own user from a root-owned copy in the image (#36), so neither the Goobers (aiuser) nor anything that
+# can write the 9p-mounted source tree can change or stop it. Changing the proxy needs a rebuild.
+sudo useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin goober-egress
+sudo install -d -o root -g root -m 0755 /usr/local/lib/goober
+sudo install -o root -g root -m 0644 /tmp/egress.py /usr/local/lib/goober/egress.py
+rm -f /tmp/egress.py
 cat << 'INNER_EOF' | sudo tee /etc/systemd/system/goober-egress.service >/dev/null
 [Unit]
 Description=Goober browser egress proxy
-After=network-online.target mnt-orchestrator.mount
+After=network-online.target
 Wants=network-online.target
-RequiresMountsFor=/mnt/orchestrator
 
 [Service]
 Type=simple
-User=aiuser
-ExecStart=/usr/bin/python3 /mnt/orchestrator/egress.py --port 5763
+User=goober-egress
+Group=goober-egress
+ExecStart=/usr/bin/python3 -I /usr/local/lib/goober/egress.py --port 5763
 Restart=always
 RestartSec=1
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
 
 [Install]
 WantedBy=multi-user.target
@@ -223,6 +248,8 @@ INNER_EOF
 
 chown -R aiuser:aiuser /home/aiuser
 sudo mkdir -p /mnt/orchestrator
+# Only aiuser (and root) can reach the 9p-mounted source tree; other service and task users can't even look (#36).
+sudo chown root:aiuser /mnt && sudo chmod 0750 /mnt
 echo "orchestrator /mnt/orchestrator 9p trans=virtio,version=9p2000.L,rw,_netdev 0 0" | sudo tee -a /etc/fstab
 
 echo "==> [STEP 8/9] Creating Systemd Service for In-VM Orchestrator"
@@ -296,5 +323,8 @@ INNER_EOF
 sudo systemctl enable goober-link.service
 
 echo "==> [STEP 9/9] Cleanup"
+# Packer's shutdown command: removes aiuser's provisioning sudo, checks the identity rules, powers off (#36).
+sudo install -o root -g root -m 0700 /tmp/goober-finalize-image /usr/local/sbin/goober-finalize-image
+rm -f /tmp/goober-finalize-image
 sudo apt-get autoremove -y
 sudo apt-get clean

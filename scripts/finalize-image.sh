@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Last step of the image build (#36), run by Packer as its shutdown command: `sudo /usr/local/sbin/goober-finalize-image`.
+# Removes the provisioning sudo rule from aiuser, stops cloud-init from changing users on later boots, checks the
+# result and powers off. Any failed check exits before poweroff: Packer then times out and saves no image.
+set -euo pipefail
+
+fail() { echo "[finalize] FAILED: $*" >&2; exit 1; }
+
+# aiuser runs the orchestrator and every Goober: no sudo, no admin groups, no password.
+rm -f /etc/sudoers.d/90-cloud-init-users
+for group in sudo adm lxd; do gpasswd -d aiuser "$group" >/dev/null 2>&1 || true; done
+passwd -l aiuser >/dev/null
+
+# GOOBER_DEV_ADMIN=1 builds only: goober-admin keeps sudo, through its own rule.
+if getent passwd goober-admin >/dev/null; then
+  install -m 0440 -o root -g root /dev/stdin /etc/sudoers.d/50-goober-admin <<<"goober-admin ALL=(ALL) NOPASSWD:ALL"
+  passwd -l goober-admin >/dev/null
+fi
+visudo -c >/dev/null || fail "sudoers does not parse"
+
+# cloud-init already did its one job (users, keys, network). It must not re-run user setup on a later boot.
+touch /etc/cloud/cloud-init.disabled
+
+# --- checks: refuse to save an image that breaks the identity rules ---
+[[ -z "$(getent passwd ubuntu)" ]] || fail "the ubuntu user exists"
+[[ "$(id -Gn aiuser)" == "aiuser" ]] || fail "aiuser has supplementary groups: $(id -Gn aiuser)"
+sudo -l -U aiuser 2>/dev/null | grep -q "may run the following" && fail "aiuser still has a sudo rule"
+grep -rqs "aiuser" /etc/sudoers /etc/sudoers.d && fail "a sudoers file still names aiuser"
+if ! getent passwd goober-admin >/dev/null; then  # the distributed image: nobody may have a sudo rule
+  grep -rqsE '^[^#].*ALL' /etc/sudoers.d && fail "a sudo rule exists in /etc/sudoers.d without a dev admin"
+fi
+for user in $(getent passwd | awk -F: '$3 == 0 || $3 >= 1000 && $3 < 60000 {print $1}'); do
+  status="$(passwd -S "$user" | awk '{print $2}')"
+  [[ "$status" == "L" ]] || fail "$user has a password or an empty one ($status)"
+done
+sshd -T | grep -qx "passwordauthentication no" || fail "SSH password login is on"
+sshd -T | grep -qx "kbdinteractiveauthentication no" || fail "SSH keyboard-interactive login is on"
+sshd -T | grep -qx "permitrootlogin no" || fail "SSH root login is on"
+[[ -s /home/aiuser/.ssh/authorized_keys ]] || fail "aiuser has no SSH key: nobody could log in"
+[[ "$(stat -c %U /usr/local/lib/goober/egress.py)" == "root" ]] || fail "egress.py is not root-owned"
+[[ "$(systemctl show -p User --value goober-egress.service)" == "goober-egress" ]] || fail "goober-egress does not run as goober-egress"
+
+echo "[finalize] identity checks passed; powering off"
+rm -f /usr/local/sbin/goober-finalize-image
+shutdown -P now

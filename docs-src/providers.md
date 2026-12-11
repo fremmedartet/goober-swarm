@@ -288,7 +288,8 @@ A planned capability expansion for issue #7: give Goobers a browser tool approac
 ### Egress boundary (#34) {#browser-egress}
 
 Every connection the VM's shared Chrome makes goes through one proxy, `orchestrator/egress.py`
-(`goober-egress.service`, `127.0.0.1:5763`). Chrome starts with `--proxy-server` and `--proxy-bypass-list=<-loopback>`,
+(`goober-egress.service`, `127.0.0.1:5763`). It runs as its own `goober-egress` user from a root-owned copy in the
+image (#36), so changing it takes a rebuild. Chrome starts with `--proxy-server` and `--proxy-bypass-list=<-loopback>`,
 so this covers navigations, redirects, subresources, `fetch`/XHR, WebSockets, and everything the CLIs do through
 chrome-devtools-mcp, not only `@FETCH` and `@SHOT`. QUIC is off and WebRTC may not send UDP outside the proxy.
 
@@ -304,11 +305,10 @@ malformed requests) and a real Chromium run against a page that tries private, m
 and WebSocket targets: all refused at the proxy, none reached directly.
 
 Known limits: any page may reach loopback dev servers on allowed ports (and other local services on high ports, such
-as a CLI's login callback while it runs). The proxy runs as `aiuser`, like the Goobers, so it only holds against a
-Goober once #36 removes passwordless sudo and it moves to its own user. `@RUN` commands (curl, pip, CLIs) don't go
-through it: that is #33.
+as a CLI's login callback while it runs). Since #36 the Goobers (`aiuser`) have no sudo and can't stop or change the
+proxy. `@RUN` commands (curl, pip, CLIs) don't go through it: that is #33.
 
-Check it in the VM after `./vm.sh rebuild`:
+Check it in the VM after `./vm.sh rebuild` (`./vm.sh ssh`):
 
 ```bash
 systemctl is-active goober-egress chrome-headless          # both: active

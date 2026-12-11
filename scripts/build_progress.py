@@ -2,10 +2,11 @@
 import os, re, shutil, subprocess, sys, threading, time
 from pathlib import Path
 
-LOG_FILE = Path("/home/nihil/dev/ai/images/build.log")
+ROOT = Path(__file__).resolve().parents[1]  # the repo, or the AppImage's copy in ~/.local/share/goober-swarm
+LOG_FILE = ROOT / "images/build.log"
 CACHE_DIRS = [
     Path.home() / ".cache/packer",
-    Path("/home/nihil/dev/ai/packer/packer_cache"),
+    ROOT / "packer/packer_cache",
 ]
 
 
@@ -101,7 +102,7 @@ def main():
     with LOG_FILE.open("w", encoding="utf-8") as log_fp:
         proc = subprocess.Popen(
             ["packer", "build", "-force", "ai-vm.pkr.hcl"],
-            cwd="/home/nihil/dev/ai/packer",
+            cwd=ROOT / "packer",
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
         )
