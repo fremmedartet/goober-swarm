@@ -4,9 +4,22 @@ set -euxo pipefail
 export DEBIAN_FRONTEND=noninteractive
 
 echo "==> [STEP 1/9] Installing Headless Base Tools & Python"
+# No docs, man pages or translations in the image (#61), for every package installed from here on. Copyright files stay.
+cat << 'INNER_EOF' | sudo tee /etc/dpkg/dpkg.cfg.d/01-goober-nodoc >/dev/null
+path-exclude=/usr/share/doc/*
+path-include=/usr/share/doc/*/copyright
+path-exclude=/usr/share/man/*
+path-exclude=/usr/share/info/*
+path-exclude=/usr/share/locale/*
+path-include=/usr/share/locale/locale.alias
+path-exclude=/usr/share/lintian/*
+INNER_EOF
+# The minimal image still ships snapd; nothing here uses snaps.
+sudo apt-get purge -y --auto-remove snapd || true
+sudo rm -rf /snap /var/snap /var/lib/snapd /var/cache/snapd /home/*/snap
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends \
-  python3 python3-pip python3-venv git curl wget jq unzip ca-certificates gnupg fonts-liberation \
+  python3 python3-pip python3-venv git curl wget jq unzip ca-certificates gnupg less fonts-liberation \
   ripgrep fonts-noto-color-emoji ffmpeg imagemagick gifsicle webp bubblewrap libseccomp2   # @SEARCH; emoji in @SHOT; media tools; codex sandbox + syscall policy
 
 # Codex sandboxes its commands with bubblewrap, which needs user namespaces; Ubuntu 24.04 restricts those through
@@ -328,3 +341,9 @@ sudo install -o root -g root -m 0700 /tmp/goober-finalize-image /usr/local/sbin/
 rm -f /tmp/goober-finalize-image
 sudo apt-get autoremove -y
 sudo apt-get clean
+# Leave no caches or logs in the image (#61). Everything the CLIs need is installed; these are download leftovers.
+sudo rm -rf /var/lib/apt/lists/* /root/.npm /root/.cache /home/aiuser/.npm /home/aiuser/.cache/pip /home/aiuser/.cache/uv \
+  /tmp/* /var/tmp/*
+sudo find /usr/share/doc -mindepth 1 -not -name copyright -not -type d -delete 2>/dev/null || true
+sudo find /usr/share/man /usr/share/info /usr/share/locale -mindepth 1 -not -name locale.alias -delete 2>/dev/null || true
+sudo journalctl --rotate && sudo journalctl --vacuum-time=1s

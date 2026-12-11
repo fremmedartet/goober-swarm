@@ -33,13 +33,18 @@ for user in $(getent passwd | awk -F: '$3 == 0 || $3 >= 1000 && $3 < 60000 {prin
   status="$(passwd -S "$user" | awk '{print $2}')"
   [[ "$status" == "L" ]] || fail "$user has a password or an empty one ($status)"
 done
-sshd -T | grep -qx "passwordauthentication no" || fail "SSH password login is on"
-sshd -T | grep -qx "kbdinteractiveauthentication no" || fail "SSH keyboard-interactive login is on"
-sshd -T | grep -qx "permitrootlogin no" || fail "SSH root login is on"
+# sshd -T needs its privilege-separation directory, which only exists while ssh.service runs (it is socket-activated).
+install -d -m 0755 /run/sshd
+sshd_config="$(sshd -T 2>&1)" || fail "sshd -T could not read the SSH configuration: $sshd_config"
+grep -qx "passwordauthentication no" <<<"$sshd_config" || fail "SSH password login is on"
+grep -qx "kbdinteractiveauthentication no" <<<"$sshd_config" || fail "SSH keyboard-interactive login is on"
+grep -qx "permitrootlogin no" <<<"$sshd_config" || fail "SSH root login is on"
 [[ -s /home/aiuser/.ssh/authorized_keys ]] || fail "aiuser has no SSH key: nobody could log in"
 [[ "$(stat -c %U /usr/local/lib/goober/egress.py)" == "root" ]] || fail "egress.py is not root-owned"
 [[ "$(systemctl show -p User --value goober-egress.service)" == "goober-egress" ]] || fail "goober-egress does not run as goober-egress"
 
 echo "[finalize] identity checks passed; powering off"
 rm -f /usr/local/sbin/goober-finalize-image
+# Hand freed blocks back to the qcow2 so the saved image holds only live data (#61).
+sync; fstrim -av || true
 shutdown -P now

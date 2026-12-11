@@ -35,8 +35,9 @@ variable "dev_admin" {
 }
 
 source "qemu" "ai_base" {
-  iso_url          = "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img"
-  iso_checksum     = "file:https://cloud-images.ubuntu.com/noble/current/SHA256SUMS"
+  # Ubuntu's minimal cloud image (#61): same Ubuntu and apt, about 380 fewer packages than the server image.
+  iso_url          = "https://cloud-images.ubuntu.com/minimal/releases/noble/release/ubuntu-24.04-minimal-cloudimg-amd64.img"
+  iso_checksum     = "file:https://cloud-images.ubuntu.com/minimal/releases/noble/release/SHA256SUMS"
   disk_image       = true
   output_directory = "../images/base"
   vm_name          = "base-ai.qcow2"
@@ -46,6 +47,12 @@ source "qemu" "ai_base" {
   memory           = 6144
   cpus             = 4
   headless         = true
+  # The host's CPU, as vm.sh up uses: with QEMU's default model some CLIs (agy, opencode, kilo) fail to install or run.
+  qemuargs         = [["-cpu", "host"]]
+  # Leave no freed blocks in the image (#61): the guest's fstrim reaches the qcow2, which is then compressed.
+  disk_discard       = "unmap"
+  disk_detect_zeroes = "unmap"
+  disk_compression   = true
 
   cd_content = {
     "user-data" = templatefile("${path.root}/cloud-init/user-data.tftpl", {
