@@ -303,13 +303,18 @@ INNER_EOF
 sudo systemctl enable ai-orchestrator.service
 
 # The Gooberverse link (other swarms, over iroh): a prebuilt goober-link from the latest release. It reads messages
-# from the internet, so it runs locked down: no new privileges, read-only system, writes only its own key folder.
+# from the internet, so it runs as its own user (#35), locked down: no new privileges, read-only system, writes only its
+# own state folder (the swarm's identity key). It reaches the orchestrator only through /run/goober/link.sock, where the
+# orchestrator accepts nothing but this user's UID (SO_PEERCRED): a Goober can't pose as the daemon.
 if sudo curl -fsSL -o /usr/local/bin/goober-link \
      https://github.com/goober-swarm/goober-swarm/releases/latest/download/goober-link-x86_64; then
   sudo chmod 755 /usr/local/bin/goober-link
 else
   echo "    (goober-link not downloaded: the Gooberverse stays off until it's installed)"
 fi
+sudo useradd --system --no-create-home --home-dir /var/lib/goober-link --shell /usr/sbin/nologin goober-link
+# The socket's directory: the orchestrator (aiuser) creates the socket, the daemon's group may enter, nobody else.
+echo "d /run/goober 0750 aiuser goober-link -" | sudo tee /etc/tmpfiles.d/goober.conf >/dev/null
 cat << 'INNER_EOF' | sudo tee /etc/systemd/system/goober-link.service >/dev/null
 [Unit]
 Description=Goober Swarm Gooberverse link (iroh)
@@ -319,16 +324,31 @@ ConditionPathExists=/usr/local/bin/goober-link
 
 [Service]
 Type=simple
-User=aiuser
-ExecStart=/usr/local/bin/goober-link daemon --key /home/aiuser/.config/goober/link.key
+User=goober-link
+Group=goober-link
+StateDirectory=goober-link
+StateDirectoryMode=0700
+ExecStart=/usr/local/bin/goober-link daemon --key /var/lib/goober-link/link.key --socket /run/goober/link.sock
 Restart=always
 RestartSec=5
 NoNewPrivileges=yes
+CapabilityBoundingSet=
 ProtectSystem=strict
-ProtectHome=read-only
-ReadWritePaths=/home/aiuser/.config/goober
+ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
 
 [Install]
 WantedBy=multi-user.target

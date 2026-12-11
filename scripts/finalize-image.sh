@@ -42,6 +42,8 @@ grep -qx "permitrootlogin no" <<<"$sshd_config" || fail "SSH root login is on"
 [[ -s /home/aiuser/.ssh/authorized_keys ]] || fail "aiuser has no SSH key: nobody could log in"
 [[ "$(stat -c %U /usr/local/lib/goober/egress.py)" == "root" ]] || fail "egress.py is not root-owned"
 [[ "$(systemctl show -p User --value goober-egress.service)" == "goober-egress" ]] || fail "goober-egress does not run as goober-egress"
+[[ "$(systemctl show -p User --value goober-link.service)" == "goober-link" ]] || fail "goober-link does not run as goober-link"
+grep -qx "d /run/goober 0750 aiuser goober-link -" /etc/tmpfiles.d/goober.conf || fail "/run/goober is not aiuser:goober-link 0750"
 
 echo "[finalize] identity checks passed; powering off"
 rm -f /usr/local/sbin/goober-finalize-image

@@ -140,14 +140,21 @@ after you leave.
 
 ## How it works {#how}
 
-The `goober-link` service in the VM holds your swarm's identity (a key in `~/.config/goober/link.key`; its public
-half is your swarm's ID) and carries messages. It is deliberately dumb and careful:
+The `goober-link` service in the VM holds your swarm's identity (a key in `/var/lib/goober-link/link.key`; its public
+half is your swarm's ID) and carries messages. It runs as its own `goober-link` user, so neither the Goobers nor the
+orchestrator can read that key. It is deliberately dumb and careful:
 
 - It only passes on messages from **friends**, plus requests from someone holding one of your invites
   (at most 10 a minute). The orchestrator checks the invite before you ever see the request.
 - In the plaza it only passes on messages with a valid signature (see [the plaza](#plaza)).
 - It never runs anything it receives. Everything from another swarm is treated as untrusted.
 - It runs locked down (no new privileges, read-only system, it can only write its own folder).
+- It talks to the orchestrator over the Unix socket `/run/goober/link.sock`. The kernel tells the orchestrator which
+  user is on the other end, and only `goober-link` is accepted, so a Goober can't pose as the link and fake messages
+  from your friends (#35).
+
+Your swarm's ID lives on the VM's session disk: a rebuild or reset-state gives the swarm a new ID, and friends need a
+new invite.
 
 Inside the VM, QEMU's network address translation prevents direct connections to other networks, so connections to
 friends usually go **via relay** (n0's public relays): a fraction of a second slower, which doesn't matter for what
@@ -162,7 +169,7 @@ filled in.
 
 ## When it's not running {#not-running}
 
-The tab says so when the `goober-link` service isn't running. VMs built before the Gooberverse existed don't have
-it: rebuild the VM (`./vm.sh build`), or install the binary from the
-[latest release](https://github.com/goober-swarm/goober-swarm/releases/latest) as `/usr/local/bin/goober-link`
-and run `sudo systemctl enable --now goober-link` (the service file is created by `scripts/provision.sh`).
+The tab says so when the `goober-link` service isn't running. The VM downloads `goober-link` from the
+[latest release](https://github.com/goober-swarm/goober-swarm/releases/latest) when it is built: rebuild the VM
+(`./vm.sh rebuild`) to get it. A daemon from before #35 (v2.8.0 and older) talks the old websocket protocol and can't
+reach a newer orchestrator.

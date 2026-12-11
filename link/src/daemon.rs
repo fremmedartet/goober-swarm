@@ -1,6 +1,7 @@
 //! The Gooberverse daemon: a dumb, careful pipe between this swarm's orchestrator and other swarms.
 //!
-//! It runs in the VM as a locked-down service and keeps ONE outbound websocket to the orchestrator, which owns all
+//! It runs in the VM as a locked-down service (its own goober-link user) and keeps ONE connection to the orchestrator
+//! over the Unix socket /run/goober/link.sock (#35; the orchestrator accepts only this user's UID), which owns all
 //! state and decisions (who is a friend, which invites are valid, what is lent). The daemon:
 //!   - answers iroh connections on ALPN goober/verse/1, but only forwards messages from friends, plus "knock"
 //!     messages (someone using an invite link; the orchestrator checks the invite's secret), rate-limited.
@@ -12,7 +13,7 @@
 //!     boxes; what arrives by post is handled like an iroh message (friends, or knocks).
 //! It never runs anything it receives. Messages are JSON, one per bi-directional QUIC stream, at most 256 KiB.
 //!
-//! Websocket protocol (JSON text frames):
+//! Protocol (one JSON object per line, at most MAX_LINE bytes; the same messages the earlier websocket carried):
 //!   daemon -> orchestrator: {"t":"hello","id","ticket","cx"?:{"a","x"}} | {"t":"cx","a","x"} | {"t":"resolved","ref","ok","id","x","error"} | {"t":"msg","from","body"} | {"t":"peer","id","online","path"}
 //!                           | {"t":"sent","ref","ok","reply","peer","error"?}
 //!                           | {"t":"plaza_state","on","neighbors"} | {"t":"plaza_msg","from","ts","body"} | {"t":"plaza_sent","ref","ok"}
@@ -37,7 +38,11 @@ use iroh::{
 use iroh_tickets::endpoint::EndpointTicket;
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot, Mutex};
-use tokio_tungstenite::tungstenite::Message as WsMsg;
+use tokio::net::UnixStream;
+use tokio_util::codec::{FramedRead, FramedWrite, LinesCodec};
+
+/// Longest line either side accepts: messages are at most 256 KiB of JSON (matches the orchestrator's MAX_LINE).
+const MAX_LINE: usize = 1024 * 1024;
 
 use crate::{corvax::Corvax, path_of, plaza::Plaza, post::{Arrived, Post}, VERSE_ALPN};
 
@@ -267,7 +272,7 @@ async fn presence(s: Arc<Shared>) {
     }
 }
 
-pub async fn run(key: SecretKey, url: String) -> Result<()> {
+pub async fn run(key: SecretKey, socket: String) -> Result<()> {
     let ep = Endpoint::builder(presets::N0).secret_key(key.clone())
         .alpns(vec![VERSE_ALPN.to_vec(), iroh_gossip::ALPN.to_vec()]).bind().await
         .map_err(|e| anyhow!("bind: {e}"))?;
@@ -287,23 +292,25 @@ pub async fn run(key: SecretKey, url: String) -> Result<()> {
 
     // Keep the orchestrator connection up (it restarts on every code change): reconnect every 3s.
     loop {
-        match tokio_tungstenite::connect_async(url.as_str()).await {
-            Ok((ws, _)) => {
+        match UnixStream::connect(&socket).await {
+            Ok(stream) => {
                 eprintln!("gooberverse: connected to the orchestrator");
-                let (mut wtx, mut wrx) = ws.split();
+                let (rd, wr) = stream.into_split();
+                let mut wrx = FramedRead::new(rd, LinesCodec::new_with_max_length(MAX_LINE));
+                let mut wtx = FramedWrite::new(wr, LinesCodec::new_with_max_length(MAX_LINE));
                 let cx = s.post.lock().await.as_ref().map(|p| json!({"a": p.address(), "x": p.x_hex()}));
                 let hello = json!({"t": "hello", "id": ep.id().to_string(), "ticket": EndpointTicket::new(ep.addr()).to_string(), "cx": cx});
-                if wtx.send(WsMsg::text(hello.to_string())).await.is_err() { continue; }
+                if wtx.send(hello.to_string()).await.is_err() { continue; }
                 loop {
                     tokio::select! {
                         out = rx.recv() => match out {
-                            Some(t) => if wtx.send(WsMsg::text(t)).await.is_err() { break },
+                            // serde_json never emits a raw newline, so each message stays one line
+                            Some(t) => if wtx.send(t).await.is_err() { break },
                             None => return Ok(()),
                         },
                         inc = wrx.next() => match inc {
-                            Some(Ok(WsMsg::Text(t))) => handle_orch(s.clone(), t.to_string()).await,
-                            Some(Ok(WsMsg::Ping(_))) | Some(Ok(WsMsg::Pong(_))) => {}
-                            _ => break,
+                            Some(Ok(t)) => handle_orch(s.clone(), t).await,
+                            _ => break,   // closed, too long, or not UTF-8
                         },
                     }
                 }

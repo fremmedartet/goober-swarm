@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel
-import benchmark, benchmark_fixtures, browser, evidence_store, git_fs, issue_bridge, sandbox_fixture_check, sandbox_image, sandbox_self_test, scout, selfdev, tailscale, update_check
+import benchmark, benchmark_fixtures, browser, evidence_store, git_fs, issue_bridge, link_socket, sandbox_fixture_check, sandbox_image, sandbox_self_test, scout, selfdev, tailscale, update_check
 from auth_http import create_auth_router, session_claims, csrf_request_is_valid
 from mcp_auth import MCPBearerAuth
 from websocket_security import websocket_origin_is_same_origin
@@ -142,6 +142,23 @@ async def serve_mcp():
         log.exception("MCP server crashed")
 
 
+_link_server = None
+
+
+async def serve_link():
+    """The goober-link daemon's Unix socket (#35): only the goober-link user gets through (SO_PEERCRED).
+    Retries while /run/goober is missing (outside the VM, or before the boot-time tmpfiles setup)."""
+    global _link_server
+    for attempt in range(30):
+        try:
+            _link_server = await link_socket.serve(verse.serve, log=log.warning)
+            return
+        except (OSError, RuntimeError) as e:
+            if attempt == 29:
+                log.warning("Gooberverse link socket unavailable (%s): the Gooberverse stays off", e); return
+            await asyncio.sleep(2)
+
+
 @app.on_event("startup")
 async def startup_event():
     asyncio.create_task(serve_mcp())
@@ -150,12 +167,14 @@ async def startup_event():
     asyncio.create_task(issue_bridge.loop(bridge, log=log))        # no-op while the bridge is disabled (#14)
     swarm.start_background()
     verse.attach(swarm)
+    asyncio.create_task(serve_link())
     tg.start()
 
 
 @app.on_event("shutdown")
 async def shutdown_event():
     if _mcp_server: _mcp_server.should_exit = True
+    if _link_server: _link_server.close()
     for a in agent_mgr.agents.values():
         agent_mgr._kill(a.proc)
         agent_mgr.close_session(a)
@@ -942,14 +961,6 @@ def _verse_call(fn):
 async def _verse_await(coro):
     try: return await coro
     except (ValueError, RuntimeError) as e: raise HTTPException(400, str(e))
-
-
-@app.websocket("/ws/link")
-async def ws_link(ws: WebSocket):
-    """The goober-link daemon (in the VM) connects here. Only from inside the VM."""
-    if not ws.client or ws.client.host not in ("127.0.0.1", "::1"):
-        await ws.close(code=1008); return
-    await verse.serve(ws)
 
 
 @app.get("/api/verse")

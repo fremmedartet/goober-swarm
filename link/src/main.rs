@@ -3,7 +3,7 @@
 //! Phase 0 (connectivity spike):
 //!   goober-link id   [--key FILE]            print this swarm's ticket (its address, to share in an invite)
 //!   goober-link serve [--key FILE] [--name N] answer pings from other swarms
-//!   goober-link daemon [--key FILE] [--orchestrator ws://127.0.0.1:5700/ws/link]
+//!   goober-link daemon [--key FILE] [--socket /run/goober/link.sock]
 //!                                            the Gooberverse link: a service in the VM (see daemon.rs)
 //!   goober-link ping TICKET|ID [--n 5]       connect, measure round trips and report direct vs relayed path
 //!                                            (a bare ID is looked up through iroh's address lookup: no IPs needed)
@@ -118,8 +118,8 @@ async fn main() -> Result<()> {
             router.shutdown().await.map_err(|e| anyhow!("shutdown: {e}"))?;
         }
         Some("daemon") => {
-            let url = arg(&args, "--orchestrator").unwrap_or_else(|| "ws://127.0.0.1:5700/ws/link".into());
-            daemon::run(load_key(&key_path(&args))?, url).await?;
+            let socket = arg(&args, "--socket").unwrap_or_else(|| "/run/goober/link.sock".into());
+            daemon::run(load_key(&key_path(&args))?, socket).await?;
         }
         Some("ping") => {
             let target = args.get(1).context("usage: goober-link ping TICKET|ID [--n 5]")?;

@@ -127,15 +127,18 @@ rejects missing, malformed, duplicate, or invalid Authorization headers before d
 the local interactive `auth_cli.py show-token` command above and configure it in each trusted MCP client.
 
 The root UI and `/llms.txt` remain public; they contain the login UI and endpoint pointers, not session data.
-The internal `/ws/link` daemon channel remains loopback-only and does not use browser sessions. Loopback is a network-location restriction, not process authentication: any process that can connect from inside the VM can attempt to speak this daemon protocol.
+The Gooberverse daemon reaches the orchestrator only through the Unix socket `/run/goober/link.sock`, in a directory
+only `aiuser` and `goober-link` can enter. The orchestrator asks the kernel for each connection's user (`SO_PEERCRED`)
+and accepts only `goober-link`; whatever the peer claims about itself doesn't count (#35).
 
 ## Security {#security}
 
 > ⚠ The browser API, interactive terminal, and both MCP HTTP transports require the operator service credential.
 > The MCP listener still binds to all guest interfaces; its bearer check is application-level authentication, not
-> network isolation. Keep the token private and restrict network access to the VM. The internal `/ws/link` daemon
-> channel remains loopback-only and is not independently authenticated; local processes in the VM are inside that
-> trust boundary. Do not expose this WebSocket through a proxy or bind it to a non-loopback interface.
+> network isolation. Keep the token private and restrict network access to the VM. The Gooberverse daemon's channel is a Unix
+> socket authenticated by the kernel (only the `goober-link` user). Until #33 the Goobers share `aiuser` with the
+> orchestrator, so one could replace that socket and pose as the orchestrator towards the daemon; that gives it nothing
+> it doesn't already have.
 
 - The VM is only a coarse outer isolation boundary from the host; it is **not** a per-Goober or per-command sandbox. The orchestrator, agent CLIs, and command execution share the `aiuser` account and VM filesystem permissions.
 - The VM's user is `aiuser` / `aiuser`, reachable by SSH on `127.0.0.1:2222` only.

@@ -1,7 +1,8 @@
 """The Gooberverse: this swarm's identity, invites and friends; the goober-link daemon carries the messages.
 
-The daemon (link/ in the repo, a systemd user service in the VM) holds the iroh endpoint and connects to
-/ws/link. Everything it hands us is untrusted: it's from another swarm. This module decides:
+The daemon (link/ in the repo, the goober-link service in the VM, its own user) holds the iroh endpoint and connects
+to the Unix socket /run/goober/link.sock; link_socket.py accepts only the goober-link UID (#35). Everything it hands
+us is untrusted: it's from another swarm. This module decides:
   - invites: a random secret, valid for 7 days, single use; the link carries our ticket + the secret;
   - a "knock" with a valid secret becomes a friend request the user accepts or declines;
   - friends: their ID, name and colour; online state and path come from the daemon's presence pings;
@@ -25,7 +26,7 @@ import asyncio, json, random, re, secrets, subprocess, time
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from fastapi import WebSocket
+from link_socket import LineConnection
 
 from git_fs import WorkspaceManager
 from scrub import SECRET_FILES, Guard, Scrubber, secrets_in_file
@@ -69,7 +70,7 @@ def clean_cx(v) -> Optional[dict]:
 
 class Verse:
     def __init__(self, log=None):
-        self.ws: Optional[WebSocket] = None
+        self.ws: Optional[LineConnection] = None   # the daemon's connection (link_socket)
         self.me = {"id": "", "ticket": "", "cx": None}
         self._hi_sent: set = set()               # friends we told our post address this session
         self.peers: Dict[str, dict] = {}          # id -> {"online", "path", "rtt_ms", "seen"}
@@ -123,7 +124,7 @@ class Verse:
     async def _sync_friends(self):
         await self._send_daemon({"t": "friends", "ids": list(self.s["friends"]) + list(self.s.get("joining", {}))})
 
-    async def serve(self, ws: WebSocket):
+    async def serve(self, ws: LineConnection):
         """The daemon's connection. One at a time; a new one replaces the old."""
         await ws.accept()
         self.ws = ws
